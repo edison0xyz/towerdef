@@ -10,18 +10,22 @@ import {
   computeDamageAfterArmor,
   createGameState,
   cycleTowerTargeting,
+  drainEvents,
   getSellRefund,
   getTowerByPlot,
+  getTowerStats,
   isSoldierInspiredByHero,
+  rollCriticalDamage,
   selectFirstTarget,
   selectTowerTarget,
   sellTower,
+  setSimulationRng,
   spawnEnemy,
   specializeArcherTower,
   stepSimulation,
   upgradeTower,
 } from '../src/rules/simulation.ts';
-import { DIFFICULTIES, ENEMY_DEFS, REINFORCEMENTS_DURATION } from '../src/rules/config.ts';
+import { CRIT_CHANCE, CRIT_DAMAGE_MULT, DIFFICULTIES, ENEMY_DEFS, getMapWaves, REINFORCEMENTS_DURATION } from '../src/rules/config.ts';
 import { getMapDef, getMapLanes, MAP_ORDER } from '../src/rules/maps.ts';
 import { closestPointOnPath } from '../src/rules/path.ts';
 
@@ -392,4 +396,175 @@ test('Frostpeak Pass (Map 2) and Ashen Caldera (Map 3) are beatable across all 8
     { op: 'upgrade', plot: 'f6' },
   ]);
   assert.equal(archerSpam.status, 'defeat', 'Archer-only spam should still fail against Armored Knights');
+});
+
+test('Ice Lv4 has extended range and fires both Frost Nova and Twin Icicle Spears', () => {
+  setSimulationRng(() => 0.9); // disable crits for deterministic math
+  try {
+    const state = createGameState('highlands', 'normal');
+    state.hero.alive = false;
+    state.hero.respawnTimer = 999;
+    state.gold = 2000;
+
+    const plot = getMapDef('highlands').plots[0];
+    const ice = buildTower(state, plot.id, 'ice')!;
+    assert.ok(getTowerStats(ice).range >= 185, 'Ice Lv1 range should be boosted');
+    assert.equal(upgradeTower(state, ice.id), true);
+    assert.equal(upgradeTower(state, ice.id), true);
+    assert.equal(upgradeTower(state, ice.id), true);
+    assert.equal(ice.level, 4);
+    assert.equal(upgradeTower(state, ice.id), false, 'Ice Lv4 should be max level');
+    assert.ok(getTowerStats(ice).range >= 260, 'Ice Lv4 should have extended range');
+
+    const lane = getMapLanes('highlands')[0];
+    const near = closestPointOnPath(lane, plot.x, plot.y);
+    const e1 = spawnEnemy(state, 'orc');
+    e1.pathDistance = near.distance;
+    e1.x = near.x;
+    e1.y = near.y;
+    const e2 = spawnEnemy(state, 'bat');
+    e2.pathDistance = near.distance + 20;
+    e2.x = near.x + 20;
+    e2.y = near.y;
+
+    ice.cooldown = 0;
+    ice.secondaryCooldown = 0;
+    stepSimulation(state, 0.02);
+
+    const events = drainEvents(state);
+    assert.ok(events.some((ev) => ev.type === 'frost_nova'), 'Ice Lv4 should emit frost_nova');
+    const icicles = state.projectiles.filter((p) => p.kind === 'icicle');
+    assert.equal(icicles.length, 2, 'Ice Lv4 should fire 2 simultaneous Icicle Spears');
+    assert.ok(e1.slowFactor > 0.5 && e2.slowFactor > 0.5, 'Both ground and flying enemies should be slowed');
+  } finally {
+    setSimulationRng(() => Math.random());
+  }
+});
+
+test('Mage Chain Lightning ignores armor, hits 3 at Lv3 and 5 at Lv4 with -10% damage per hop', () => {
+  setSimulationRng(() => 0.9); // disable crits for exact hop decay assertion
+  try {
+    const state = createGameState('highlands', 'normal');
+    state.hero.alive = false;
+    state.hero.respawnTimer = 999;
+    state.gold = 3000;
+
+    const plot = getMapDef('highlands').plots[0];
+    const mage = buildTower(state, plot.id, 'mage')!;
+    upgradeTower(state, mage.id); // Lv2
+    upgradeTower(state, mage.id); // Lv3 -> 3 targets
+    assert.equal(mage.level, 3);
+
+    const lane = getMapLanes('highlands')[0];
+    const near = closestPointOnPath(lane, plot.x, plot.y);
+    const knights = Array.from({ length: 6 }, (_, i) => {
+      const k = spawnEnemy(state, 'knight');
+      k.pathDistance = near.distance + i * 24;
+      k.x = near.x + i * 24;
+      k.y = near.y;
+      return k;
+    });
+
+    const lv3Base = getTowerStats(mage).damage;
+    mage.cooldown = 0;
+    drainEvents(state);
+    stepSimulation(state, 0.02);
+
+    const lv3Events = drainEvents(state);
+    const lv3Arc = lv3Events.find((ev) => ev.type === 'chain_lightning');
+    assert.ok(lv3Arc && lv3Arc.type === 'chain_lightning');
+    assert.equal(lv3Arc.points.length, 4, 'Lv3 Chain Lightning should connect tower + 3 enemies');
+
+    const lv3Dmgs = lv3Events
+      .filter((ev) => ev.type === 'damage_dealt')
+      .map((ev) => (ev.type === 'damage_dealt' ? ev.amount : 0));
+    assert.deepEqual(lv3Dmgs, [
+      Math.round(lv3Base),
+      Math.round(lv3Base * 0.9),
+      Math.round(lv3Base * 0.81),
+    ]);
+
+    // Now upgrade to Lv4 Storm Archmage -> chains up to 5 enemies with -10% per hop
+    assert.equal(upgradeTower(state, mage.id), true);
+    assert.equal(mage.level, 4);
+    for (const k of knights) k.hp = k.maxHp;
+
+    const lv4Base = getTowerStats(mage).damage;
+    mage.cooldown = 0;
+    stepSimulation(state, 0.02);
+
+    const lv4Events = drainEvents(state);
+    const lv4Arc = lv4Events.find((ev) => ev.type === 'chain_lightning');
+    assert.ok(lv4Arc && lv4Arc.type === 'chain_lightning');
+    assert.equal(lv4Arc.points.length, 6, 'Lv4 Chain Lightning should connect tower + 5 enemies');
+
+    const lv4Dmgs = lv4Events
+      .filter((ev) => ev.type === 'damage_dealt')
+      .map((ev) => (ev.type === 'damage_dealt' ? ev.amount : 0));
+    assert.deepEqual(lv4Dmgs, [
+      Math.round(lv4Base),
+      Math.round(lv4Base * 0.9),
+      Math.round(lv4Base * 0.81),
+      Math.round(lv4Base * 0.729),
+      Math.round(lv4Base * 0.6561),
+    ]);
+  } finally {
+    setSimulationRng(() => Math.random());
+  }
+});
+
+test('Artillery Lv4 spawns burning magma crater and 10% critical hit doubles damage', () => {
+  assert.equal(CRIT_CHANCE, 0.1);
+  assert.deepEqual(rollCriticalDamage(50, () => 0.05), { damage: Math.round(50 * CRIT_DAMAGE_MULT), isCrit: true });
+  assert.deepEqual(rollCriticalDamage(50, () => 0.5), { damage: 50, isCrit: false });
+
+  setSimulationRng(() => 0.01); // force crit
+  try {
+    const state = createGameState('highlands', 'normal');
+    state.hero.alive = false;
+    state.hero.respawnTimer = 999;
+    state.gold = 3000;
+
+    const plot = getMapDef('highlands').plots[0];
+    const art = buildTower(state, plot.id, 'artillery')!;
+    upgradeTower(state, art.id);
+    upgradeTower(state, art.id);
+    assert.equal(upgradeTower(state, art.id), true);
+    assert.equal(art.level, 4);
+
+    const lane = getMapLanes('highlands')[0];
+    const near = closestPointOnPath(lane, plot.x, plot.y);
+    const troll = spawnEnemy(state, 'troll');
+    troll.pathDistance = near.distance;
+    troll.x = near.x;
+    troll.y = near.y;
+
+    art.cooldown = 0;
+    for (let i = 0; i < 45; i++) {
+      stepSimulation(state, 0.05);
+      if (state.burnZones.length > 0) break;
+    }
+    assert.ok(state.burnZones.length >= 1, 'Lv4 Artillery shell should create a burning crater zone');
+    const events = drainEvents(state);
+    assert.ok(
+      events.some((ev) => ev.type === 'damage_dealt' && ev.isCrit),
+      'Forced crit RNG should emit damage_dealt with isCrit=true',
+    );
+  } finally {
+    setSimulationRng(() => Math.random());
+  }
+});
+
+test('Stage-specific waves have distinct titles and unique biome bosses per map', () => {
+  const highlandsW8 = getMapWaves('highlands')[7];
+  const frostpeakW8 = getMapWaves('frostpeak')[7];
+  const calderaW8 = getMapWaves('caldera')[7];
+
+  assert.ok(highlandsW8.groups.some((g) => g.type === 'troll'), 'Highlands W8 should feature Forest Troll boss');
+  assert.ok(frostpeakW8.groups.some((g) => g.type === 'yeti'), 'Frostpeak W8 should feature Frost Yeti boss');
+  assert.ok(calderaW8.groups.some((g) => g.type === 'golem'), 'Caldera W8 should feature Magma Golem boss');
+  assert.notEqual(highlandsW8.title, frostpeakW8.title);
+  assert.notEqual(frostpeakW8.title, calderaW8.title);
+  assert.ok(ENEMY_DEFS.yeti.isBoss && (ENEMY_DEFS.yeti.slowResist ?? 0) >= 0.75);
+  assert.ok(ENEMY_DEFS.golem.isBoss && ENEMY_DEFS.golem.armor >= 0.5);
 });

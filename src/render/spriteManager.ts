@@ -12,12 +12,15 @@ export const SPRITE_KEYS = [
   'tower-ice-1',
   'tower-ice-2',
   'tower-ice-3',
+  'tower-ice-4',
   'tower-mage-1',
   'tower-mage-2',
   'tower-mage-3',
+  'tower-mage-4',
   'tower-artillery-1',
   'tower-artillery-2',
   'tower-artillery-3',
+  'tower-artillery-4',
   'enemy-goblin',
   'enemy-goblin-2',
   'enemy-orc',
@@ -30,6 +33,10 @@ export const SPRITE_KEYS = [
   'enemy-knight-2',
   'enemy-troll',
   'enemy-troll-2',
+  'enemy-yeti',
+  'enemy-yeti-2',
+  'enemy-golem',
+  'enemy-golem-2',
   'ally-soldier',
   'ally-hero',
   'ally-hero-walk',
@@ -222,13 +229,24 @@ export class SpriteManager {
         this.meteorSprites.delete(id);
       }
     }
+    // 5b. Glowing Magma Burn Zones (from Lv4 Artillery Colossus Mortar)
+    for (const bz of state.burnZones) {
+      const fade = Math.min(1, bz.remaining / 0.8);
+      const pulse = 0.85 + Math.sin(timeSec * 8 + bz.id) * 0.15;
+      this.groundFxGraphics.fillStyle(0xff4f1a, 0.24 * fade * pulse);
+      this.groundFxGraphics.fillEllipse(bz.x, bz.y + 4, bz.radius * 2, bz.radius * 1.15);
+      this.groundFxGraphics.fillStyle(0xffae34, 0.2 * fade);
+      this.groundFxGraphics.fillEllipse(bz.x, bz.y + 4, bz.radius * 1.25, bz.radius * 0.72);
+      this.groundFxGraphics.lineStyle(2.2, 0xff8b2b, 0.65 * fade * pulse);
+      this.groundFxGraphics.strokeEllipse(bz.x, bz.y + 4, bz.radius * 2, bz.radius * 1.15);
+    }
   }
 
   private syncTower(tower: TowerEntity, timeSec: number, selected: boolean, popScale: number): void {
     const texKey =
       tower.type === 'archer' && tower.level === 4 && tower.specialization
         ? `tower-archer-4-${tower.specialization}`
-        : `tower-${tower.type}-${Math.min(3, tower.level)}`;
+        : `tower-${tower.type}-${tower.level}`;
     let spr = this.towerSprites.get(tower.id);
     if (!spr) {
       spr = this.scene.add.image(tower.x, tower.y + 12, texKey).setOrigin(0.5, 0.9);
@@ -246,11 +264,20 @@ export class SpriteManager {
     const gg = this.groundFxGraphics;
     gg.fillStyle(0x1b3016, 0.52);
     gg.fillEllipse(tower.x, tower.y + 9, 60 * popScale, 33 * popScale);
-    if (tower.level === 4 && tower.specialization) {
-      const auraCol = tower.specialization === 'multishot' ? 0x34d399 : 0xf97316;
-      const pulse = 0.35 + 0.15 * Math.sin(timeSec * 4 + tower.id);
-      gg.lineStyle(2.2, auraCol, pulse);
-      gg.strokeEllipse(tower.x, tower.y + 7, 68 * popScale, 39 * popScale);
+    if (tower.level === 4) {
+      const auraCol =
+        tower.type === 'archer'
+          ? tower.specialization === 'multishot'
+            ? 0x34d399
+            : 0xf97316
+          : tower.type === 'ice'
+            ? 0x56d8ff
+            : tower.type === 'mage'
+              ? 0xd946ef
+              : 0xff7b29;
+      const pulse = 0.38 + 0.16 * Math.sin(timeSec * 4 + tower.id);
+      gg.lineStyle(2.4, auraCol, pulse);
+      gg.strokeEllipse(tower.x, tower.y + 7, 70 * popScale, 40 * popScale);
     }
     if (selected) {
       gg.lineStyle(3, 0xffe478, 0.95);
@@ -584,7 +611,7 @@ export class SpriteManager {
       const barW = e.isBoss ? 58 : 28;
       const barH = e.isBoss ? 6 : 4;
       const barOffset =
-        e.type === 'troll'
+        e.isBoss
           ? 100
           : e.type === 'bat'
             ? 64
@@ -593,7 +620,9 @@ export class SpriteManager {
               : e.type === 'orc' || e.type === 'shaman'
                 ? 52
                 : 42;
-      this.drawHealthBar(e.x, e.y - barOffset - bob, barW, barH, e.hp / e.maxHp, e.isBoss ? 0xff4d4f : 0xe84848);
+      const barCol =
+        e.type === 'yeti' ? 0x56d8ff : e.type === 'golem' ? 0xff7b29 : e.isBoss ? 0xff4d4f : 0xe84848;
+      this.drawHealthBar(e.x, e.y - barOffset - bob, barW, barH, e.hp / e.maxHp, barCol);
     }
   }
 

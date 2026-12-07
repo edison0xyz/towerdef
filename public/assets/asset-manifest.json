@@ -50,48 +50,6 @@
       "technical_checks_passed": true
     },
     {
-      "id": "tower-barracks-1",
-      "path": "assets/sprites/tower-barracks-1.png",
-      "size": "160x160",
-      "pivot": "bottom-center",
-      "source": {
-        "kind": "ai_generated",
-        "tool": "Antigravity image-generator",
-        "seed_reference": "towers_archer_1796615766261.jpg",
-        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
-      },
-      "license": "Project-owned generated game asset",
-      "technical_checks_passed": true
-    },
-    {
-      "id": "tower-barracks-2",
-      "path": "assets/sprites/tower-barracks-2.png",
-      "size": "160x160",
-      "pivot": "bottom-center",
-      "source": {
-        "kind": "ai_generated",
-        "tool": "Antigravity image-generator",
-        "seed_reference": "towers_archer_1796615766261.jpg",
-        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
-      },
-      "license": "Project-owned generated game asset",
-      "technical_checks_passed": true
-    },
-    {
-      "id": "tower-barracks-3",
-      "path": "assets/sprites/tower-barracks-3.png",
-      "size": "160x160",
-      "pivot": "bottom-center",
-      "source": {
-        "kind": "ai_generated",
-        "tool": "Antigravity image-generator",
-        "seed_reference": "towers_archer_1796615766261.jpg",
-        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
-      },
-      "license": "Project-owned generated game asset",
-      "technical_checks_passed": true
-    },
-    {
       "id": "tower-mage-1",
       "path": "assets/sprites/tower-mage-1.png",
       "size": "160x160",
@@ -603,6 +561,92 @@
         "kind": "derived_edit",
         "base": "tower-archer-3.png",
         "post_processing": "Crimson-slate Lv4 Repeater Bastion palette variant derived from tower-archer-3.png"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-ice-4",
+      "path": "assets/sprites/tower-ice-4.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "post_processing": "Deterministic magenta chroma-key removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-mage-4",
+      "path": "assets/sprites/tower-mage-4.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "post_processing": "Deterministic green chroma-key removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-artillery-4",
+      "path": "assets/sprites/tower-artillery-4.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_asset",
+        "tool": "Pillow deterministic sprite upgrade from tower-artillery-3.png"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-yeti",
+      "path": "assets/sprites/enemy-yeti.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_asset",
+        "tool": "Pillow deterministic Frost Yeti biome boss variant from enemy-troll.png"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-yeti-2",
+      "path": "assets/sprites/enemy-yeti-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_asset",
+        "tool": "Pillow deterministic Frost Yeti biome boss frame 2 from enemy-troll-2.png"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-golem",
+      "path": "assets/sprites/enemy-golem.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_asset",
+        "tool": "Pillow deterministic Magma Golem biome boss variant from enemy-troll.png"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-golem-2",
+      "path": "assets/sprites/enemy-golem-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_asset",
+        "tool": "Pillow deterministic Magma Golem biome boss frame 2 from enemy-troll-2.png"
       },
       "license": "Project-owned generated game asset",
       "technical_checks_passed": true

@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import {
   ARCHER_SPECIALIZATIONS,
+  ENEMY_DEFS,
   GAME_HEIGHT,
   GAME_WIDTH,
   METEOR_RADIUS,
@@ -368,8 +369,12 @@ export class BattleScene extends Phaser.Scene {
         break;
       case 'projectile_fired':
         if (ev.kind === 'arrow') soundEngine.playArrowTwang();
-        else if (ev.kind === 'magic') soundEngine.playMagicBolt();
+        else if (ev.kind === 'icicle') soundEngine.playIcicleSpear();
+        else if (ev.kind === 'magic') soundEngine.playChainLightning();
         else soundEngine.playCannonFire();
+        break;
+      case 'chain_lightning':
+        this.effects.spawnChainLightning(ev.points, ev.level);
         break;
       case 'frost_nova':
         this.effects.spawnFrostNova(ev.x, ev.y, ev.radius, ev.level);
@@ -379,15 +384,19 @@ export class BattleScene extends Phaser.Scene {
         this.effects.spawnHealPulse(ev.x, ev.y, ev.radius, ev.amount);
         break;
       case 'damage_dealt':
-        this.effects.spawnDamageNumber(ev.x, ev.y, ev.amount, ev.damageType, ev.resisted);
+        this.effects.spawnDamageNumber(ev.x, ev.y, ev.amount, ev.damageType, ev.resisted, ev.isCrit);
+        if (ev.isCrit) soundEngine.playCritHit();
         break;
-      case 'enemy_killed':
+      case 'enemy_killed': {
+        const isBoss = Boolean(ENEMY_DEFS[ev.enemyType]?.isBoss);
+        const bossSparkCol = ev.enemyType === 'yeti' ? 0x7ae7ff : ev.enemyType === 'golem' ? 0xff7b29 : 0x62d450;
         this.effects.spawnGoldPopup(ev.x, ev.y, ev.bounty);
         this.effects.spawnEnemyDeath(ev.x, ev.y, ev.enemyType);
-        this.effects.spawnSparks(ev.x, ev.y, ev.enemyType === 'troll' ? 0x62d450 : 0xffd56b, ev.enemyType === 'troll' ? 24 : 5);
+        this.effects.spawnSparks(ev.x, ev.y, isBoss ? bossSparkCol : 0xffd56b, isBoss ? 24 : 5);
         soundEngine.playCoinChime();
-        if (ev.enemyType === 'troll') this.effects.addTrauma(0.65);
+        if (isBoss) this.effects.addTrauma(0.65);
         break;
+      }
       case 'explosion':
         this.effects.spawnExplosion(ev.x, ev.y, ev.radius, ev.isMeteor);
         soundEngine.playExplosion(ev.isMeteor);

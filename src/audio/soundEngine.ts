@@ -13,6 +13,9 @@ type SfxKey =
   | 'reinforce'
   | 'leak'
   | 'frost'
+  | 'icicle'
+  | 'lightning'
+  | 'crit'
   | 'hero_cleave'
   | 'hero_level'
   | 'victory'
@@ -430,6 +433,84 @@ export class SoundEngine {
     nGain.connect(this.sfxBus);
     src.start(now);
     src.stop(now + 0.25);
+  }
+
+  public playIcicleSpear(): void {
+    if (!this.canTrigger('icicle', 65)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus) return;
+    const now = ctx.currentTime;
+    const p = this.pitchJitter(0.08);
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1480 * p, now);
+    osc.frequency.exponentialRampToValueAtTime(640 * p, now + 0.09);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.connect(gain);
+    gain.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  }
+
+  public playChainLightning(): void {
+    if (!this.canTrigger('lightning', 80)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const p = this.pitchJitter(0.1);
+
+    // Crackling high-voltage zap noise
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2800 * p, now);
+    bp.frequency.exponentialRampToValueAtTime(950 * p, now + 0.16);
+    bp.Q.value = 3.2;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.24, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+    src.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + 0.18);
+
+    // Electric arc pitch drop
+    const osc = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(920 * p, now);
+    osc.frequency.exponentialRampToValueAtTime(240 * p, now + 0.14);
+    oGain.gain.setValueAtTime(0.11, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.connect(oGain);
+    oGain.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  public playCritHit(): void {
+    if (!this.canTrigger('crit', 60)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus) return;
+    const now = ctx.currentTime;
+    const p = this.pitchJitter(0.05);
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1180 * p, now);
+    osc.frequency.exponentialRampToValueAtTime(1760 * p, now + 0.08);
+    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    osc.connect(gain);
+    gain.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.12);
   }
 
   public playHeroCleave(): void {

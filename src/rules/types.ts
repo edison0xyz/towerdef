@@ -5,7 +5,7 @@ export interface Vec2 {
 
 export type TowerType = 'archer' | 'ice' | 'mage' | 'artillery';
 export type ArcherSpecialization = 'multishot' | 'rapid';
-export type EnemyType = 'goblin' | 'orc' | 'bat' | 'shaman' | 'knight' | 'troll';
+export type EnemyType = 'goblin' | 'orc' | 'bat' | 'shaman' | 'knight' | 'troll' | 'yeti' | 'golem';
 export type DamageType = 'physical' | 'magic' | 'explosive' | 'frost';
 export type TargetingMode = 'first' | 'strongest' | 'closest';
 export type SpellType = 'reinforcements' | 'meteor';
@@ -35,6 +35,14 @@ export interface TowerLevelStats {
   multiTargetCount?: number;
   slowFactor?: number;
   slowDuration?: number;
+  icicleDamage?: number;
+  icicleFireRate?: number;
+  icicleTargetCount?: number;
+  chainCount?: number;
+  chainRadius?: number;
+  chainFalloff?: number;
+  burnDps?: number;
+  burnDuration?: number;
 }
 
 export interface TowerSpecializationDef {
@@ -51,10 +59,12 @@ export interface TowerDefinition {
   name: string;
   shortName: string;
   description: string;
+  lv4Name?: string;
+  lv4Description?: string;
   damageType: DamageType;
   accentColor: number;
   canHitFlying: boolean;
-  levels: [TowerLevelStats, TowerLevelStats, TowerLevelStats];
+  levels: TowerLevelStats[];
 }
 
 export interface EnemyDefinition {
@@ -129,6 +139,7 @@ export interface TowerEntity {
   totalInvested: number;
   cooldown: number;
   maxCooldown: number;
+  secondaryCooldown: number;
   fireAnim: number;
   aimAngle: number;
 }
@@ -226,8 +237,8 @@ export interface EnemyEntity {
 
 export interface ProjectileEntity {
   id: number;
-  kind: 'arrow' | 'magic' | 'shell';
-  variant?: 'normal' | 'volley' | 'rapid';
+  kind: 'arrow' | 'magic' | 'shell' | 'icicle';
+  variant?: 'normal' | 'volley' | 'rapid' | 'lv4';
   fromX: number;
   fromY: number;
   x: number;
@@ -238,12 +249,27 @@ export interface ProjectileEntity {
   damage: number;
   damageType: DamageType;
   splashRadius: number;
+  slowFactor?: number;
+  slowDuration?: number;
+  burnDps?: number;
+  burnDuration?: number;
   speed: number;
   progress: number;
   flightDuration: number;
   elapsed: number;
   arcHeight: number;
   angle: number;
+}
+
+export interface BurnZone {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  dps: number;
+  tickTimer: number;
+  remaining: number;
+  maxDuration: number;
 }
 
 export interface PendingMeteor {
@@ -272,10 +298,11 @@ export type GameEvent =
   | { type: 'tower_built'; towerId: number; towerType: TowerType; x: number; y: number }
   | { type: 'tower_upgraded'; towerId: number; towerType: TowerType; level: number; x: number; y: number }
   | { type: 'tower_sold'; x: number; y: number; refund: number }
-  | { type: 'projectile_fired'; kind: 'arrow' | 'magic' | 'shell'; x: number; y: number }
+  | { type: 'projectile_fired'; kind: 'arrow' | 'magic' | 'shell' | 'icicle'; x: number; y: number }
+  | { type: 'chain_lightning'; points: Vec2[]; level: number }
   | { type: 'frost_nova'; x: number; y: number; radius: number; level: number }
   | { type: 'enemy_healed'; x: number; y: number; radius: number; amount: number }
-  | { type: 'damage_dealt'; x: number; y: number; amount: number; damageType: DamageType; resisted: boolean }
+  | { type: 'damage_dealt'; x: number; y: number; amount: number; damageType: DamageType; resisted: boolean; isCrit: boolean }
   | { type: 'melee_clash'; x: number; y: number; heavy?: boolean }
   | { type: 'explosion'; x: number; y: number; radius: number; isMeteor: boolean }
   | { type: 'enemy_killed'; x: number; y: number; enemyType: EnemyType; bounty: number }
@@ -319,6 +346,7 @@ export interface GameState {
   enemies: EnemyEntity[];
   projectiles: ProjectileEntity[];
   pendingMeteors: PendingMeteor[];
+  burnZones: BurnZone[];
   spells: Record<SpellType, SpellState>;
   events: GameEvent[];
 }

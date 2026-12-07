@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
-import type { DamageType, EnemyType } from '../rules/types.ts';
-import { getCameraBaseScroll, uiTextStyle } from '../ui/typography.ts';
+import type { DamageType, EnemyType, Vec2 } from '../rules/types.ts';
+import { getCameraBaseScroll, RENDER_DPR, uiTextStyle } from '../ui/typography.ts';
 
 interface Particle {
   x: number;
@@ -77,12 +77,36 @@ interface FrostNovaWave {
   spikes: number;
 }
 
+interface LightningBolt {
+  segments: Vec2[][];
+  life: number;
+  maxLife: number;
+  level: number;
+}
+
 interface FloatingLabel {
   text: Phaser.GameObjects.Text;
   vy: number;
   life: number;
   maxLife: number;
+  active: boolean;
 }
+
+interface CritPopupSlot {
+  texKey: string;
+  canvasTex: Phaser.Textures.CanvasTexture;
+  image: Phaser.GameObjects.Image;
+  vy: number;
+  life: number;
+  maxLife: number;
+  baseScale: number;
+  active: boolean;
+}
+
+const MAX_POOLED_LABELS = 64;
+const MAX_POOLED_CRITS = 18;
+const CRIT_CANVAS_W = 164;
+const CRIT_CANVAS_H = 68;
 
 export class EffectsManager {
   private scene: Phaser.Scene;
@@ -93,9 +117,13 @@ export class EffectsManager {
   private deathDebris: DeathDebris[] = [];
   private shockwaves: Shockwave[] = [];
   private frostNovas: FrostNovaWave[] = [];
+  private lightningBolts: LightningBolt[] = [];
   private blastSprites: BlastSpriteEffect[] = [];
   private scorches: ScorchMark[] = [];
-  private labels: FloatingLabel[] = [];
+
+  // Pooled floating text labels (zero Text allocation/GC churn during heavy Lv4 waves!)
+  private labelPool: FloatingLabel[] = [];
+  private critPool: CritPopupSlot[] = [];
 
   // Trauma-based camera shake (decays in real time, smooth summed sines)
   private trauma = 0;
@@ -120,38 +148,230 @@ export class EffectsManager {
     const t = this.towerPopTimers.get(towerId);
     if (!t || t <= 0) return 1;
     const progress = 1 - t / 0.24;
-    // Ease-out back overshoot
-    const s = 1 + Math.sin(progress * Math.PI) * 0.22;
-    return s;
+    return 1 + Math.sin(progress * Math.PI) * 0.22;
+  }
+
+  private acquireLabel(): FloatingLabel {
+    for (const item of this.labelPool) {
+      if (!item.active) return item;
+    }
+    if (this.labelPool.length < MAX_POOLED_LABELS) {
+      const txt = this.scene.add
+        .text(
+          0,
+          0,
+          '',
+          uiTextStyle({
+            fontSize: '15px',
+            fontStyle: '700',
+            color: '#ffffff',
+            stroke: '#161310',
+            strokeThickness: 3.5,
+          }),
+        )
+        .setOrigin(0.5)
+        .setDepth(45)
+        .setVisible(false);
+      const slot: FloatingLabel = { text: txt, vy: -34, life: 0, maxLife: 0.85, active: false };
+      this.labelPool.push(slot);
+      return slot;
+    }
+    // Recycle oldest active label when pool is full
+    let oldest = this.labelPool[0];
+    for (const item of this.labelPool) {
+      if (item.life < oldest.life) oldest = item;
+    }
+    return oldest;
+  }
+
+  private acquireCritSlot(): CritPopupSlot {
+    for (const slot of this.critPool) {
+      if (!slot.active) return slot;
+    }
+    if (this.critPool.length < MAX_POOLED_CRITS) {
+      const idx = this.critPool.length;
+      const texKey = `crit-ms-slot-${idx}`;
+      if (this.scene.textures.exists(texKey)) {
+        this.scene.textures.remove(texKey);
+      }
+      const canvasTex = this.scene.textures.createCanvas(
+        texKey,
+        Math.round(CRIT_CANVAS_W * RENDER_DPR),
+        Math.round(CRIT_CANVAS_H * RENDER_DPR),
+      );
+      if (!canvasTex) {
+        throw new Error('Failed to create crit popup canvas texture');
+      }
+      const image = this.scene.add
+        .image(0, 0, texKey)
+        .setOrigin(0.5)
+        .setDisplaySize(CRIT_CANVAS_W, CRIT_CANVAS_H)
+        .setDepth(48)
+        .setVisible(false);
+      const slot: CritPopupSlot = {
+        texKey,
+        canvasTex,
+        image,
+        vy: -42,
+        life: 0,
+        maxLife: 0.95,
+        baseScale: 1 / RENDER_DPR,
+        active: false,
+      };
+      this.critPool.push(slot);
+      return slot;
+    }
+    let oldest = this.critPool[0];
+    for (const slot of this.critPool) {
+      if (slot.life < oldest.life) oldest = slot;
+    }
+    return oldest;
+  }
+
+  /**
+   * Paints a MapleStory-style critical damage badge onto a pooled HiDPI CanvasTexture:
+   * golden-white spiky starburst flash on the left + chunky bold crimson-to-hot-pink gradient
+   * digits with crisp thick white inner stroke and bold black outer outline!
+   */
+  private paintMapleStoryCrit(slot: CritPopupSlot, valueText: string): void {
+    const ctx = slot.canvasTex.getContext();
+    const w = CRIT_CANVAS_W;
+    const h = CRIT_CANVAS_H;
+    ctx.save();
+    ctx.setTransform(RENDER_DPR, 0, 0, RENDER_DPR, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const fontSize = valueText.length >= 4 ? 27 : 31;
+    ctx.font = `900 ${fontSize}px "Fredoka", "Trebuchet MS", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const textWidth = ctx.measureText(valueText).width;
+
+    // Position the starburst right behind the top-left of the first digit (MapleStory signature!)
+    const textCenterX = w * 0.54;
+    const textCenterY = h * 0.54;
+    const burstX = Math.max(24, textCenterX - textWidth * 0.5 - 4);
+    const burstY = textCenterY - 2;
+
+    // 1. Soft golden outer glow around the starburst
+    const glow = ctx.createRadialGradient(burstX, burstY, 2, burstX, burstY, 24);
+    glow.addColorStop(0, 'rgba(255, 255, 240, 0.98)');
+    glow.addColorStop(0.45, 'rgba(255, 212, 64, 0.85)');
+    glow.addColorStop(1, 'rgba(255, 160, 0, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(burstX, burstY, 24, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 2. Asymmetric spiky 7-point comic starburst (bright gold outer, pure white core)
+    const drawStar = (outerR: number, innerR: number, fill: string) => {
+      const spikes = 7;
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      for (let i = 0; i < spikes * 2; i++) {
+        const a = (i * Math.PI) / spikes - Math.PI * 0.82;
+        const r = i % 2 === 0 ? outerR * (i === 0 || i === 12 ? 1.18 : 0.94) : innerR;
+        const px = burstX + Math.cos(a) * r;
+        const py = burstY + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+    };
+    drawStar(21, 8, '#ffbe26');
+    drawStar(16, 6.2, '#ffffff');
+
+    // 3. Draw each digit slightly staggered for authentic MapleStory chunky punch!
+    const chars = valueText.split('');
+    const charWidths = chars.map((c) => Math.max(12, ctx.measureText(c).width * 0.9));
+    const totalW = charWidths.reduce((a, b) => a + b, 0);
+    let cursorX = textCenterX - totalW * 0.5;
+
+    // Pass A: Thick jet-black outer outline
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#12090d';
+    ctx.lineWidth = 10.5;
+    chars.forEach((ch, idx) => {
+      const cx = cursorX + charWidths[idx] * 0.5;
+      const cy = textCenterY + (idx % 2 === 0 ? -1.5 : 1.5);
+      ctx.strokeText(ch, cx, cy);
+      cursorX += charWidths[idx];
+    });
+
+    // Pass B: Crisp pure-white inner outline
+    cursorX = textCenterX - totalW * 0.5;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 5.2;
+    chars.forEach((ch, idx) => {
+      const cx = cursorX + charWidths[idx] * 0.5;
+      const cy = textCenterY + (idx % 2 === 0 ? -1.5 : 1.5);
+      ctx.strokeText(ch, cx, cy);
+      cursorX += charWidths[idx];
+    });
+
+    // Pass C: Vivid MapleStory crimson-red -> hot-pink -> magenta vertical gradient fill
+    const grad = ctx.createLinearGradient(0, textCenterY - fontSize * 0.52, 0, textCenterY + fontSize * 0.52);
+    grad.addColorStop(0.0, '#ff1738');
+    grad.addColorStop(0.45, '#ff267e');
+    grad.addColorStop(1.0, '#ff68cf');
+    ctx.fillStyle = grad;
+
+    cursorX = textCenterX - totalW * 0.5;
+    chars.forEach((ch, idx) => {
+      const cx = cursorX + charWidths[idx] * 0.5;
+      const cy = textCenterY + (idx % 2 === 0 ? -1.5 : 1.5);
+      ctx.fillText(ch, cx, cy);
+      cursorX += charWidths[idx];
+    });
+
+    ctx.restore();
+    slot.canvasTex.refresh();
   }
 
   spawnFloatingText(x: number, y: number, content: string, color: string, fontSize = 15, riseSpeed = 34): void {
-    const txt = this.scene.add
-      .text(
-        Math.round(x),
-        Math.round(y),
-        content,
-        uiTextStyle({
-          fontSize: `${fontSize}px`,
-          fontStyle: '700',
-          color,
-          stroke: '#161310',
-          strokeThickness: 3.5,
-        }),
-      )
-      .setOrigin(0.5)
-      .setDepth(45);
-
-    this.labels.push({
-      text: txt,
-      vy: -riseSpeed,
-      life: 0.85,
-      maxLife: 0.85,
-    });
+    const slot = this.acquireLabel();
+    slot.active = true;
+    slot.vy = -riseSpeed;
+    slot.life = 0.85;
+    slot.maxLife = 0.85;
+    slot.text
+      .setPosition(Math.round(x), Math.round(y))
+      .setText(content)
+      .setColor(color)
+      .setFontSize(fontSize)
+      .setAlpha(1)
+      .setVisible(true);
   }
 
-  spawnDamageNumber(x: number, y: number, amount: number, damageType: DamageType, resisted: boolean): void {
+  spawnDamageNumber(
+    x: number,
+    y: number,
+    amount: number,
+    damageType: DamageType,
+    resisted: boolean,
+    isCrit = false,
+  ): void {
     const jitterX = (Math.random() - 0.5) * 14;
+    if (isCrit) {
+      const slot = this.acquireCritSlot();
+      this.paintMapleStoryCrit(slot, `${amount}`);
+      slot.active = true;
+      slot.vy = -44;
+      slot.life = 1.0;
+      slot.maxLife = 1.0;
+      slot.image
+        .setPosition(Math.round(x + jitterX), Math.round(y - 8))
+        .setAlpha(1)
+        .setAngle((Math.random() - 0.5) * 7)
+        .setScale(slot.baseScale * 1.48)
+        .setVisible(true);
+      this.spawnSparks(x, y, 0xff5ec4, 6);
+      this.spawnSparks(x, y, 0xffe46b, 4);
+      return;
+    }
+
     let color = '#ffffff';
     let size = 13;
     if (damageType === 'magic') {
@@ -167,8 +387,39 @@ export class EffectsManager {
       color = '#a6b1bc';
       size = 12;
     }
-    const label = resisted ? `${amount}` : `${amount}`;
-    this.spawnFloatingText(x + jitterX, y, label, color, size, 28);
+    this.spawnFloatingText(x + jitterX, y, `${amount}`, color, size, 28);
+  }
+
+  spawnChainLightning(points: Vec2[], level: number): void {
+    if (points.length < 2) return;
+    const segments: Vec2[][] = [];
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i];
+      const b = points[i + 1];
+      const dist = Math.hypot(b.x - a.x, b.y - a.y);
+      const steps = Math.max(3, Math.min(8, Math.round(dist / 24)));
+      const sub: Vec2[] = [a];
+      const perpX = dist > 0.001 ? -(b.y - a.y) / dist : 0;
+      const perpY = dist > 0.001 ? (b.x - a.x) / dist : 0;
+      for (let s = 1; s < steps; s++) {
+        const t = s / steps;
+        const jag = (Math.random() - 0.5) * (level >= 4 ? 18 : 14);
+        sub.push({
+          x: a.x + (b.x - a.x) * t + perpX * jag,
+          y: a.y + (b.y - a.y) * t + perpY * jag,
+        });
+      }
+      sub.push(b);
+      segments.push(sub);
+      // Electric impact sparks at every chained target
+      this.spawnSparks(b.x, b.y, level >= 4 ? 0xf0abfc : 0xc084fc, 5);
+    }
+    this.lightningBolts.push({
+      segments,
+      life: 0.24,
+      maxLife: 0.24,
+      level,
+    });
   }
 
   spawnGoldPopup(x: number, y: number, amount: number): void {
@@ -176,7 +427,6 @@ export class EffectsManager {
   }
 
   spawnExplosion(x: number, y: number, radius: number, isMeteor: boolean): void {
-    // Big, inviting hand-painted comic fireball sprite burst!
     if (this.scene.textures.exists('fx-explosion')) {
       const blast = this.scene.add
         .image(x, y - 6, 'fx-explosion')
@@ -194,7 +444,6 @@ export class EffectsManager {
       });
     }
 
-    // Double punchy shockwave rings (bright inner blast + fiery outer pressure wave)
     this.shockwaves.push({
       x,
       y,
@@ -224,7 +473,6 @@ export class EffectsManager {
       maxLife: isMeteor ? 8 : 4.5,
     });
 
-    // Billowing smoke clouds around the blast
     const puffCount = isMeteor ? 10 : 6;
     for (let i = 0; i < puffCount; i++) {
       const a = (Math.PI * 2 * i) / puffCount + (Math.random() - 0.5) * 0.4;
@@ -242,7 +490,6 @@ export class EffectsManager {
       });
     }
 
-    // Blazing flying sparks & burning embers
     const count = isMeteor ? 36 : 22;
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
@@ -273,7 +520,6 @@ export class EffectsManager {
       spikes: 10 + level * 2,
     });
 
-    // Swirling icy snowflake crystals bursting outward
     const count = 14 + level * 4;
     for (let i = 0; i < count; i++) {
       const a = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.25;
@@ -325,11 +571,19 @@ export class EffectsManager {
   }
 
   spawnEnemyDeath(x: number, y: number, enemyType: EnemyType): void {
-    const isBoss = enemyType === 'troll';
+    const isBoss = enemyType === 'troll' || enemyType === 'yeti' || enemyType === 'golem';
     const puffCount = isBoss ? 12 : 5;
-    const puffColor = isBoss ? 0x6ea35a : enemyType === 'knight' ? 0xc2cbd4 : 0xd9d2be;
+    const puffColor =
+      enemyType === 'yeti'
+        ? 0xb8f0ff
+        : enemyType === 'golem'
+          ? 0xff7b29
+          : enemyType === 'troll'
+            ? 0x6ea35a
+            : enemyType === 'knight'
+              ? 0xc2cbd4
+              : 0xd9d2be;
 
-    // Expanding cartoon dust/smoke "poof" clouds
     for (let i = 0; i < puffCount; i++) {
       const a = (Math.PI * 2 * i) / puffCount + (Math.random() - 0.5) * 0.5;
       const spd = (isBoss ? 36 : 18) + Math.random() * (isBoss ? 40 : 22);
@@ -346,11 +600,10 @@ export class EffectsManager {
       });
     }
 
-    // Tumbling bones / tiny skull / broken armor plate that bounce and settle on the road
     const boneCount = isBoss ? 5 : 2;
     for (let i = 0; i < boneCount; i++) {
       const kind: DeathDebris['kind'] =
-        i === 0 ? (enemyType === 'knight' ? 'plate' : 'skull') : 'bone';
+        i === 0 ? (enemyType === 'knight' || enemyType === 'golem' ? 'plate' : 'skull') : 'bone';
       this.deathDebris.push({
         x: x + (Math.random() - 0.5) * 8,
         y: y - 8,
@@ -420,7 +673,7 @@ export class EffectsManager {
       else this.towerPopTimers.set(id, next);
     }
 
-    // 2. Update camera trauma shake in real time (relative to HiDPI base scroll!)
+    // 2. Update camera trauma shake in real time (relative to HiDPI base scroll)
     const cam = this.scene.cameras.main;
     const base = getCameraBaseScroll();
     if (this.trauma > 0) {
@@ -435,17 +688,36 @@ export class EffectsManager {
       }
     }
 
-    // 3. Floating labels
-    for (let i = this.labels.length - 1; i >= 0; i--) {
-      const l = this.labels[i];
+    // 3. Pooled floating labels
+    for (const l of this.labelPool) {
+      if (!l.active) continue;
       l.life -= realDt;
       if (l.life <= 0) {
-        l.text.destroy();
-        this.labels.splice(i, 1);
+        l.active = false;
+        l.text.setVisible(false);
         continue;
       }
       l.text.y += l.vy * realDt;
       l.text.setAlpha(Math.min(1, (l.life / l.maxLife) * 1.6));
+    }
+
+    // 3b. Pooled MapleStory crit popups (punchy pop-in overshoot then float & fade!)
+    for (const c of this.critPool) {
+      if (!c.active) continue;
+      c.life -= realDt;
+      if (c.life <= 0) {
+        c.active = false;
+        c.image.setVisible(false);
+        continue;
+      }
+      const elapsed = 1 - c.life / c.maxLife;
+      const popScale =
+        elapsed < 0.14
+          ? 1.48 - (elapsed / 0.14) * 0.36
+          : 1.12;
+      c.image.y += c.vy * (elapsed < 0.2 ? 0.55 : 1) * realDt;
+      c.image.setScale(c.baseScale * popScale);
+      c.image.setAlpha(elapsed < 0.65 ? 1 : Math.max(0, 1 - (elapsed - 0.65) / 0.35));
     }
 
     // 4. Scorches & settled bone/skull death debris on the road
@@ -490,7 +762,7 @@ export class EffectsManager {
       this.drawDebrisItem(d, alpha);
     }
 
-    // 5. Hand-painted blast sprites, Frost Nova waves, shockwaves, death poof clouds & particles
+    // 5. Blast sprites, Frost Nova waves, Chain Lightning arcs, shockwaves, puffs & particles
     for (let i = this.blastSprites.length - 1; i >= 0; i--) {
       const b = this.blastSprites[i];
       b.life -= realDt;
@@ -500,8 +772,10 @@ export class EffectsManager {
         continue;
       }
       const t = 1 - b.life / b.maxLife;
-      // Snappy expand in first 28% then linger & fade out
-      const pop = t < 0.28 ? b.startScale + (b.peakScale - b.startScale) * (t / 0.28) : b.peakScale * (1 + (t - 0.28) * 0.16);
+      const pop =
+        t < 0.28
+          ? b.startScale + (b.peakScale - b.startScale) * (t / 0.28)
+          : b.peakScale * (1 + (t - 0.28) * 0.16);
       const alpha = t < 0.4 ? 1 : Math.max(0, 1 - (t - 0.4) / 0.6);
       b.sprite.setScale(pop);
       b.sprite.setAlpha(alpha);
@@ -509,6 +783,54 @@ export class EffectsManager {
     }
 
     this.fxGraphics.clear();
+
+    // Chain Lightning electric arcs!
+    for (let i = this.lightningBolts.length - 1; i >= 0; i--) {
+      const bolt = this.lightningBolts[i];
+      bolt.life -= realDt;
+      if (bolt.life <= 0) {
+        this.lightningBolts.splice(i, 1);
+        continue;
+      }
+      const alpha = Math.min(1, (bolt.life / bolt.maxLife) * 1.4);
+      const isLv4 = bolt.level >= 4;
+      for (const seg of bolt.segments) {
+        // Outer violet aura
+        this.fxGraphics.lineStyle(isLv4 ? 9 : 7, 0xa855f7, alpha * 0.38);
+        this.fxGraphics.beginPath();
+        seg.forEach((pt, idx) => {
+          if (idx === 0) this.fxGraphics.moveTo(pt.x, pt.y);
+          else this.fxGraphics.lineTo(pt.x, pt.y);
+        });
+        this.fxGraphics.strokePath();
+
+        // Mid lavender bolt
+        this.fxGraphics.lineStyle(isLv4 ? 4.5 : 3.5, 0xe879f9, alpha * 0.85);
+        this.fxGraphics.beginPath();
+        seg.forEach((pt, idx) => {
+          if (idx === 0) this.fxGraphics.moveTo(pt.x, pt.y);
+          else this.fxGraphics.lineTo(pt.x, pt.y);
+        });
+        this.fxGraphics.strokePath();
+
+        // Pure white electric core
+        this.fxGraphics.lineStyle(isLv4 ? 2.2 : 1.7, 0xffffff, alpha);
+        this.fxGraphics.beginPath();
+        seg.forEach((pt, idx) => {
+          if (idx === 0) this.fxGraphics.moveTo(pt.x, pt.y);
+          else this.fxGraphics.lineTo(pt.x, pt.y);
+        });
+        this.fxGraphics.strokePath();
+
+        // Impact node flash at hop end
+        const end = seg[seg.length - 1];
+        this.fxGraphics.fillStyle(0xf5d0fe, alpha * 0.85);
+        this.fxGraphics.fillCircle(end.x, end.y, isLv4 ? 7 : 5.5);
+        this.fxGraphics.fillStyle(0xffffff, alpha);
+        this.fxGraphics.fillCircle(end.x, end.y, 3);
+      }
+    }
+
     for (let i = this.frostNovas.length - 1; i >= 0; i--) {
       const fn = this.frostNovas[i];
       fn.life -= realDt;
@@ -519,7 +841,6 @@ export class EffectsManager {
       const p = 1 - fn.life / fn.maxLife;
       const curR = 16 + (fn.maxRadius - 16) * (1 - Math.pow(1 - p, 2));
       const alpha = (1 - p) * 0.92;
-      // Icy frost nova wash + crisp jagged frost ring
       this.fxGraphics.fillStyle(0x6be8ff, (1 - p) * 0.24);
       this.fxGraphics.fillCircle(fn.x, fn.y, curR);
       this.fxGraphics.lineStyle(4.5 * (1 - p * 0.4), 0xb8f5ff, alpha);
@@ -527,7 +848,6 @@ export class EffectsManager {
       this.fxGraphics.lineStyle(2.5, 0x4cc9f0, alpha * 0.85);
       this.fxGraphics.strokeCircle(fn.x, fn.y, curR * 0.72);
 
-      // Radiating jagged crystal ice spikes around the expanding frost wave
       for (let s = 0; s < fn.spikes; s++) {
         const a = (Math.PI * 2 * s) / fn.spikes + p * 0.35;
         const inner = curR * 0.76;
@@ -544,6 +864,7 @@ export class EffectsManager {
         );
       }
     }
+
     for (let i = this.deathPuffs.length - 1; i >= 0; i--) {
       const pf = this.deathPuffs[i];
       pf.life -= realDt;
@@ -560,6 +881,7 @@ export class EffectsManager {
       this.fxGraphics.fillStyle(pf.color, (1 - t) * 0.68);
       this.fxGraphics.fillCircle(pf.x, pf.y, r);
     }
+
     for (let i = this.shockwaves.length - 1; i >= 0; i--) {
       const sw = this.shockwaves[i];
       sw.life -= realDt;
@@ -613,7 +935,6 @@ export class EffectsManager {
       g.lineTo(d.x + cos * 5 * s, d.y + sin * 5 * s);
       g.strokePath();
     } else {
-      // Classic cartoon bone with twin end knobs
       const cos = Math.cos(d.angle);
       const sin = Math.sin(d.angle);
       const x1 = d.x - cos * 4.5 * s;
@@ -632,15 +953,23 @@ export class EffectsManager {
   }
 
   destroy(): void {
-    for (const l of this.labels) l.text.destroy();
+    for (const l of this.labelPool) l.text.destroy();
+    for (const c of this.critPool) {
+      c.image.destroy();
+      if (this.scene.textures.exists(c.texKey)) {
+        this.scene.textures.remove(c.texKey);
+      }
+    }
     for (const b of this.blastSprites) b.sprite.destroy();
-    this.labels = [];
+    this.labelPool = [];
+    this.critPool = [];
     this.blastSprites = [];
     this.particles = [];
     this.deathPuffs = [];
     this.deathDebris = [];
     this.shockwaves = [];
     this.frostNovas = [];
+    this.lightningBolts = [];
     this.scorches = [];
   }
 }
