@@ -51,7 +51,7 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyConfig> = {
   veteran: {
     id: 'veteran',
     name: 'Veteran',
-    description: '15 Lives • +28% HP • +10% Speed • 1.3× Score',
+    description: '15 Lives • +28% HP • 1.3× Score',
     lives: 15,
     hpMult: 1.28,
     speedMult: 1.1,
@@ -61,7 +61,7 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyConfig> = {
   heroic: {
     id: 'heroic',
     name: 'Heroic',
-    description: '10 Lives • +52% HP • +16% Speed • 1.7× Score',
+    description: '10 Lives • +52% HP • 1.7× Score',
     lives: 10,
     hpMult: 1.52,
     speedMult: 1.16,

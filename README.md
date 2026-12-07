@@ -4,7 +4,13 @@ A streamlined, immediately playable 2D browser tower defense game built with **T
 
 ## Features
 
-- **Hand-Crafted Winding Battlefield**: Long 2,565 px serpentine road from Goblin Cave entrance → Castle Gate (20 lives) with 10 fixed circular stone build plots at curves and choke points, animated streams, and Castle Gate damage effects.
+- **3 Hand-Crafted Campaign Maps with Organic Spline Roads**:
+  - **Stage 1 — Emerald Highlands**: Lush meadow valley with sweeping S-curves and blue brooks.
+  - **Stage 2 — Frostpeak Pass**: Tighter snow-dusted alpine pass with frozen rivers and faster pacing.
+  - **Stage 3 — Ashen Caldera**: Volcanic basalt gauntlet with glowing lava rivers and **2 converging Goblin Cave entrances**.
+- **3 Difficulty Modes**: **Normal** (20 lives), **Veteran** (15 lives, +28% HP, +10% speed, 1.3× score), and **Heroic** (10 lives, +52% HP, +16% speed, 1.7× score), with per-stage stars and best scores saved in `localStorage`.
+- **6 Enemy Archetypes + Boss**: Goblin, Orc Warrior, **Orc Shaman** (AoE healer), **Goblin Bat Rider** (flying — ignores ground blockers & Artillery splash), Armored Knight (68% armor, 35% slow resistance), and **Forest Troll Boss** (50% slow resistance, heavy slam).
+- **Per-Tower Targeting**: Toggle `First` / `Strongest` / `Closest` on Archer, Mage, and Artillery towers.
 - **Controllable Paladin Hero — Sir Gerald (`H`)**: Click Sir Gerald or press `H` to command him anywhere on the battlefield. Levels up (`Lv 1 → Lv 5`) in combat, inspires nearby allied soldiers with his golden **Valor Aura (+20% damage)**, automatically unleashes armor-ignoring **Radiant Cleave** AoE, and respawns after 14s if defeated.
 - **4 Classic Tower Archetypes (Levels 1 → 2 → 3 + 70% Sell Refund)**:
   - **Archer Tower (70g)**: Fast physical arrows, high single-target DPS.

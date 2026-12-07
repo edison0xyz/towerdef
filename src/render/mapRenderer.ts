@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { GAME_HEIGHT, GAME_WIDTH, ROAD_WIDTH } from '../rules/config.ts';
 import { getMapDef, getMapLanes } from '../rules/maps.ts';
-import { closestPointOnAnyLane, samplePath, type RoadPath } from '../rules/path.ts';
+import { closestPointOnAnyLane, samplePath, smoothCatmullRom, type RoadPath } from '../rules/path.ts';
 import type { BiomeType, MapId, Vec2 } from '../rules/types.ts';
 
 function seededRandom(seed: number): () => number {
@@ -219,9 +219,9 @@ function buildPainterlyTerrainCanvas(scene: Phaser.Scene, mapId: MapId): Phaser.
     ctx.fill();
   }
 
-  // 3. Streams (Water / Frozen Ice / Glowing Molten Lava)
+  // 3. Streams (Water / Frozen Ice / Glowing Molten Lava — smoothed via Catmull-Rom spline!)
   for (const stream of mapDef.streams) {
-    drawPainterlyStream(ctx, stream, pal, rand);
+    drawPainterlyStream(ctx, smoothCatmullRom(stream, 10), pal, rand);
   }
 
   // 4. Smooth Catmull-Rom Spline Winding Roads!

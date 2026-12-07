@@ -212,10 +212,16 @@ export class HudScene extends Phaser.Scene {
     // Stage & Difficulty selector pill button
     const curMap = getMapDef(this.battle.state.mapId);
     const curDiff = DIFFICULTIES[this.battle.state.difficulty];
-    this.createTopButton(748, 212, `Stage ${curMap.stageNumber}: ${curMap.name.split(' ')[0]} • ${curDiff.name} ▾`, () => {
-      this.battle.consumeUiClick();
-      this.openMapSelectModal();
-    });
+    const stageBtn = this.createTopButton(
+      750,
+      216,
+      `S${curMap.stageNumber}: ${curMap.name.split(' ')[0]} • ${curDiff.name} ▾`,
+      () => {
+        this.battle.consumeUiClick();
+        this.openMapSelectModal();
+      },
+    );
+    stageBtn.setFontSize(14);
 
     // Right-side control buttons
     this.speedBtnText = this.createTopButton(910, 88, '1x Speed', () => {
