@@ -11,6 +11,7 @@ import {
   createGameState,
   cycleTowerTargeting,
   getSellRefund,
+  getTowerByPlot,
   isSoldierInspiredByHero,
   selectFirstTarget,
   selectTowerTarget,
@@ -286,4 +287,109 @@ test('Lv4 Archer specialization supports balanced 3-target Multishot Volley and 
   assert.equal(rapid.level, 4);
   assert.equal(rapid.specialization, 'rapid');
   assert.ok(rapid.maxCooldown < 0.27, `Expected rapid cooldown < 0.27s, got ${rapid.maxCooldown}`);
+});
+
+test('Frostpeak Pass (Map 2) and Ashen Caldera (Map 3) are beatable across all 8 waves with a mixed defense', () => {
+  type PlanStep =
+    | { op: 'build'; plot: string; type: 'archer' | 'ice' | 'mage' | 'artillery' }
+    | { op: 'upgrade'; plot: string }
+    | { op: 'spec'; plot: string; spec: 'multishot' | 'rapid' };
+
+  function runFullCampaign(mapId: 'frostpeak' | 'caldera', plan: PlanStep[]) {
+    const state = createGameState(mapId, 'normal');
+    let idx = 0;
+
+    const executePlan = () => {
+      while (idx < plan.length) {
+        const step = plan[idx];
+        if (step.op === 'build') {
+          if (!buildTower(state, step.plot, step.type)) break;
+        } else if (step.op === 'upgrade') {
+          const t = getTowerByPlot(state, step.plot);
+          if (!t || !upgradeTower(state, t.id)) break;
+        } else {
+          const t = getTowerByPlot(state, step.plot);
+          if (!t || !specializeArcherTower(state, t.id, step.spec)) break;
+        }
+        idx += 1;
+      }
+    };
+
+    executePlan();
+    callNextWave(state);
+    for (let tick = 0; tick < 18000 && state.status === 'playing'; tick++) {
+      executePlan();
+      if (state.canCallNextWave && state.enemies.length === 0 && state.currentWave < state.totalWaves) {
+        callNextWave(state);
+      }
+      stepSimulation(state, 0.05);
+    }
+    return state;
+  }
+
+  const frostpeakResult = runFullCampaign('frostpeak', [
+    { op: 'build', plot: 'f2', type: 'archer' },
+    { op: 'build', plot: 'f4', type: 'ice' },
+    { op: 'build', plot: 'f5', type: 'mage' },
+    { op: 'upgrade', plot: 'f2' },
+    { op: 'build', plot: 'f6', type: 'archer' },
+    { op: 'upgrade', plot: 'f4' },
+    { op: 'build', plot: 'f7', type: 'artillery' },
+    { op: 'upgrade', plot: 'f5' },
+    { op: 'upgrade', plot: 'f2' },
+    { op: 'spec', plot: 'f2', spec: 'multishot' },
+    { op: 'build', plot: 'f1', type: 'mage' },
+    { op: 'upgrade', plot: 'f6' },
+    { op: 'upgrade', plot: 'f6' },
+    { op: 'spec', plot: 'f6', spec: 'rapid' },
+    { op: 'upgrade', plot: 'f5' },
+    { op: 'upgrade', plot: 'f4' },
+    { op: 'upgrade', plot: 'f1' },
+    { op: 'upgrade', plot: 'f7' },
+    { op: 'upgrade', plot: 'f1' },
+    { op: 'build', plot: 'f8', type: 'ice' },
+    { op: 'upgrade', plot: 'f8' },
+  ]);
+  assert.equal(frostpeakResult.status, 'victory', `Expected Frostpeak victory, got ${frostpeakResult.status} on W${frostpeakResult.currentWave}`);
+  assert.ok(frostpeakResult.lives >= 10, `Expected healthy lives margin on Frostpeak Normal, got ${frostpeakResult.lives}`);
+
+  const calderaResult = runFullCampaign('caldera', [
+    { op: 'build', plot: 'c3', type: 'archer' },
+    { op: 'build', plot: 'c6', type: 'ice' },
+    { op: 'build', plot: 'c8', type: 'mage' },
+    { op: 'build', plot: 'c1', type: 'archer' },
+    { op: 'upgrade', plot: 'c3' },
+    { op: 'upgrade', plot: 'c6' },
+    { op: 'build', plot: 'c7', type: 'artillery' },
+    { op: 'upgrade', plot: 'c8' },
+    { op: 'upgrade', plot: 'c3' },
+    { op: 'spec', plot: 'c3', spec: 'multishot' },
+    { op: 'build', plot: 'c2', type: 'mage' },
+    { op: 'upgrade', plot: 'c1' },
+    { op: 'upgrade', plot: 'c1' },
+    { op: 'spec', plot: 'c1', spec: 'rapid' },
+    { op: 'upgrade', plot: 'c8' },
+    { op: 'upgrade', plot: 'c6' },
+    { op: 'upgrade', plot: 'c7' },
+    { op: 'upgrade', plot: 'c2' },
+    { op: 'upgrade', plot: 'c2' },
+  ]);
+  assert.equal(calderaResult.status, 'victory', `Expected Caldera victory, got ${calderaResult.status} on W${calderaResult.currentWave}`);
+  assert.ok(calderaResult.lives >= 10, `Expected healthy lives margin on Caldera Normal, got ${calderaResult.lives}`);
+
+  // Anti-degenerate check: spamming only Archers without Mages/Ice must still lose to Armored Knights
+  const archerSpam = runFullCampaign('frostpeak', [
+    { op: 'build', plot: 'f2', type: 'archer' },
+    { op: 'build', plot: 'f4', type: 'archer' },
+    { op: 'build', plot: 'f5', type: 'archer' },
+    { op: 'build', plot: 'f6', type: 'archer' },
+    { op: 'build', plot: 'f1', type: 'archer' },
+    { op: 'build', plot: 'f7', type: 'archer' },
+    { op: 'build', plot: 'f8', type: 'archer' },
+    { op: 'upgrade', plot: 'f2' },
+    { op: 'upgrade', plot: 'f4' },
+    { op: 'upgrade', plot: 'f5' },
+    { op: 'upgrade', plot: 'f6' },
+  ]);
+  assert.equal(archerSpam.status, 'defeat', 'Archer-only spam should still fail against Armored Knights');
 });

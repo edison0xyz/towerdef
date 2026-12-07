@@ -107,6 +107,7 @@ export interface MapDefinition {
   subtitle: string;
   biome: BiomeType;
   startingGold: number;
+  enemyHpMult: number; // balances enemy durability relative to lane length
   controlLanes: Vec2[][]; // control points smoothed via Catmull-Rom spline
   plots: PlotConfig[];
   heroSpawn: Vec2;

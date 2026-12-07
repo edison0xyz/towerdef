@@ -427,11 +427,12 @@ function startWaveInternal(state: GameState, waveNumber: number, earlyBonusGold:
 
 export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): EnemyEntity {
   const def = ENEMY_DEFS[type];
+  const mapDef = getMapDef(state.mapId);
   const diff = DIFFICULTIES[state.difficulty];
   const lanes = getMapLanes(state.mapId);
   const safeLane = laneIndex % lanes.length;
   const start = samplePath(lanes[safeLane], 0);
-  const scaledHp = Math.round(def.maxHp * diff.hpMult);
+  const scaledHp = Math.round(def.maxHp * mapDef.enemyHpMult * diff.hpMult);
   const scaledSpeed = def.speed * diff.speedMult;
 
   const enemy: EnemyEntity = {
@@ -656,6 +657,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
   const dt = Math.min(rawDt, 0.1) * state.speedMultiplier;
   if (dt <= 0) return;
 
+  const mapDef = getMapDef(state.mapId);
   const lanes = getMapLanes(state.mapId);
   const diff = DIFFICULTIES[state.difficulty];
   state.elapsedTime += dt;
@@ -980,7 +982,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
 
     const def = ENEMY_DEFS[e.type];
     if (def.regenPerSec && e.hp < e.maxHp) {
-      e.hp = Math.min(e.maxHp, e.hp + def.regenPerSec * dt);
+      e.hp = Math.min(e.maxHp, e.hp + def.regenPerSec * mapDef.enemyHpMult * dt);
     }
 
     // Orc Shaman periodic AoE healing pulse!
@@ -993,7 +995,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         if (wounded.length > 0) {
           e.healCooldown = def.healCooldown;
           e.castAnim = 0.45;
-          const amount = Math.round(def.healAmount * diff.hpMult);
+          const amount = Math.round(def.healAmount * mapDef.enemyHpMult * diff.hpMult);
           for (const ally of wounded) {
             ally.hp = Math.min(ally.maxHp, ally.hp + amount);
           }

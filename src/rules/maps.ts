@@ -10,7 +10,8 @@ export const MAPS: Record<MapId, MapDefinition> = {
     name: 'Emerald Highlands',
     subtitle: 'Winding Valley • 1 Lane • Classic',
     biome: 'meadow',
-    startingGold: 210,
+    startingGold: 220,
+    enemyHpMult: 1.0,
     controlLanes: [
       [
         { x: 72, y: 170 },
@@ -86,7 +87,8 @@ export const MAPS: Record<MapId, MapDefinition> = {
     name: 'Frostpeak Pass',
     subtitle: 'Tighter Alpine Switchback • Faster Pace',
     biome: 'snow',
-    startingGold: 225,
+    startingGold: 265,
+    enemyHpMult: 0.8,
     controlLanes: [
       [
         { x: 76, y: 220 },
@@ -102,15 +104,15 @@ export const MAPS: Record<MapId, MapDefinition> = {
       ],
     ],
     plots: [
-      { id: 'f1', x: 215, y: 290 },
-      { id: 'f2', x: 345, y: 355 },
-      { id: 'f3', x: 350, y: 520 },
-      { id: 'f4', x: 585, y: 425 },
-      { id: 'f5', x: 655, y: 255 },
-      { id: 'f6', x: 885, y: 305 },
-      { id: 'f7', x: 860, y: 455 },
-      { id: 'f8', x: 1075, y: 265 },
-      { id: 'f9', x: 1090, y: 505 },
+      { id: 'f1', x: 230, y: 268 },
+      { id: 'f2', x: 358, y: 348 },
+      { id: 'f3', x: 362, y: 505 },
+      { id: 'f4', x: 592, y: 422 },
+      { id: 'f5', x: 658, y: 262 },
+      { id: 'f6', x: 882, y: 300 },
+      { id: 'f7', x: 868, y: 446 },
+      { id: 'f8', x: 1080, y: 262 },
+      { id: 'f9', x: 1086, y: 492 },
     ],
     heroSpawn: { x: 1045, y: 385 },
     caves: [{ x: 68, y: 254 }],
@@ -155,7 +157,8 @@ export const MAPS: Record<MapId, MapDefinition> = {
     name: 'Ashen Caldera',
     subtitle: '2 Converging Caves • Volcanic Gauntlet',
     biome: 'volcanic',
-    startingGold: 260,
+    startingGold: 290,
+    enemyHpMult: 0.78,
     controlLanes: [
       [
         { x: 74, y: 175 },
