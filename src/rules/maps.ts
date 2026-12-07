@@ -1,7 +1,7 @@
 import { buildSmoothRoadPath, type RoadPath } from './path.ts';
 import type { MapDefinition, MapId } from './types.ts';
 
-export const MAP_ORDER: MapId[] = ['highlands', 'frostpeak', 'caldera'];
+export const MAP_ORDER: MapId[] = ['highlands', 'frostpeak', 'caldera', 'shadowmire', 'citadel'];
 
 export const MAPS: Record<MapId, MapDefinition> = {
   highlands: {
@@ -229,6 +229,203 @@ export const MAPS: Record<MapId, MapDefinition> = {
       { x: 842, y: 638, key: 'prop-rock-slate', scale: 0.46 },
       { x: 985, y: 625, key: 'prop-rock-slate', scale: 0.44, flip: true },
       { x: 1072, y: 568, key: 'prop-rock-slate', scale: 0.42 },
+    ],
+  },
+
+  shadowmire: {
+    id: 'shadowmire',
+    stageNumber: 4,
+    name: 'Shadowmire Crypt',
+    subtitle: 'Braided Dual-Loop Marsh • 10 Hard Waves',
+    biome: 'swamp',
+    startingGold: 320,
+    enemyHpMult: 1.08,
+    controlLanes: [
+      // North lane: sweeps down to central crossroads (545, 360), splits UP around crypt island, rejoins at (945, 365)
+      [
+        { x: 74, y: 155 },
+        { x: 240, y: 145 },
+        { x: 340, y: 270 },
+        { x: 425, y: 445 },
+        { x: 545, y: 360 },
+        { x: 645, y: 175 },
+        { x: 805, y: 160 },
+        { x: 945, y: 365 },
+        { x: 1055, y: 490 },
+        { x: 1125, y: 395 },
+        { x: 1186, y: 394 },
+      ],
+      // South lane: sweeps up to central crossroads (545, 360), splits DOWN around crypt island, rejoins at (945, 365)
+      [
+        { x: 74, y: 515 },
+        { x: 245, y: 545 },
+        { x: 350, y: 425 },
+        { x: 430, y: 245 },
+        { x: 545, y: 360 },
+        { x: 655, y: 545 },
+        { x: 825, y: 550 },
+        { x: 945, y: 365 },
+        { x: 1055, y: 245 },
+        { x: 1125, y: 395 },
+        { x: 1186, y: 394 },
+      ],
+    ],
+    plots: [
+      { id: 's1', x: 195, y: 265 },
+      { id: 's2', x: 205, y: 420 },
+      { id: 's3', x: 345, y: 150 },
+      { id: 's4', x: 345, y: 545 },
+      { id: 's5', x: 535, y: 215 },
+      { id: 's6', x: 540, y: 505 },
+      { id: 's7', x: 735, y: 300 },
+      { id: 's8', x: 745, y: 430 },
+      { id: 's9', x: 890, y: 240 },
+      { id: 's10', x: 895, y: 485 },
+      { id: 's11', x: 1035, y: 365 },
+    ],
+    heroSpawn: { x: 545, y: 360 },
+    caves: [
+      { x: 66, y: 190 },
+      { x: 66, y: 550 },
+    ],
+    castlePos: { x: 1196, y: 444 },
+    streams: [
+      [
+        { x: 445, y: 54 },
+        { x: 485, y: 112 },
+        { x: 560, y: 122 },
+        { x: 635, y: 84 },
+        { x: 700, y: 54 },
+      ],
+      [
+        { x: 435, y: 724 },
+        { x: 505, y: 655 },
+        { x: 595, y: 642 },
+        { x: 680, y: 724 },
+      ],
+      [
+        { x: 1120, y: 54 },
+        { x: 1175, y: 132 },
+        { x: 1286, y: 195 },
+      ],
+      [
+        { x: 1135, y: 724 },
+        { x: 1195, y: 636 },
+        { x: 1286, y: 572 },
+      ],
+    ],
+    natureProps: [
+      { x: 86, y: 345, key: 'prop-tree-pine', scale: 0.56 },
+      { x: 140, y: 365, key: 'prop-rock-moss', scale: 0.44 },
+      { x: 255, y: 92, key: 'prop-tree-oak', scale: 0.48 },
+      { x: 745, y: 95, key: 'prop-tree-pine', scale: 0.52, flip: true },
+      { x: 895, y: 105, key: 'prop-rock-moss', scale: 0.42 },
+      { x: 1015, y: 115, key: 'prop-tree-oak', scale: 0.5 },
+      { x: 355, y: 645, key: 'prop-tree-pine', scale: 0.52 },
+      { x: 775, y: 645, key: 'prop-rock-moss', scale: 0.46 },
+      { x: 945, y: 635, key: 'prop-tree-oak', scale: 0.52, flip: true },
+      { x: 1060, y: 595, key: 'prop-rock-slate', scale: 0.42 },
+    ],
+  },
+
+  citadel: {
+    id: 'citadel',
+    stageNumber: 5,
+    name: 'Obsidian Citadel',
+    subtitle: '3-Cave Abyssal Labyrinth • 10 Brutal Waves',
+    biome: 'abyss',
+    startingGold: 380,
+    enemyHpMult: 1.24,
+    controlLanes: [
+      // Lane 0 (North Abyss): long upper switchback converging at central fortress nexus (790, 365)
+      [
+        { x: 74, y: 135 },
+        { x: 265, y: 130 },
+        { x: 395, y: 230 },
+        { x: 525, y: 145 },
+        { x: 685, y: 185 },
+        { x: 790, y: 365 },
+        { x: 920, y: 240 },
+        { x: 1055, y: 295 },
+        { x: 1125, y: 395 },
+        { x: 1186, y: 394 },
+      ],
+      // Lane 1 (Mid Rift): dramatic tight S-serpent straight through the middle
+      [
+        { x: 74, y: 345 },
+        { x: 215, y: 295 },
+        { x: 335, y: 405 },
+        { x: 475, y: 315 },
+        { x: 625, y: 420 },
+        { x: 790, y: 365 },
+        { x: 935, y: 380 },
+        { x: 1065, y: 395 },
+        { x: 1186, y: 394 },
+      ],
+      // Lane 2 (South Chasm): deep southern gauntlet climbing into the nexus (790, 365)
+      [
+        { x: 74, y: 530 },
+        { x: 265, y: 555 },
+        { x: 415, y: 495 },
+        { x: 555, y: 565 },
+        { x: 705, y: 525 },
+        { x: 790, y: 365 },
+        { x: 925, y: 510 },
+        { x: 1055, y: 480 },
+        { x: 1125, y: 395 },
+        { x: 1186, y: 394 },
+      ],
+    ],
+    plots: [
+      { id: 'a1', x: 190, y: 205 },
+      { id: 'a2', x: 210, y: 435 },
+      { id: 'a3', x: 345, y: 295 },
+      { id: 'a4', x: 470, y: 225 },
+      { id: 'a5', x: 485, y: 420 },
+      { id: 'a6', x: 620, y: 280 },
+      { id: 'a7', x: 635, y: 500 },
+      { id: 'a8', x: 770, y: 245 },
+      { id: 'a9', x: 775, y: 485 },
+      { id: 'a10', x: 900, y: 325 },
+      { id: 'a11', x: 955, y: 445 },
+      { id: 'a12', x: 1055, y: 195 },
+    ],
+    heroSpawn: { x: 790, y: 365 },
+    caves: [
+      { x: 66, y: 170 },
+      { x: 66, y: 380 },
+      { x: 66, y: 565 },
+    ],
+    castlePos: { x: 1196, y: 444 },
+    streams: [
+      [
+        { x: 605, y: 54 },
+        { x: 665, y: 105 },
+        { x: 765, y: 118 },
+        { x: 865, y: 92 },
+        { x: 935, y: 54 },
+      ],
+      [
+        { x: 1120, y: 54 },
+        { x: 1180, y: 130 },
+        { x: 1286, y: 185 },
+      ],
+      [
+        { x: 1120, y: 724 },
+        { x: 1185, y: 635 },
+        { x: 1286, y: 575 },
+      ],
+    ],
+    natureProps: [
+      { x: 120, y: 245, key: 'prop-rock-slate', scale: 0.42 },
+      { x: 125, y: 455, key: 'prop-rock-slate', scale: 0.44, flip: true },
+      { x: 375, y: 102, key: 'prop-rock-slate', scale: 0.46 },
+      { x: 995, y: 108, key: 'prop-rock-slate', scale: 0.46, flip: true },
+      { x: 355, y: 632, key: 'prop-rock-slate', scale: 0.48 },
+      { x: 525, y: 642, key: 'prop-rock-slate', scale: 0.44 },
+      { x: 725, y: 632, key: 'prop-rock-slate', scale: 0.46, flip: true },
+      { x: 925, y: 625, key: 'prop-rock-slate', scale: 0.48 },
+      { x: 1065, y: 575, key: 'prop-rock-slate', scale: 0.42 },
     ],
   },
 };

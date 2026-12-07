@@ -8,22 +8,28 @@ export type ArcherSpecialization = 'multishot' | 'rapid';
 export type HeroWeaponSpec = 'dual_swords' | 'polearm';
 export type EnemyType =
   | 'goblin'
+  | 'spider'
   | 'orc'
   | 'berserker'
   | 'bat'
   | 'gargoyle'
   | 'shaman'
+  | 'necromancer'
   | 'knight'
+  | 'minotaur'
   | 'deathknight'
+  | 'dragon'
+  | 'elderdragon'
   | 'troll'
   | 'yeti'
-  | 'golem';
+  | 'golem'
+  | 'voiddragon';
 export type DamageType = 'physical' | 'magic' | 'explosive' | 'frost';
 export type TargetingMode = 'first' | 'strongest' | 'closest';
 export type SpellType = 'reinforcements' | 'meteor';
 export type GameStatus = 'playing' | 'victory' | 'defeat';
-export type MapId = 'highlands' | 'frostpeak' | 'caldera';
-export type BiomeType = 'meadow' | 'snow' | 'volcanic';
+export type MapId = 'highlands' | 'frostpeak' | 'caldera' | 'shadowmire' | 'citadel';
+export type BiomeType = 'meadow' | 'snow' | 'volcanic' | 'swamp' | 'abyss';
 export type DifficultyId = 'normal' | 'veteran' | 'heroic';
 
 export interface DifficultyConfig {
