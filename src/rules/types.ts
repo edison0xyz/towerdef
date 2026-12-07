@@ -4,6 +4,7 @@ export interface Vec2 {
 }
 
 export type TowerType = 'archer' | 'ice' | 'mage' | 'artillery';
+export type ArcherSpecialization = 'multishot' | 'rapid';
 export type EnemyType = 'goblin' | 'orc' | 'bat' | 'shaman' | 'knight' | 'troll';
 export type DamageType = 'physical' | 'magic' | 'explosive' | 'frost';
 export type TargetingMode = 'first' | 'strongest' | 'closest';
@@ -31,8 +32,18 @@ export interface TowerLevelStats {
   range: number;
   splashRadius?: number;
   projectileSpeed?: number;
+  multiTargetCount?: number;
   slowFactor?: number;
   slowDuration?: number;
+}
+
+export interface TowerSpecializationDef {
+  id: ArcherSpecialization;
+  name: string;
+  shortName: string;
+  description: string;
+  accentColor: number;
+  stats: TowerLevelStats;
 }
 
 export interface TowerDefinition {
@@ -109,7 +120,8 @@ export interface TowerEntity {
   id: number;
   plotId: string;
   type: TowerType;
-  level: 1 | 2 | 3;
+  level: 1 | 2 | 3 | 4;
+  specialization?: ArcherSpecialization;
   targeting: TargetingMode;
   x: number;
   y: number;
@@ -214,6 +226,7 @@ export interface EnemyEntity {
 export interface ProjectileEntity {
   id: number;
   kind: 'arrow' | 'magic' | 'shell';
+  variant?: 'normal' | 'volley' | 'rapid';
   fromX: number;
   fromY: number;
   x: number;

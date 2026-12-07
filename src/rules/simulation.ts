@@ -1,4 +1,5 @@
 import {
+  ARCHER_SPECIALIZATIONS,
   DIFFICULTIES,
   ENEMY_DEFS,
   GAME_HEIGHT,
@@ -25,6 +26,7 @@ import {
 import { getMapDef, getMapLanes } from './maps.ts';
 import { closestPointOnAnyLane, samplePath } from './path.ts';
 import type {
+  ArcherSpecialization,
   DamageType,
   DifficultyId,
   EnemyEntity,
@@ -141,13 +143,50 @@ export function getTowerByPlot(state: GameState, plotId: string): TowerEntity | 
 }
 
 export function getTowerStats(tower: TowerEntity) {
-  return TOWER_DEFS[tower.type].levels[tower.level - 1];
+  if (tower.type === 'archer' && tower.level === 4 && tower.specialization) {
+    return ARCHER_SPECIALIZATIONS[tower.specialization].stats;
+  }
+  return TOWER_DEFS[tower.type].levels[Math.min(2, tower.level - 1)];
+}
+
+export function canSpecializeTower(tower: TowerEntity): boolean {
+  return tower.type === 'archer' && tower.level === 3;
 }
 
 export function getUpgradeCost(tower: TowerEntity): number | null {
   if (tower.level === 1) return TOWER_DEFS[tower.type].levels[1].cost;
   if (tower.level === 2) return TOWER_DEFS[tower.type].levels[2].cost;
   return null;
+}
+
+export function specializeArcherTower(
+  state: GameState,
+  towerId: number,
+  spec: ArcherSpecialization,
+): boolean {
+  if (state.status !== 'playing') return false;
+  const tower = state.towers.find((t) => t.id === towerId);
+  if (!tower || tower.type !== 'archer' || tower.level !== 3) return false;
+
+  const specDef = ARCHER_SPECIALIZATIONS[spec];
+  if (state.gold < specDef.stats.cost) return false;
+
+  state.gold -= specDef.stats.cost;
+  tower.level = 4;
+  tower.specialization = spec;
+  tower.totalInvested += specDef.stats.cost;
+  tower.maxCooldown = 1 / specDef.stats.fireRate;
+  tower.cooldown = Math.min(tower.cooldown, tower.maxCooldown);
+
+  state.events.push({
+    type: 'tower_upgraded',
+    towerId: tower.id,
+    towerType: tower.type,
+    level: tower.level,
+    x: tower.x,
+    y: tower.y,
+  });
+  return true;
 }
 
 export function getSellRefund(tower: TowerEntity): number {
@@ -546,18 +585,18 @@ function damageSoldier(state: GameState, soldier: SoldierEntity, rawDamage: numb
   }
 }
 
-export function selectTowerTarget(
+export function selectTowerTargets(
   enemies: EnemyEntity[],
   originX: number,
   originY: number,
   range: number,
   mode: TargetingMode = 'first',
   canHitFlying = true,
+  maxTargets = 1,
   lanes?: { totalLength: number }[],
-): EnemyEntity | null {
-  let best: EnemyEntity | null = null;
-  let bestScore = -Infinity;
+): EnemyEntity[] {
   const rangeSq = range * range;
+  const scored: { enemy: EnemyEntity; score: number }[] = [];
 
   for (const enemy of enemies) {
     if (enemy.hp <= 0) continue;
@@ -569,7 +608,6 @@ export function selectTowerTarget(
 
     let score = 0;
     if (mode === 'first') {
-      // Normalized progress ratio works cleanly across dual lanes of different lengths!
       const len = lanes?.[enemy.laneIndex]?.totalLength ?? 1;
       score = lanes ? enemy.pathDistance / Math.max(1, len) : enemy.pathDistance;
     } else if (mode === 'strongest') {
@@ -577,13 +615,23 @@ export function selectTowerTarget(
     } else {
       score = -dSq;
     }
-
-    if (!best || score > bestScore) {
-      best = enemy;
-      bestScore = score;
-    }
+    scored.push({ enemy, score });
   }
-  return best;
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, maxTargets).map((s) => s.enemy);
+}
+
+export function selectTowerTarget(
+  enemies: EnemyEntity[],
+  originX: number,
+  originY: number,
+  range: number,
+  mode: TargetingMode = 'first',
+  canHitFlying = true,
+  lanes?: { totalLength: number }[],
+): EnemyEntity | null {
+  return selectTowerTargets(enemies, originX, originY, range, mode, canHitFlying, 1, lanes)[0] ?? null;
 }
 
 export function selectFirstTarget(
@@ -692,58 +740,73 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       continue;
     }
 
-    const target = selectTowerTarget(
+    const maxTargets = stats.multiTargetCount ?? 1;
+    const targets = selectTowerTargets(
       state.enemies,
       tower.x,
       tower.y,
       stats.range,
       tower.targeting,
       def.canHitFlying,
+      maxTargets,
       lanes,
     );
-    if (!target) continue;
+    if (targets.length === 0) continue;
 
+    const primary = targets[0];
     tower.maxCooldown = 1 / stats.fireRate;
     tower.cooldown = tower.maxCooldown;
     tower.fireAnim = 1.0;
-    tower.aimAngle = Math.atan2(target.y - tower.y, target.x - tower.x);
+    tower.aimAngle = Math.atan2(primary.y - tower.y, primary.x - tower.x);
 
     const kind = tower.type === 'archer' ? 'arrow' : tower.type === 'mage' ? 'magic' : 'shell';
+    const variant =
+      tower.type === 'archer' && tower.specialization === 'multishot'
+        ? 'volley'
+        : tower.type === 'archer' && tower.specialization === 'rapid'
+          ? 'rapid'
+          : 'normal';
     const speed = stats.projectileSpeed ?? 420;
     const muzzleY = tower.y - 24;
-    const dist = Math.hypot(target.x - tower.x, target.y - muzzleY);
-    const flightDuration = Math.max(0.18, dist / speed);
 
-    let aimX = target.x;
-    let aimY = target.y;
-    if (kind === 'shell' && target.engagedBySoldierId === null && !target.engagedByHero) {
-      const effSpeed = target.speed * (1 - target.slowFactor);
-      const lane = lanes[target.laneIndex];
-      const leadDist = Math.min(lane.totalLength, target.pathDistance + effSpeed * flightDuration * 0.65);
-      const leadPt = samplePath(lane, leadDist);
-      aimX = leadPt.x;
-      aimY = leadPt.y;
-    }
+    targets.forEach((target, idx) => {
+      const fanOffsetX = targets.length > 1 ? (idx - (targets.length - 1) / 2) * 8 : 0;
+      const fromX = tower.x + fanOffsetX;
+      const dist = Math.hypot(target.x - fromX, target.y - muzzleY);
+      const flightDuration = Math.max(0.16, dist / speed);
 
-    state.projectiles.push({
-      id: state.nextEntityId++,
-      kind,
-      fromX: tower.x,
-      fromY: muzzleY,
-      x: tower.x,
-      y: muzzleY,
-      targetX: aimX,
-      targetY: aimY,
-      targetEnemyId: kind === 'shell' ? null : target.id,
-      damage: stats.damage,
-      damageType: def.damageType,
-      splashRadius: stats.splashRadius ?? 0,
-      speed,
-      progress: 0,
-      flightDuration,
-      elapsed: 0,
-      arcHeight: kind === 'shell' ? Math.min(95, 42 + dist * 0.22) : kind === 'arrow' ? Math.min(26, dist * 0.08) : 0,
-      angle: Math.atan2(aimY - muzzleY, aimX - tower.x),
+      let aimX = target.x;
+      let aimY = target.y;
+      if (kind === 'shell' && target.engagedBySoldierId === null && !target.engagedByHero) {
+        const effSpeed = target.speed * (1 - target.slowFactor);
+        const lane = lanes[target.laneIndex];
+        const leadDist = Math.min(lane.totalLength, target.pathDistance + effSpeed * flightDuration * 0.65);
+        const leadPt = samplePath(lane, leadDist);
+        aimX = leadPt.x;
+        aimY = leadPt.y;
+      }
+
+      state.projectiles.push({
+        id: state.nextEntityId++,
+        kind,
+        variant,
+        fromX,
+        fromY: muzzleY,
+        x: fromX,
+        y: muzzleY,
+        targetX: aimX,
+        targetY: aimY,
+        targetEnemyId: kind === 'shell' ? null : target.id,
+        damage: stats.damage,
+        damageType: def.damageType,
+        splashRadius: stats.splashRadius ?? 0,
+        speed,
+        progress: 0,
+        flightDuration,
+        elapsed: 0,
+        arcHeight: kind === 'shell' ? Math.min(95, 42 + dist * 0.22) : kind === 'arrow' ? Math.min(26, dist * 0.08) : 0,
+        angle: Math.atan2(aimY - muzzleY, aimX - fromX),
+      });
     });
 
     state.events.push({ type: 'projectile_fired', kind, x: tower.x, y: muzzleY });

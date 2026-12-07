@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildTower,
   callNextWave,
+  canSpecializeTower,
   castMeteorStrike,
   castReinforcements,
   commandHeroMove,
@@ -15,6 +16,7 @@ import {
   selectTowerTarget,
   sellTower,
   spawnEnemy,
+  specializeArcherTower,
   stepSimulation,
   upgradeTower,
 } from '../src/rules/simulation.ts';
@@ -236,4 +238,52 @@ test('reinforcements expire after 12s, meteor blasts enemies, hero levels up, an
   assert.equal(w2.started, true);
   assert.ok(w2.bonusGold >= 10);
   assert.ok(state.spells.meteor.cooldownRemaining < cdBefore - 8);
+});
+
+test('Lv4 Archer specialization supports balanced 3-target Multishot Volley and Rapid Fire branches', () => {
+  const state = createGameState('highlands', 'normal');
+  state.hero.alive = false;
+  state.hero.respawnTimer = 999;
+  state.gold = 2000;
+
+  const p1 = getMapDef('highlands').plots[0];
+  const p4 = getMapDef('highlands').plots[3];
+
+  // 1. Build & specialize Archer on p1 -> Volley Marksman (3-target multishot)
+  const volley = buildTower(state, p1.id, 'archer')!;
+  upgradeTower(state, volley.id);
+  upgradeTower(state, volley.id);
+  assert.equal(canSpecializeTower(volley), true);
+  assert.equal(specializeArcherTower(state, volley.id, 'multishot'), true);
+  assert.equal(volley.level, 4);
+  assert.equal(volley.specialization, 'multishot');
+  assert.equal(volley.totalInvested, 550);
+  assert.equal(getSellRefund(volley), 385);
+  assert.equal(specializeArcherTower(state, volley.id, 'rapid'), false, 'Cannot re-specialize after Lv4');
+
+  // Spawn 4 enemies near p1 (3 goblins + 1 flying bat) -> volley must fire exactly 3 arrows at 3 distinct targets!
+  const lane = getMapLanes('highlands')[0];
+  const near = closestPointOnPath(lane, p1.x, p1.y);
+  for (let i = 0; i < 4; i++) {
+    const e = spawnEnemy(state, i === 0 ? 'bat' : 'goblin');
+    e.pathDistance = near.distance + i * 18;
+    e.x = near.x + i * 10;
+    e.y = near.y;
+  }
+  volley.cooldown = 0;
+  stepSimulation(state, 0.02);
+
+  assert.equal(state.projectiles.length, 3, 'Volley Marksman must fire 3 simultaneous arrows');
+  const uniqueTargets = new Set(state.projectiles.map((p) => p.targetEnemyId));
+  assert.equal(uniqueTargets.size, 3, 'All 3 volley arrows must target 3 distinct enemies');
+  assert.equal(state.projectiles[0].variant, 'volley');
+
+  // 2. Build & specialize Archer on p4 -> Repeater Bastion (Rapid Fire)
+  const rapid = buildTower(state, p4.id, 'archer')!;
+  upgradeTower(state, rapid.id);
+  upgradeTower(state, rapid.id);
+  assert.equal(specializeArcherTower(state, rapid.id, 'rapid'), true);
+  assert.equal(rapid.level, 4);
+  assert.equal(rapid.specialization, 'rapid');
+  assert.ok(rapid.maxCooldown < 0.27, `Expected rapid cooldown < 0.27s, got ${rapid.maxCooldown}`);
 });

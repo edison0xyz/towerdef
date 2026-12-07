@@ -1,9 +1,11 @@
 import type {
+  ArcherSpecialization,
   DifficultyConfig,
   DifficultyId,
   EnemyDefinition,
   EnemyType,
   TowerDefinition,
+  TowerSpecializationDef,
   TowerType,
   WaveDefinition,
 } from './types.ts';
@@ -132,6 +134,46 @@ export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
 };
 
 export const TOWER_ORDER: TowerType[] = ['archer', 'ice', 'mage', 'artillery'];
+
+/**
+ * Balanced Level-4 Archer branching specializations (230g each -> 550g total invested):
+ * - Volley Marksman (multishot): 30 dmg x 1.55/s x up to 3 distinct targets = 46.5 single / 139.5 triple-target DPS
+ * - Repeater Bastion (rapid):    27 dmg x 3.85/s single-target = 104.0 focused DPS (still countered by 68% armor)
+ */
+export const ARCHER_SPECIALIZATIONS: Record<ArcherSpecialization, TowerSpecializationDef> = {
+  multishot: {
+    id: 'multishot',
+    name: 'Volley Marksman',
+    shortName: 'Volley ×3',
+    description: 'Fires 3 arrows at up to 3 targets • Anti-swarm & Bat flocks',
+    accentColor: 0x34d399,
+    stats: {
+      cost: 230,
+      damage: 30,
+      fireRate: 1.55,
+      range: 262,
+      projectileSpeed: 700,
+      multiTargetCount: 3,
+    },
+  },
+  rapid: {
+    id: 'rapid',
+    name: 'Repeater Bastion',
+    shortName: 'Rapid Fire',
+    description: 'Blistering 3.85× rapid-fire bolts • Melts Shamans & Bosses',
+    accentColor: 0xf97316,
+    stats: {
+      cost: 230,
+      damage: 27,
+      fireRate: 3.85,
+      range: 268,
+      projectileSpeed: 760,
+      multiTargetCount: 1,
+    },
+  },
+};
+
+export const ARCHER_SPEC_ORDER: ArcherSpecialization[] = ['multishot', 'rapid'];
 
 export const ENEMY_DEFS: Record<EnemyType, EnemyDefinition> = {
   goblin: {
