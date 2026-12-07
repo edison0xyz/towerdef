@@ -8,13 +8,15 @@ import {
   GAME_HEIGHT,
   GAME_WIDTH,
   getMapWaves,
+  HERO_WEAPON_DEFS,
+  HERO_WEAPON_ORDER,
   TOWER_DEFS,
   TOWER_ORDER,
 } from '../rules/config.ts';
 import { getMapDef, MAP_ORDER, MAPS } from '../rules/maps.ts';
-import { canSpecializeTower, getSellRefund, getUpgradeCost } from '../rules/simulation.ts';
+import { canChooseHeroWeapon, canSpecializeTower, getSellRefund, getUpgradeCost } from '../rules/simulation.ts';
 import { loadProgress } from '../rules/storage.ts';
-import type { DifficultyId, GameState, MapId, SpellType, TowerEntity, TowerType } from '../rules/types.ts';
+import type { DifficultyId, GameState, HeroWeaponSpec, MapId, SpellType, TowerEntity, TowerType } from '../rules/types.ts';
 import type { BattleScene } from './BattleScene.ts';
 import { FONT_DISPLAY, FONT_UI, setupRetinaCamera, TEXT_RESOLUTION } from '../ui/typography.ts';
 
@@ -46,6 +48,8 @@ export class HudScene extends Phaser.Scene {
   private reinforceCdText!: Phaser.GameObjects.Text;
   private meteorCdText!: Phaser.GameObjects.Text;
   private heroLevelText!: Phaser.GameObjects.Text;
+  private heroWeaponBadge!: Phaser.GameObjects.Text;
+  private heroWeaponPicker!: Phaser.GameObjects.Container;
   private heroCdText!: Phaser.GameObjects.Text;
   private heroPortraitImg!: Phaser.GameObjects.Image;
   private meteorIconImg!: Phaser.GameObjects.Image;
@@ -89,6 +93,7 @@ export class HudScene extends Phaser.Scene {
     this.createTopHud();
     this.createBossBar();
     this.createSpellButtons();
+    this.createHeroWeaponPicker();
     this.createNextWaveSkull();
     this.createRadialMenuLayer();
     this.createPausedOverlay();
@@ -105,6 +110,7 @@ export class HudScene extends Phaser.Scene {
     const onHudTick = (state: GameState) => {
       this.syncTopHud(state);
       this.renderSpells(state);
+      this.heroWeaponPicker.setVisible(state.status === 'playing' && canChooseHeroWeapon(state.hero));
       this.renderSkull(state);
       this.renderBossBar(state);
       this.startTipBanner.setVisible(state.currentWave === 0 && this.battle.interactionMode.kind === 'idle');
@@ -412,6 +418,20 @@ export class HudScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(105);
 
+    this.heroWeaponBadge = this.add
+      .text(hx - 18, hy - 22, '', {
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
+        fontSize: '9px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+        backgroundColor: '#1e293b',
+        padding: { x: 3, y: 1 },
+      })
+      .setOrigin(0.5)
+      .setDepth(105)
+      .setVisible(false);
+
     this.heroCdText = this.add
       .text(hx, hy, '', {
         fontFamily: FONT_UI,
@@ -539,6 +559,15 @@ export class HudScene extends Phaser.Scene {
     this.spellGraphics.fillRect(hx - 24, hy + 25, 48 * xpRatio, 2.5);
 
     this.heroLevelText.setText(`Lv${h.level}`);
+    if (h.weaponSpec) {
+      const isDual = h.weaponSpec === 'dual_swords';
+      this.heroWeaponBadge
+        .setText(isDual ? 'DUAL' : 'POLE')
+        .setBackgroundColor(isDual ? '#be123c' : '#0284c7')
+        .setVisible(true);
+    } else {
+      this.heroWeaponBadge.setVisible(false);
+    }
 
     if (!h.alive) {
       const frac = h.respawnTimer / h.maxRespawn;
@@ -563,6 +592,120 @@ export class HudScene extends Phaser.Scene {
     } else {
       this.modeHintText.setVisible(false);
     }
+  }
+
+  private createHeroWeaponPicker(): void {
+    const px = 216;
+    const py = 548;
+    const panelW = 316;
+    const panelH = 110;
+    this.heroWeaponPicker = this.add.container(px, py).setDepth(116).setVisible(false);
+
+    const bg = this.add.graphics();
+    bg.fillStyle(0x141922, 0.96);
+    bg.fillRoundedRect(-panelW / 2, -panelH / 2, panelW, panelH, 12);
+    bg.lineStyle(2.5, 0xffd24c, 0.95);
+    bg.strokeRoundedRect(-panelW / 2, -panelH / 2, panelW, panelH, 12);
+
+    const blocker = this.add.zone(0, 0, panelW, panelH).setInteractive();
+    blocker.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+      ev.stopPropagation();
+      this.battle.consumeUiClick();
+    });
+
+    const header = this.add
+      .text(0, -39, 'SIR GERALD LV.3 — CHOOSE WEAPON', {
+        fontFamily: FONT_DISPLAY,
+        fontSize: '12px',
+        fontStyle: '800',
+        color: '#ffe478',
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+
+    this.heroWeaponPicker.add([blocker, bg, header]);
+
+    HERO_WEAPON_ORDER.forEach((weaponId: HeroWeaponSpec, idx) => {
+      const def = HERO_WEAPON_DEFS[weaponId];
+      const bx = idx === 0 ? -74 : 74;
+      const by = 12;
+      const bw = 138;
+      const bh = 66;
+      const btnG = this.add.graphics();
+
+      const drawCard = (hover: boolean) => {
+        btnG.clear();
+        btnG.fillStyle(hover ? 0x313c4f : 0x202733, 1);
+        btnG.fillRoundedRect(bx - bw / 2, by - bh / 2, bw, bh, 9);
+        btnG.lineStyle(hover ? 2.6 : 1.8, hover ? 0xffe478 : def.accentColor, 1);
+        btnG.strokeRoundedRect(bx - bw / 2, by - bh / 2, bw, bh, 9);
+
+        // Crisp weapon silhouette icon on left
+        const ix = bx - 46;
+        const iy = by - 2;
+        if (weaponId === 'dual_swords') {
+          btnG.lineStyle(3, 0xfff1f2, 1);
+          btnG.beginPath();
+          btnG.moveTo(ix - 10, iy + 10);
+          btnG.lineTo(ix + 10, iy - 10);
+          btnG.moveTo(ix + 10, iy + 10);
+          btnG.lineTo(ix - 10, iy - 10);
+          btnG.strokePath();
+          btnG.fillStyle(0xf43f5e, 1);
+          btnG.fillCircle(ix - 7, iy + 7, 3);
+          btnG.fillCircle(ix + 7, iy + 7, 3);
+        } else {
+          btnG.lineStyle(3, 0xd4a04a, 1);
+          btnG.beginPath();
+          btnG.moveTo(ix - 10, iy + 12);
+          btnG.lineTo(ix + 8, iy - 8);
+          btnG.strokePath();
+          btnG.fillStyle(0x7dd3fc, 1);
+          btnG.fillTriangle(ix + 12, iy - 13, ix + 3, iy - 8, ix + 8, iy - 2);
+          btnG.fillStyle(0x38bdf8, 1);
+          btnG.fillTriangle(ix + 2, iy - 7, ix - 4, iy - 12, ix + 5, iy - 13);
+        }
+      };
+      drawCard(false);
+
+      const titleTxt = this.add
+        .text(bx + 14, by - 12, def.shortName, {
+          fontFamily: FONT_UI,
+          resolution: TEXT_RESOLUTION,
+          fontSize: '13px',
+          fontStyle: 'bold',
+          color: '#f8fafc',
+        })
+        .setOrigin(0.5);
+
+      const subTxt = this.add
+        .text(bx + 14, by + 10, weaponId === 'dual_swords' ? '5× Savage Blow\nRapid Flurry' : 'Sweeps 3 Foes\n+ Anti-Air Reach', {
+          fontFamily: FONT_UI,
+          resolution: TEXT_RESOLUTION,
+          fontSize: '10px',
+          color: '#cbd5e1',
+          align: 'center',
+        })
+        .setOrigin(0.5);
+
+      const zone = this.add.zone(bx, by, bw, bh).setInteractive({ useHandCursor: true });
+      zone.on('pointerover', () => {
+        drawCard(true);
+        this.showRadialTooltip(px, py - 74, `${def.name} — ${def.description}`);
+      });
+      zone.on('pointerout', () => {
+        drawCard(false);
+        this.radialTooltip.setVisible(false);
+      });
+      zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+        ev.stopPropagation();
+        this.battle.consumeUiClick();
+        this.radialTooltip.setVisible(false);
+        this.battle.actionChooseHeroWeapon(weaponId);
+      });
+
+      this.heroWeaponPicker.add([btnG, titleTxt, subTxt, zone]);
+    });
   }
 
   private createNextWaveSkull(): void {

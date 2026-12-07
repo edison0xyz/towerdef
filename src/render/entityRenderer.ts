@@ -74,6 +74,36 @@ export function drawProjectile(g: Phaser.GameObjects.Graphics, p: ProjectileEnti
     g.moveTo(tailX, tailY);
     g.lineTo(tipX, tipY);
     g.strokePath();
+  } else if (p.kind === 'javelin') {
+    // Anti-air Holy Javelin / Soldier Spear / Dual-Sword Throwing Blade
+    const isHero = p.variant === 'lv4' || p.variant === 'rapid';
+    const isRapid = p.variant === 'rapid';
+    const streakCol = isRapid ? 0xff6b9e : isHero ? 0xffe46b : 0xbae6fd;
+    const shaftCol = isRapid ? 0xffe478 : isHero ? 0xffd24c : 0xd6b078;
+
+    g.lineStyle(2.2, streakCol, 0.55);
+    g.beginPath();
+    g.moveTo(p.x - cos * 24, p.y - sin * 24);
+    g.lineTo(p.x - cos * 8, p.y - sin * 8);
+    g.strokePath();
+
+    g.lineStyle(isHero ? 3 : 2.3, shaftCol, 1);
+    g.beginPath();
+    g.moveTo(p.x - cos * 12, p.y - sin * 12);
+    g.lineTo(p.x + cos * 11, p.y + sin * 11);
+    g.strokePath();
+
+    const perpX = -sin;
+    const perpY = cos;
+    g.fillStyle(0xffffff, 1);
+    g.fillTriangle(
+      p.x + cos * 15,
+      p.y + sin * 15,
+      p.x + cos * 7 + perpX * 3.5,
+      p.y + sin * 7 + perpY * 3.5,
+      p.x + cos * 7 - perpX * 3.5,
+      p.y + sin * 7 - perpY * 3.5,
+    );
   } else if (p.kind === 'magic') {
     // Glowing arcane orb with crackling energy trail
     g.lineStyle(3, 0xc084fc, 0.55);

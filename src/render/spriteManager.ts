@@ -25,12 +25,18 @@ export const SPRITE_KEYS = [
   'enemy-goblin-2',
   'enemy-orc',
   'enemy-orc-2',
+  'enemy-berserker',
+  'enemy-berserker-2',
   'enemy-bat',
   'enemy-bat-2',
+  'enemy-gargoyle',
+  'enemy-gargoyle-2',
   'enemy-shaman',
   'enemy-shaman-2',
   'enemy-knight',
   'enemy-knight-2',
+  'enemy-deathknight',
+  'enemy-deathknight-2',
   'enemy-troll',
   'enemy-troll-2',
   'enemy-yeti',
@@ -265,27 +271,67 @@ export class SpriteManager {
     gg.fillStyle(0x1b3016, 0.52);
     gg.fillEllipse(tower.x, tower.y + 9, 60 * popScale, 33 * popScale);
     if (tower.level === 4) {
-      const auraCol =
-        tower.type === 'archer'
-          ? tower.specialization === 'multishot'
-            ? 0x34d399
-            : 0xf97316
-          : tower.type === 'ice'
-            ? 0x56d8ff
-            : tower.type === 'mage'
-              ? 0xd946ef
-              : 0xff7b29;
-      const pulse = 0.38 + 0.16 * Math.sin(timeSec * 4 + tower.id);
-      gg.lineStyle(2.4, auraCol, pulse);
-      gg.strokeEllipse(tower.x, tower.y + 7, 70 * popScale, 40 * popScale);
+      // Every max-upgraded Lv.4 tower gets a rich rotating geometric rune aura (like Mage Tower!)
+      const flare = tower.fireAnim;
+      const isVolley = tower.type === 'archer' && tower.specialization === 'multishot';
+      const isRapid = tower.type === 'archer' && tower.specialization === 'rapid';
+      const primaryCol =
+        isVolley
+          ? 0x34d399
+          : isRapid
+            ? 0xf97316
+            : tower.type === 'ice'
+              ? 0x56d8ff
+              : tower.type === 'mage'
+                ? 0xe879f9
+                : 0xff8b2b;
+      const nodeCol =
+        isVolley
+          ? 0xa7f3d0
+          : isRapid
+            ? 0xfef08a
+            : tower.type === 'ice'
+              ? 0xe0fbff
+              : tower.type === 'mage'
+                ? 0xf5d0fe
+                : 0xffe478;
+      const spokes = tower.type === 'mage' || tower.type === 'artillery' ? 8 : 6;
+      const speed = isRapid ? 1.8 : 1.15;
+      const runeRx = (46 + flare * 7) * popScale;
+      const runeRy = runeRx * 0.62;
+      const runeAlpha = 0.62 + 0.14 * Math.sin(timeSec * 3.8 + tower.id) + flare * 0.25;
+      const rot = timeSec * speed + tower.id;
+
+      gg.fillStyle(primaryCol, 0.12 + flare * 0.12);
+      gg.fillEllipse(tower.x, tower.y + 7, runeRx * 2, runeRy * 2);
+      gg.lineStyle(2.4 + flare * 1.4, primaryCol, runeAlpha);
+      gg.strokeEllipse(tower.x, tower.y + 7, runeRx * 2, runeRy * 2);
+      gg.lineStyle(1.4, nodeCol, runeAlpha * 0.78);
+      gg.strokeEllipse(tower.x, tower.y + 7, runeRx * 1.52, runeRy * 1.52);
+
+      gg.lineStyle(1.4, primaryCol, runeAlpha * 0.85);
+      for (let i = 0; i < spokes; i++) {
+        const a1 = rot + (i * Math.PI * 2) / spokes;
+        const a2 = rot + ((i + 2) * Math.PI * 2) / spokes;
+        const x1 = tower.x + Math.cos(a1) * runeRx;
+        const y1 = tower.y + 7 + Math.sin(a1) * runeRy;
+        const x2 = tower.x + Math.cos(a2) * runeRx;
+        const y2 = tower.y + 7 + Math.sin(a2) * runeRy;
+        gg.beginPath();
+        gg.moveTo(x1, y1);
+        gg.lineTo(x2, y2);
+        gg.strokePath();
+        gg.fillStyle(nodeCol, runeAlpha);
+        gg.fillCircle(x1, y1, 2.5 + flare * 1.1);
+      }
     }
     if (selected) {
       gg.lineStyle(3, 0xffe478, 0.95);
       gg.strokeEllipse(tower.x, tower.y + 6, 70, 42);
     }
 
-    // Mage Tower rotating arcane rune circle on the ground!
-    if (tower.type === 'mage') {
+    // Mage Tower (Lv.1-3) rotating arcane rune circle on the ground (Lv.4 uses enhanced max aura above)
+    if (tower.type === 'mage' && tower.level < 4) {
       const lv = tower.level;
       const flare = tower.fireAnim;
       const runeRx = (36 + lv * 3.5 + flare * 7) * popScale;
@@ -526,6 +572,64 @@ export class SpriteManager {
     gg.fillStyle(0x1b2b18, 0.52);
     gg.fillEllipse(h.x, h.y + 9, 32, 13);
 
+    // Visual weapon specialization flourish (Dual Swords vs Polearm Halberd)
+    if (h.weaponSpec === 'dual_swords') {
+      gg.lineStyle(2, 0xf43f5e, 0.55 + Math.sin(timeSec * 5) * 0.18);
+      gg.strokeEllipse(h.x, h.y + 8, 36, 17);
+      const swing = h.attackAnim > 0 ? Math.sin(timeSec * 55) * 0.9 : Math.sin(timeSec * 4) * 0.08;
+      // Twin gleaming offhand + mainhand short-swords
+      for (const side of [-1, 1]) {
+        const bx = h.x + side * 14 * h.facing;
+        const by = h.y - 18 + offsetY;
+        const a = (h.facing > 0 ? -0.45 : Math.PI + 0.45) + side * 0.5 + swing * side;
+        this.unitHudGraphics.lineStyle(3.2, 0xfff1f2, 1);
+        this.unitHudGraphics.beginPath();
+        this.unitHudGraphics.moveTo(bx, by);
+        this.unitHudGraphics.lineTo(bx + Math.cos(a) * 20, by + Math.sin(a) * 20);
+        this.unitHudGraphics.strokePath();
+        this.unitHudGraphics.fillStyle(0xf43f5e, 1);
+        this.unitHudGraphics.fillCircle(bx, by, 3);
+      }
+    } else if (h.weaponSpec === 'polearm') {
+      gg.lineStyle(2, 0x38bdf8, 0.55 + Math.sin(timeSec * 4) * 0.18);
+      gg.strokeEllipse(h.x, h.y + 8, 38, 18);
+      const sweep = h.sweepAnim > 0 ? Math.sin((h.sweepAnim / 0.28) * Math.PI) * 1.45 : 0;
+      const baseAngle = h.facing > 0 ? -0.75 + sweep : Math.PI + 0.75 - sweep;
+      const hx = h.x + h.facing * 4;
+      const hy = h.y - 16 + offsetY;
+      const tailX = hx - Math.cos(baseAngle) * 18;
+      const tailY = hy - Math.sin(baseAngle) * 18;
+      const tipX = hx + Math.cos(baseAngle) * 34;
+      const tipY = hy + Math.sin(baseAngle) * 34;
+      // Long gilded halberd shaft
+      this.unitHudGraphics.lineStyle(3.4, 0xd4a04a, 1);
+      this.unitHudGraphics.beginPath();
+      this.unitHudGraphics.moveTo(tailX, tailY);
+      this.unitHudGraphics.lineTo(tipX, tipY);
+      this.unitHudGraphics.strokePath();
+      // Gleaming halberd spear-point + crescent axe head
+      const perpX = -Math.sin(baseAngle);
+      const perpY = Math.cos(baseAngle);
+      this.unitHudGraphics.fillStyle(0xe0f2fe, 1);
+      this.unitHudGraphics.fillTriangle(
+        tipX + Math.cos(baseAngle) * 11,
+        tipY + Math.sin(baseAngle) * 11,
+        tipX + perpX * 6,
+        tipY + perpY * 6,
+        tipX - perpX * 6,
+        tipY - perpY * 6,
+      );
+      this.unitHudGraphics.fillStyle(0x38bdf8, 1);
+      this.unitHudGraphics.fillTriangle(
+        tipX - Math.cos(baseAngle) * 4,
+        tipY - Math.sin(baseAngle) * 4,
+        tipX - Math.cos(baseAngle) * 10 + perpX * 11,
+        tipY - Math.sin(baseAngle) * 10 + perpY * 11,
+        tipX + Math.cos(baseAngle) * 2 + perpX * 9,
+        tipY + Math.sin(baseAngle) * 2 + perpY * 9,
+      );
+    }
+
     // Extra radiant golden ring burst during Radiant Cleave
     if (h.cleaveAnim > 0) {
       const prog = 1 - h.cleaveAnim / 0.35;
@@ -571,13 +675,19 @@ export class SpriteManager {
         ? 0.37
         : e.type === 'bat'
           ? 0.44
-          : e.type === 'shaman'
-            ? 0.45
-            : e.type === 'orc'
-              ? 0.46
-              : e.type === 'knight'
-                ? 0.45
-                : 0.7;
+          : e.type === 'gargoyle'
+            ? 0.51
+            : e.type === 'shaman'
+              ? 0.45
+              : e.type === 'orc'
+                ? 0.46
+                : e.type === 'berserker'
+                  ? 0.5
+                  : e.type === 'knight'
+                    ? 0.46
+                    : e.type === 'deathknight'
+                      ? 0.54
+                      : 0.72;
 
     spr.setPosition(e.x + lunge, e.y + 7 - bob - flyLift);
     spr.setScale(baseScale);
@@ -586,10 +696,13 @@ export class SpriteManager {
     // Flying units draw cleanly above ground towers & units
     spr.setDepth(e.flying ? 22 + e.y * 0.005 : 10 + e.y * 0.01);
 
+    const enraged = e.enrageSpeedMult > 1 && e.hp < e.maxHp * 0.5;
     if (e.hurtFlash > 0) {
       spr.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
     } else if (e.slowTimer > 0) {
       spr.setTint(0x88e8ff).setTintMode(Phaser.TintModes.MULTIPLY);
+    } else if (enraged) {
+      spr.setTint(0xff9a9a).setTintMode(Phaser.TintModes.MULTIPLY);
     } else {
       spr.clearTint();
     }
@@ -597,6 +710,30 @@ export class SpriteManager {
     const gg = this.groundFxGraphics;
     gg.fillStyle(0x1b2b18, e.flying ? 0.3 : 0.48);
     gg.fillEllipse(e.x, e.y + 8, e.radius * (e.flying ? 1.7 : 2.1), e.radius * 0.8);
+
+    // Menacing threat auras for terrifying elites & bosses
+    if (enraged) {
+      const p = 0.55 + Math.sin(timeSec * 12 + e.id) * 0.25;
+      gg.lineStyle(2.2, 0xff2a2a, p);
+      gg.strokeEllipse(e.x, e.y + 7, e.radius * 2.7, e.radius * 1.25);
+    } else if (e.type === 'deathknight') {
+      const p = 0.45 + Math.sin(timeSec * 4.5 + e.id) * 0.18;
+      gg.fillStyle(0x450a0a, 0.28);
+      gg.fillEllipse(e.x, e.y + 7, e.radius * 2.6, e.radius * 1.2);
+      gg.lineStyle(2, 0xdc2626, p);
+      gg.strokeEllipse(e.x, e.y + 7, e.radius * 2.6, e.radius * 1.2);
+    } else if (e.type === 'gargoyle') {
+      const p = 0.38 + Math.sin(timeSec * 5 + e.id) * 0.15;
+      gg.lineStyle(1.8, 0xc026d3, p);
+      gg.strokeEllipse(e.x, e.y + 7, e.radius * 2.2, e.radius * 1.0);
+    } else if (e.isBoss) {
+      const bossAura = e.type === 'yeti' ? 0x38bdf8 : e.type === 'golem' ? 0xff5a1f : 0x991b1b;
+      const p = 0.5 + Math.sin(timeSec * 3.5) * 0.2;
+      gg.fillStyle(bossAura, 0.16);
+      gg.fillEllipse(e.x, e.y + 8, e.radius * 2.8, e.radius * 1.3);
+      gg.lineStyle(2.4, bossAura, p);
+      gg.strokeEllipse(e.x, e.y + 8, e.radius * 2.8, e.radius * 1.3);
+    }
 
     if (e.slowTimer > 0) {
       gg.lineStyle(1.8, 0x8beeff, 0.78);
@@ -608,20 +745,32 @@ export class SpriteManager {
     }
 
     if (e.hp < e.maxHp || e.isBoss) {
-      const barW = e.isBoss ? 58 : 28;
+      const barW = e.isBoss ? 60 : e.type === 'deathknight' ? 36 : 28;
       const barH = e.isBoss ? 6 : 4;
       const barOffset =
         e.isBoss
-          ? 100
-          : e.type === 'bat'
-            ? 64
-            : e.type === 'knight'
-              ? 64
-              : e.type === 'orc' || e.type === 'shaman'
-                ? 52
-                : 42;
+          ? 102
+          : e.type === 'deathknight'
+            ? 74
+            : e.type === 'gargoyle'
+              ? 72
+              : e.type === 'bat' || e.type === 'knight'
+                ? 64
+                : e.type === 'berserker'
+                  ? 58
+                  : e.type === 'orc' || e.type === 'shaman'
+                    ? 52
+                    : 42;
       const barCol =
-        e.type === 'yeti' ? 0x56d8ff : e.type === 'golem' ? 0xff7b29 : e.isBoss ? 0xff4d4f : 0xe84848;
+        e.type === 'yeti'
+          ? 0x56d8ff
+          : e.type === 'golem'
+            ? 0xff7b29
+            : e.type === 'deathknight'
+              ? 0xdc2626
+              : e.isBoss
+                ? 0xff4d4f
+                : 0xe84848;
       this.drawHealthBar(e.x, e.y - barOffset - bob, barW, barH, e.hp / e.maxHp, barCol);
     }
   }

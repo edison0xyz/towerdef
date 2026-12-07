@@ -51,10 +51,62 @@ interface Shockwave {
   lineWidth: number;
 }
 
+interface UpgradeBeam {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color: number;
+  life: number;
+  maxLife: number;
+}
+
+interface SlashStreak {
+  x: number;
+  y: number;
+  angle: number;
+  length: number;
+  color: number;
+  life: number;
+  maxLife: number;
+}
+
+interface PolearmArc {
+  x: number;
+  y: number;
+  facing: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+}
+
 interface ScorchMark {
   x: number;
   y: number;
   radius: number;
+  life: number;
+  maxLife: number;
+}
+
+interface BloodPool {
+  x: number;
+  y: number;
+  rx: number;
+  ry: number;
+  colorDark: number;
+  colorBright: number;
+  droplets: { dx: number; dy: number; r: number }[];
+  life: number;
+  maxLife: number;
+}
+
+interface FallenCorpse {
+  sprite: Phaser.GameObjects.Image;
+  targetAngle: number;
+  fallElapsed: number;
+  fallDuration: number;
+  baseScaleX: number;
+  baseScaleY: number;
   life: number;
   maxLife: number;
 }
@@ -92,7 +144,7 @@ interface FloatingLabel {
   active: boolean;
 }
 
-interface CritPopupSlot {
+interface DamageBadgeSlot {
   texKey: string;
   canvasTex: Phaser.Textures.CanvasTexture;
   image: Phaser.GameObjects.Image;
@@ -100,13 +152,16 @@ interface CritPopupSlot {
   life: number;
   maxLife: number;
   baseScale: number;
+  isCrit: boolean;
   active: boolean;
 }
 
-const MAX_POOLED_LABELS = 64;
-const MAX_POOLED_CRITS = 18;
-const CRIT_CANVAS_W = 164;
-const CRIT_CANVAS_H = 68;
+const MAX_POOLED_LABELS = 48;
+const MAX_POOLED_DAMAGE_BADGES = 56;
+const MAX_CORPSES = 48;
+const MAX_BLOOD_POOLS = 68;
+const BADGE_CANVAS_W = 164;
+const BADGE_CANVAS_H = 68;
 
 export class EffectsManager {
   private scene: Phaser.Scene;
@@ -116,14 +171,19 @@ export class EffectsManager {
   private deathPuffs: DeathPuff[] = [];
   private deathDebris: DeathDebris[] = [];
   private shockwaves: Shockwave[] = [];
+  private upgradeBeams: UpgradeBeam[] = [];
+  private slashStreaks: SlashStreak[] = [];
+  private polearmArcs: PolearmArc[] = [];
   private frostNovas: FrostNovaWave[] = [];
   private lightningBolts: LightningBolt[] = [];
   private blastSprites: BlastSpriteEffect[] = [];
   private scorches: ScorchMark[] = [];
+  private bloodPools: BloodPool[] = [];
+  private corpses: FallenCorpse[] = [];
 
-  // Pooled floating text labels (zero Text allocation/GC churn during heavy Lv4 waves!)
+  // Pooled floating text labels & MapleStory HiDPI damage badges (zero GC churn!)
   private labelPool: FloatingLabel[] = [];
-  private critPool: CritPopupSlot[] = [];
+  private damagePool: DamageBadgeSlot[] = [];
 
   // Trauma-based camera shake (decays in real time, smooth summed sines)
   private trauma = 0;
@@ -176,7 +236,6 @@ export class EffectsManager {
       this.labelPool.push(slot);
       return slot;
     }
-    // Recycle oldest active label when pool is full
     let oldest = this.labelPool[0];
     for (const item of this.labelPool) {
       if (item.life < oldest.life) oldest = item;
@@ -184,118 +243,130 @@ export class EffectsManager {
     return oldest;
   }
 
-  private acquireCritSlot(): CritPopupSlot {
-    for (const slot of this.critPool) {
+  private acquireDamageSlot(): DamageBadgeSlot {
+    for (const slot of this.damagePool) {
       if (!slot.active) return slot;
     }
-    if (this.critPool.length < MAX_POOLED_CRITS) {
-      const idx = this.critPool.length;
-      const texKey = `crit-ms-slot-${idx}`;
+    if (this.damagePool.length < MAX_POOLED_DAMAGE_BADGES) {
+      const idx = this.damagePool.length;
+      const texKey = `dmg-ms-slot-${idx}`;
       if (this.scene.textures.exists(texKey)) {
         this.scene.textures.remove(texKey);
       }
       const canvasTex = this.scene.textures.createCanvas(
         texKey,
-        Math.round(CRIT_CANVAS_W * RENDER_DPR),
-        Math.round(CRIT_CANVAS_H * RENDER_DPR),
+        Math.round(BADGE_CANVAS_W * RENDER_DPR),
+        Math.round(BADGE_CANVAS_H * RENDER_DPR),
       );
       if (!canvasTex) {
-        throw new Error('Failed to create crit popup canvas texture');
+        throw new Error('Failed to create damage popup canvas texture');
       }
       const image = this.scene.add
         .image(0, 0, texKey)
         .setOrigin(0.5)
-        .setDisplaySize(CRIT_CANVAS_W, CRIT_CANVAS_H)
-        .setDepth(48)
+        .setDisplaySize(BADGE_CANVAS_W, BADGE_CANVAS_H)
+        .setDepth(46)
         .setVisible(false);
-      const slot: CritPopupSlot = {
+      const slot: DamageBadgeSlot = {
         texKey,
         canvasTex,
         image,
-        vy: -42,
+        vy: -38,
         life: 0,
-        maxLife: 0.95,
+        maxLife: 0.88,
         baseScale: 1 / RENDER_DPR,
+        isCrit: false,
         active: false,
       };
-      this.critPool.push(slot);
+      this.damagePool.push(slot);
       return slot;
     }
-    let oldest = this.critPool[0];
-    for (const slot of this.critPool) {
-      if (slot.life < oldest.life) oldest = slot;
+    // Prefer recycling oldest non-crit before recycling a crit
+    let oldest = this.damagePool[0];
+    for (const slot of this.damagePool) {
+      if (!slot.isCrit && (oldest.isCrit || slot.life < oldest.life)) {
+        oldest = slot;
+      } else if (slot.isCrit === oldest.isCrit && slot.life < oldest.life) {
+        oldest = slot;
+      }
     }
     return oldest;
   }
 
   /**
-   * Paints a MapleStory-style critical damage badge onto a pooled HiDPI CanvasTexture:
-   * golden-white spiky starburst flash on the left + chunky bold crimson-to-hot-pink gradient
-   * digits with crisp thick white inner stroke and bold black outer outline!
+   * Paints chunky MapleStory-style damage digits onto a pooled HiDPI CanvasTexture:
+   * - Normal / Ice / Lightning / Explosive: large bold orange-to-yellow gradient with crisp white + black outlines
+   * - Critical: slightly larger crimson-to-hot-pink gradient + signature golden-white spiky starburst on the left!
    */
-  private paintMapleStoryCrit(slot: CritPopupSlot, valueText: string): void {
+  private paintMapleStoryDamage(slot: DamageBadgeSlot, valueText: string, isCrit: boolean): void {
     const ctx = slot.canvasTex.getContext();
-    const w = CRIT_CANVAS_W;
-    const h = CRIT_CANVAS_H;
+    const w = BADGE_CANVAS_W;
+    const h = BADGE_CANVAS_H;
     ctx.save();
     ctx.setTransform(RENDER_DPR, 0, 0, RENDER_DPR, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    const fontSize = valueText.length >= 4 ? 27 : 31;
+    const fontSize = isCrit
+      ? valueText.length >= 4
+        ? 28
+        : 31
+      : valueText.length >= 4
+        ? 25
+        : 27;
     ctx.font = `900 ${fontSize}px "Fredoka", "Trebuchet MS", system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const textWidth = ctx.measureText(valueText).width;
 
-    // Position the starburst right behind the top-left of the first digit (MapleStory signature!)
-    const textCenterX = w * 0.54;
+    const textCenterX = isCrit ? w * 0.54 : w * 0.5;
     const textCenterY = h * 0.54;
-    const burstX = Math.max(24, textCenterX - textWidth * 0.5 - 4);
-    const burstY = textCenterY - 2;
 
-    // 1. Soft golden outer glow around the starburst
-    const glow = ctx.createRadialGradient(burstX, burstY, 2, burstX, burstY, 24);
-    glow.addColorStop(0, 'rgba(255, 255, 240, 0.98)');
-    glow.addColorStop(0.45, 'rgba(255, 212, 64, 0.85)');
-    glow.addColorStop(1, 'rgba(255, 160, 0, 0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(burstX, burstY, 24, 0, Math.PI * 2);
-    ctx.fill();
+    if (isCrit) {
+      const burstX = Math.max(24, textCenterX - textWidth * 0.5 - 4);
+      const burstY = textCenterY - 2;
 
-    // 2. Asymmetric spiky 7-point comic starburst (bright gold outer, pure white core)
-    const drawStar = (outerR: number, innerR: number, fill: string) => {
-      const spikes = 7;
-      ctx.fillStyle = fill;
+      const glow = ctx.createRadialGradient(burstX, burstY, 2, burstX, burstY, 24);
+      glow.addColorStop(0, 'rgba(255, 255, 240, 0.98)');
+      glow.addColorStop(0.45, 'rgba(255, 212, 64, 0.85)');
+      glow.addColorStop(1, 'rgba(255, 160, 0, 0)');
+      ctx.fillStyle = glow;
       ctx.beginPath();
-      for (let i = 0; i < spikes * 2; i++) {
-        const a = (i * Math.PI) / spikes - Math.PI * 0.82;
-        const r = i % 2 === 0 ? outerR * (i === 0 || i === 12 ? 1.18 : 0.94) : innerR;
-        const px = burstX + Math.cos(a) * r;
-        const py = burstY + Math.sin(a) * r;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
+      ctx.arc(burstX, burstY, 24, 0, Math.PI * 2);
       ctx.fill();
-    };
-    drawStar(21, 8, '#ffbe26');
-    drawStar(16, 6.2, '#ffffff');
 
-    // 3. Draw each digit slightly staggered for authentic MapleStory chunky punch!
+      const drawStar = (outerR: number, innerR: number, fill: string) => {
+        const spikes = 7;
+        ctx.fillStyle = fill;
+        ctx.beginPath();
+        for (let i = 0; i < spikes * 2; i++) {
+          const a = (i * Math.PI) / spikes - Math.PI * 0.82;
+          const r = i % 2 === 0 ? outerR * (i === 0 || i === 12 ? 1.18 : 0.94) : innerR;
+          const px = burstX + Math.cos(a) * r;
+          const py = burstY + Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+      };
+      drawStar(21, 8, '#ffbe26');
+      drawStar(16, 6.2, '#ffffff');
+    }
+
     const chars = valueText.split('');
-    const charWidths = chars.map((c) => Math.max(12, ctx.measureText(c).width * 0.9));
+    const charWidths = chars.map((c) => Math.max(12, ctx.measureText(c).width * 0.88));
     const totalW = charWidths.reduce((a, b) => a + b, 0);
-    let cursorX = textCenterX - totalW * 0.5;
 
-    // Pass A: Thick jet-black outer outline
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
+
+    // Pass A: Thick jet-black outer outline
+    let cursorX = textCenterX - totalW * 0.5;
     ctx.strokeStyle = '#12090d';
-    ctx.lineWidth = 10.5;
+    ctx.lineWidth = isCrit ? 10.5 : 9.2;
     chars.forEach((ch, idx) => {
       const cx = cursorX + charWidths[idx] * 0.5;
-      const cy = textCenterY + (idx % 2 === 0 ? -1.5 : 1.5);
+      const cy = textCenterY + (idx % 2 === 0 ? -1.4 : 1.4);
       ctx.strokeText(ch, cx, cy);
       cursorX += charWidths[idx];
     });
@@ -303,25 +374,32 @@ export class EffectsManager {
     // Pass B: Crisp pure-white inner outline
     cursorX = textCenterX - totalW * 0.5;
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 5.2;
+    ctx.lineWidth = isCrit ? 5.2 : 4.4;
     chars.forEach((ch, idx) => {
       const cx = cursorX + charWidths[idx] * 0.5;
-      const cy = textCenterY + (idx % 2 === 0 ? -1.5 : 1.5);
+      const cy = textCenterY + (idx % 2 === 0 ? -1.4 : 1.4);
       ctx.strokeText(ch, cx, cy);
       cursorX += charWidths[idx];
     });
 
-    // Pass C: Vivid MapleStory crimson-red -> hot-pink -> magenta vertical gradient fill
+    // Pass C: MapleStory vertical gradient fill
+    // Crit = crimson -> hot pink -> magenta; Normal/Ice/Lightning = vivid orange-red -> golden yellow
     const grad = ctx.createLinearGradient(0, textCenterY - fontSize * 0.52, 0, textCenterY + fontSize * 0.52);
-    grad.addColorStop(0.0, '#ff1738');
-    grad.addColorStop(0.45, '#ff267e');
-    grad.addColorStop(1.0, '#ff68cf');
+    if (isCrit) {
+      grad.addColorStop(0.0, '#ff1738');
+      grad.addColorStop(0.45, '#ff267e');
+      grad.addColorStop(1.0, '#ff68cf');
+    } else {
+      grad.addColorStop(0.0, '#ff531a');
+      grad.addColorStop(0.48, '#ff9814');
+      grad.addColorStop(1.0, '#ffe438');
+    }
     ctx.fillStyle = grad;
 
     cursorX = textCenterX - totalW * 0.5;
     chars.forEach((ch, idx) => {
       const cx = cursorX + charWidths[idx] * 0.5;
-      const cy = textCenterY + (idx % 2 === 0 ? -1.5 : 1.5);
+      const cy = textCenterY + (idx % 2 === 0 ? -1.4 : 1.4);
       ctx.fillText(ch, cx, cy);
       cursorX += charWidths[idx];
     });
@@ -349,45 +427,118 @@ export class EffectsManager {
     x: number,
     y: number,
     amount: number,
-    damageType: DamageType,
-    resisted: boolean,
+    _damageType: DamageType,
+    _resisted: boolean,
     isCrit = false,
+    stackIndex?: number,
   ): void {
-    const jitterX = (Math.random() - 0.5) * 14;
+    const isStacked = stackIndex !== undefined;
+    const jitterX = isStacked ? (stackIndex % 2 === 0 ? -3 : 3) : (Math.random() - 0.5) * 16;
+    const stackOffsetY = isStacked ? stackIndex * 23 : 0;
+
+    const slot = this.acquireDamageSlot();
+    this.paintMapleStoryDamage(slot, `${amount}`, isCrit);
+    slot.active = true;
+    slot.isCrit = isCrit;
+    slot.vy = isStacked ? -30 : isCrit ? -44 : -34;
+    slot.life = isCrit ? 1.0 : isStacked ? 0.92 : 0.82;
+    slot.maxLife = slot.life;
+    slot.image
+      .setPosition(Math.round(x + jitterX), Math.round(y - 6 - stackOffsetY))
+      .setDepth(isCrit ? 49 : 46 + (isStacked ? Math.min(2, stackIndex * 0.1) : 0))
+      .setAlpha(1)
+      .setAngle(isStacked ? 0 : (Math.random() - 0.5) * (isCrit ? 6 : 4))
+      .setScale(slot.baseScale * (isCrit ? 1.48 : 1.24))
+      .setVisible(true);
+
     if (isCrit) {
-      const slot = this.acquireCritSlot();
-      this.paintMapleStoryCrit(slot, `${amount}`);
-      slot.active = true;
-      slot.vy = -44;
-      slot.life = 1.0;
-      slot.maxLife = 1.0;
-      slot.image
-        .setPosition(Math.round(x + jitterX), Math.round(y - 8))
-        .setAlpha(1)
-        .setAngle((Math.random() - 0.5) * 7)
-        .setScale(slot.baseScale * 1.48)
-        .setVisible(true);
       this.spawnSparks(x, y, 0xff5ec4, 6);
       this.spawnSparks(x, y, 0xffe46b, 4);
-      return;
+    }
+  }
+
+  spawnTowerUpgrade(x: number, y: number, level: number, title: string, accentColor: number): void {
+    const isMax = level >= 4;
+    // Ascending radiant light pillar (like a level-up beam!)
+    this.upgradeBeams.push({
+      x,
+      y: y + 8,
+      width: isMax ? 68 : 52,
+      height: isMax ? 148 : 116,
+      color: isMax ? accentColor : 0xffe478,
+      life: isMax ? 0.65 : 0.5,
+      maxLife: isMax ? 0.65 : 0.5,
+    });
+
+    // Double expanding level-up shockwaves around the tower base
+    this.shockwaves.push({
+      x,
+      y: y + 4,
+      radius: 10,
+      maxRadius: isMax ? 74 : 58,
+      life: isMax ? 0.56 : 0.44,
+      maxLife: isMax ? 0.56 : 0.44,
+      color: 0xffe478,
+      lineWidth: isMax ? 5 : 4,
+    });
+    this.shockwaves.push({
+      x,
+      y: y + 4,
+      radius: 6,
+      maxRadius: isMax ? 56 : 44,
+      life: isMax ? 0.44 : 0.34,
+      maxLife: isMax ? 0.44 : 0.34,
+      color: accentColor,
+      lineWidth: 3.5,
+    });
+
+    // Rising celebratory golden & accent star sparks
+    const sparkCount = isMax ? 26 : 16;
+    for (let i = 0; i < sparkCount; i++) {
+      const a = (Math.PI * 2 * i) / sparkCount + (Math.random() - 0.5) * 0.25;
+      const spd = 45 + Math.random() * (isMax ? 85 : 58);
+      this.particles.push({
+        x: x + Math.cos(a) * 14,
+        y: y - 8 + Math.sin(a) * 8,
+        vx: Math.cos(a) * spd,
+        vy: -55 - Math.random() * (isMax ? 85 : 55),
+        life: 0.42 + Math.random() * 0.32,
+        maxLife: 0.74,
+        size: (isMax ? 3.5 : 2.6) + Math.random() * 2.2,
+        color: i % 2 === 0 ? 0xffe478 : accentColor,
+        gravity: 95,
+      });
     }
 
-    let color = '#ffffff';
-    let size = 13;
-    if (damageType === 'magic') {
-      color = '#d8a6ff';
-      size = 15;
-    } else if (damageType === 'frost') {
-      color = '#7ae7ff';
-      size = 14;
-    } else if (damageType === 'explosive') {
-      color = '#ffb154';
-      size = 16;
-    } else if (resisted) {
-      color = '#a6b1bc';
-      size = 12;
-    }
-    this.spawnFloatingText(x + jitterX, y, `${amount}`, color, size, 28);
+    this.spawnFloatingText(x, y - 54, title, isMax ? '#ffe46b' : '#fff3b0', isMax ? 18 : 16, 30);
+    if (isMax) this.addTrauma(0.22);
+  }
+
+  spawnSavageSlash(x: number, y: number, hitIndex: number): void {
+    const baseAngle = hitIndex % 2 === 0 ? -0.68 : 0.68;
+    const jitter = (Math.random() - 0.5) * 0.28;
+    this.slashStreaks.push({
+      x: x + (Math.random() - 0.5) * 10,
+      y: y + (Math.random() - 0.5) * 10,
+      angle: baseAngle + jitter,
+      length: 34 + (hitIndex % 2) * 8,
+      color: hitIndex % 2 === 0 ? 0xffe066 : 0xff6b9e,
+      life: 0.16,
+      maxLife: 0.16,
+    });
+    this.spawnSparks(x, y, hitIndex % 2 === 0 ? 0xffe478 : 0xff5ec4, 4);
+  }
+
+  spawnPolearmSweep(x: number, y: number, facing: number, radius: number): void {
+    this.polearmArcs.push({
+      x,
+      y: y - 10,
+      facing,
+      radius,
+      life: 0.24,
+      maxLife: 0.24,
+    });
+    this.spawnSparks(x + facing * 28, y - 8, 0x7dd3fc, 10);
   }
 
   spawnChainLightning(points: Vec2[], level: number): void {
@@ -411,7 +562,6 @@ export class EffectsManager {
       }
       sub.push(b);
       segments.push(sub);
-      // Electric impact sparks at every chained target
       this.spawnSparks(b.x, b.y, level >= 4 ? 0xf0abfc : 0xc084fc, 5);
     }
     this.lightningBolts.push({
@@ -570,8 +720,9 @@ export class EffectsManager {
     this.spawnSparks(x, y, color, 10);
   }
 
-  spawnEnemyDeath(x: number, y: number, enemyType: EnemyType): void {
+  spawnEnemyDeath(x: number, y: number, enemyType: EnemyType, facing = 1): void {
     const isBoss = enemyType === 'troll' || enemyType === 'yeti' || enemyType === 'golem';
+    const isElite = enemyType === 'deathknight' || enemyType === 'berserker' || enemyType === 'gargoyle';
     const puffCount = isBoss ? 12 : 5;
     const puffColor =
       enemyType === 'yeti'
@@ -580,9 +731,119 @@ export class EffectsManager {
           ? 0xff7b29
           : enemyType === 'troll'
             ? 0x6ea35a
-            : enemyType === 'knight'
-              ? 0xc2cbd4
-              : 0xd9d2be;
+            : enemyType === 'deathknight'
+              ? 0x450a0a
+              : enemyType === 'knight'
+                ? 0xc2cbd4
+                : 0xd9d2be;
+
+    // 1. Long-lasting Blood / Ichor Splatter Pool on the road!
+    const colorDark =
+      enemyType === 'golem'
+        ? 0x7c2d12
+        : enemyType === 'gargoyle'
+          ? 0x4c1d6e
+          : enemyType === 'yeti'
+            ? 0x5c182a
+            : 0x690d12;
+    const colorBright =
+      enemyType === 'golem'
+        ? 0xea580c
+        : enemyType === 'gargoyle'
+          ? 0x9f1239
+          : enemyType === 'troll'
+            ? 0x8f1d1d
+            : 0xb91c1c;
+
+    const poolRadius = isBoss ? 34 : isElite ? 22 : 16;
+    const droplets: { dx: number; dy: number; r: number }[] = [];
+    const dropCount = isBoss ? 9 : 5;
+    for (let i = 0; i < dropCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const d = poolRadius * (0.65 + Math.random() * 0.9);
+      droplets.push({
+        dx: Math.cos(a) * d,
+        dy: Math.sin(a) * d * 0.55,
+        r: (isBoss ? 4.2 : 2.2) + Math.random() * (isBoss ? 3.5 : 2.3),
+      });
+    }
+    if (this.bloodPools.length >= MAX_BLOOD_POOLS) {
+      this.bloodPools.shift();
+    }
+    this.bloodPools.push({
+      x,
+      y: y + 5,
+      rx: poolRadius * (0.95 + Math.random() * 0.25),
+      ry: poolRadius * 0.52,
+      colorDark,
+      colorBright,
+      droplets,
+      life: isBoss ? 26 : 16,
+      maxLife: isBoss ? 26 : 16,
+    });
+
+    // Flying blood droplets spraying out on death!
+    const sprayCount = isBoss ? 18 : isElite ? 11 : 7;
+    for (let i = 0; i < sprayCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 45 + Math.random() * (isBoss ? 120 : 78);
+      this.particles.push({
+        x,
+        y: y - 8,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 42,
+        life: 0.28 + Math.random() * 0.25,
+        maxLife: 0.53,
+        size: (isBoss ? 3.8 : 2.4) + Math.random() * 2.2,
+        color: i % 2 === 0 ? colorBright : colorDark,
+        gravity: 260,
+      });
+    }
+
+    // 2. Persistent Fallen Corpse sprite toppling onto the road!
+    const texKey = `enemy-${enemyType}`;
+    if (this.scene.textures.exists(texKey)) {
+      if (this.corpses.length >= MAX_CORPSES) {
+        const old = this.corpses.shift();
+        old?.sprite.destroy();
+      }
+      const scale =
+        enemyType === 'goblin'
+          ? 0.35
+          : enemyType === 'bat'
+            ? 0.4
+            : enemyType === 'gargoyle'
+              ? 0.47
+              : enemyType === 'shaman'
+                ? 0.42
+                : enemyType === 'orc'
+                  ? 0.43
+                  : enemyType === 'berserker'
+                    ? 0.47
+                    : enemyType === 'knight'
+                      ? 0.44
+                      : enemyType === 'deathknight'
+                        ? 0.51
+                        : 0.66;
+      const spr = this.scene.add
+        .image(x, y + 6, texKey)
+        .setOrigin(0.5, 0.78)
+        .setScale(scale, scale)
+        .setFlipX(facing < 0)
+        .setTint(enemyType === 'golem' ? 0x5c4742 : 0x705454)
+        .setDepth(5);
+      const corpseLife = isBoss ? 24 : 14;
+      this.corpses.push({
+        sprite: spr,
+        targetAngle: (facing >= 0 ? -84 : 84) + (Math.random() - 0.5) * 18,
+        fallElapsed: 0,
+        fallDuration: 0.18,
+        baseScaleX: scale,
+        baseScaleY: scale * 0.78,
+        life: corpseLife,
+        maxLife: corpseLife,
+      });
+    }
 
     for (let i = 0; i < puffCount; i++) {
       const a = (Math.PI * 2 * i) / puffCount + (Math.random() - 0.5) * 0.5;
@@ -600,10 +861,12 @@ export class EffectsManager {
       });
     }
 
-    const boneCount = isBoss ? 5 : 2;
+    // Longer-lasting tumbling skulls, bones & broken armor plates
+    const boneCount = isBoss ? 6 : isElite ? 4 : 2;
     for (let i = 0; i < boneCount; i++) {
       const kind: DeathDebris['kind'] =
-        i === 0 ? (enemyType === 'knight' || enemyType === 'golem' ? 'plate' : 'skull') : 'bone';
+        i === 0 ? (enemyType === 'knight' || enemyType === 'deathknight' || enemyType === 'golem' ? 'plate' : 'skull') : 'bone';
+      const debrisLife = isBoss ? 18 : 11;
       this.deathDebris.push({
         x: x + (Math.random() - 0.5) * 8,
         y: y - 8,
@@ -613,8 +876,8 @@ export class EffectsManager {
         angle: Math.random() * Math.PI * 2,
         vAngle: (Math.random() - 0.5) * 12,
         kind,
-        life: isBoss ? 3.2 : 2.3,
-        maxLife: isBoss ? 3.2 : 2.3,
+        life: debrisLife,
+        maxLife: debrisLife,
         scale: isBoss ? 1.4 : 1.0,
       });
     }
@@ -636,6 +899,15 @@ export class EffectsManager {
   }
 
   spawnHeroLevelUp(x: number, y: number, level: number): void {
+    this.upgradeBeams.push({
+      x,
+      y: y + 6,
+      width: 48,
+      height: 112,
+      color: 0xffe478,
+      life: 0.52,
+      maxLife: 0.52,
+    });
     this.shockwaves.push({
       x,
       y: y - 6,
@@ -647,7 +919,8 @@ export class EffectsManager {
       lineWidth: 4,
     });
     this.spawnSparks(x, y - 10, 0xffe478, 18);
-    this.spawnFloatingText(x, y - 34, `LEVEL UP! Lv.${level}`, '#ffe46b', 18, 30);
+    const label = level === 3 ? 'LEVEL 3! CHOOSE WEAPON!' : `LEVEL UP! Lv.${level}`;
+    this.spawnFloatingText(x, y - 36, label, '#ffe46b', 18, 30);
   }
 
   spawnHealPulse(x: number, y: number, radius: number, amount: number): void {
@@ -666,14 +939,12 @@ export class EffectsManager {
   }
 
   update(realDt: number): void {
-    // 1. Update tower pop timers
     for (const [id, rem] of this.towerPopTimers.entries()) {
       const next = rem - realDt;
       if (next <= 0) this.towerPopTimers.delete(id);
       else this.towerPopTimers.set(id, next);
     }
 
-    // 2. Update camera trauma shake in real time (relative to HiDPI base scroll)
     const cam = this.scene.cameras.main;
     const base = getCameraBaseScroll();
     if (this.trauma > 0) {
@@ -688,7 +959,6 @@ export class EffectsManager {
       }
     }
 
-    // 3. Pooled floating labels
     for (const l of this.labelPool) {
       if (!l.active) continue;
       l.life -= realDt;
@@ -701,27 +971,63 @@ export class EffectsManager {
       l.text.setAlpha(Math.min(1, (l.life / l.maxLife) * 1.6));
     }
 
-    // 3b. Pooled MapleStory crit popups (punchy pop-in overshoot then float & fade!)
-    for (const c of this.critPool) {
-      if (!c.active) continue;
-      c.life -= realDt;
-      if (c.life <= 0) {
-        c.active = false;
-        c.image.setVisible(false);
+    // Pooled MapleStory damage & crit popups
+    for (const d of this.damagePool) {
+      if (!d.active) continue;
+      d.life -= realDt;
+      if (d.life <= 0) {
+        d.active = false;
+        d.image.setVisible(false);
         continue;
       }
-      const elapsed = 1 - c.life / c.maxLife;
-      const popScale =
-        elapsed < 0.14
-          ? 1.48 - (elapsed / 0.14) * 0.36
-          : 1.12;
-      c.image.y += c.vy * (elapsed < 0.2 ? 0.55 : 1) * realDt;
-      c.image.setScale(c.baseScale * popScale);
-      c.image.setAlpha(elapsed < 0.65 ? 1 : Math.max(0, 1 - (elapsed - 0.65) / 0.35));
+      const elapsed = 1 - d.life / d.maxLife;
+      const peak = d.isCrit ? 1.48 : 1.24;
+      const settle = d.isCrit ? 1.12 : 0.96;
+      const popScale = elapsed < 0.14 ? peak - (elapsed / 0.14) * (peak - settle) : settle;
+      d.image.y += d.vy * (elapsed < 0.18 ? 0.55 : 1) * realDt;
+      d.image.setScale(d.baseScale * popScale);
+      d.image.setAlpha(elapsed < 0.62 ? 1 : Math.max(0, 1 - (elapsed - 0.62) / 0.38));
     }
 
-    // 4. Scorches & settled bone/skull death debris on the road
     this.scorchGraphics.clear();
+    // Persistent blood splatter pools on the road!
+    for (let i = this.bloodPools.length - 1; i >= 0; i--) {
+      const bp = this.bloodPools[i];
+      bp.life -= realDt;
+      if (bp.life <= 0) {
+        this.bloodPools.splice(i, 1);
+        continue;
+      }
+      const fade = Math.min(1, bp.life / 3.2);
+      this.scorchGraphics.fillStyle(bp.colorDark, 0.72 * fade);
+      this.scorchGraphics.fillEllipse(bp.x, bp.y, bp.rx * 2, bp.ry * 2);
+      this.scorchGraphics.fillStyle(bp.colorBright, 0.52 * fade);
+      this.scorchGraphics.fillEllipse(bp.x + 2, bp.y - 1, bp.rx * 1.25, bp.ry * 1.2);
+      for (const dr of bp.droplets) {
+        this.scorchGraphics.fillStyle(bp.colorDark, 0.68 * fade);
+        this.scorchGraphics.fillEllipse(bp.x + dr.dx, bp.y + dr.dy, dr.r * 2.1, dr.r * 1.35);
+      }
+    }
+
+    // Persistent fallen monster corpses toppling & resting on the road!
+    for (let i = this.corpses.length - 1; i >= 0; i--) {
+      const c = this.corpses[i];
+      c.life -= realDt;
+      if (c.life <= 0) {
+        c.sprite.destroy();
+        this.corpses.splice(i, 1);
+        continue;
+      }
+      if (c.fallElapsed < c.fallDuration) {
+        c.fallElapsed = Math.min(c.fallDuration, c.fallElapsed + realDt);
+        const p = 1 - Math.pow(1 - c.fallElapsed / c.fallDuration, 2);
+        c.sprite.setAngle(c.targetAngle * p);
+        c.sprite.setScale(c.baseScaleX, c.baseScaleX + (c.baseScaleY - c.baseScaleX) * p);
+      }
+      const fade = Math.min(0.86, (c.life / 3.2) * 0.86);
+      c.sprite.setAlpha(fade);
+    }
+
     for (let i = this.scorches.length - 1; i >= 0; i--) {
       const sc = this.scorches[i];
       sc.life -= realDt;
@@ -762,7 +1068,6 @@ export class EffectsManager {
       this.drawDebrisItem(d, alpha);
     }
 
-    // 5. Blast sprites, Frost Nova waves, Chain Lightning arcs, shockwaves, puffs & particles
     for (let i = this.blastSprites.length - 1; i >= 0; i--) {
       const b = this.blastSprites[i];
       b.life -= realDt;
@@ -784,6 +1089,77 @@ export class EffectsManager {
 
     this.fxGraphics.clear();
 
+    // Tower / Hero Upgrade Ascension Beams!
+    for (let i = this.upgradeBeams.length - 1; i >= 0; i--) {
+      const bm = this.upgradeBeams[i];
+      bm.life -= realDt;
+      if (bm.life <= 0) {
+        this.upgradeBeams.splice(i, 1);
+        continue;
+      }
+      const p = 1 - bm.life / bm.maxLife;
+      const alpha = Math.sin(p * Math.PI);
+      const curW = bm.width * (1 - p * 0.42);
+      const curH = bm.height * (0.65 + p * 0.45);
+      // Outer colored beam
+      this.fxGraphics.fillStyle(bm.color, alpha * 0.34);
+      this.fxGraphics.fillRect(bm.x - curW * 0.5, bm.y - curH, curW, curH);
+      // Bright white-gold core pillar
+      this.fxGraphics.fillStyle(0xfffbe0, alpha * 0.52);
+      this.fxGraphics.fillRect(bm.x - curW * 0.22, bm.y - curH * 0.92, curW * 0.44, curH * 0.92);
+      // Rising energy halo ring climbing up the beam
+      const ringY = bm.y - p * curH * 0.85;
+      this.fxGraphics.lineStyle(3, 0xfff5b8, alpha * 0.92);
+      this.fxGraphics.strokeEllipse(bm.x, ringY, curW * 1.15, curW * 0.42);
+    }
+
+    // Dual-Sword Savage Blow slash streaks!
+    for (let i = this.slashStreaks.length - 1; i >= 0; i--) {
+      const sl = this.slashStreaks[i];
+      sl.life -= realDt;
+      if (sl.life <= 0) {
+        this.slashStreaks.splice(i, 1);
+        continue;
+      }
+      const alpha = sl.life / sl.maxLife;
+      const cos = Math.cos(sl.angle);
+      const sin = Math.sin(sl.angle);
+      const half = sl.length * 0.5;
+      this.fxGraphics.lineStyle(5 * alpha, sl.color, alpha * 0.65);
+      this.fxGraphics.beginPath();
+      this.fxGraphics.moveTo(sl.x - cos * half, sl.y - sin * half);
+      this.fxGraphics.lineTo(sl.x + cos * half, sl.y + sin * half);
+      this.fxGraphics.strokePath();
+      this.fxGraphics.lineStyle(2.4 * alpha, 0xffffff, alpha);
+      this.fxGraphics.beginPath();
+      this.fxGraphics.moveTo(sl.x - cos * half * 0.85, sl.y - sin * half * 0.85);
+      this.fxGraphics.lineTo(sl.x + cos * half * 0.85, sl.y + sin * half * 0.85);
+      this.fxGraphics.strokePath();
+    }
+
+    // Polearm Halberd sweeping crescent arcs!
+    for (let i = this.polearmArcs.length - 1; i >= 0; i--) {
+      const pa = this.polearmArcs[i];
+      pa.life -= realDt;
+      if (pa.life <= 0) {
+        this.polearmArcs.splice(i, 1);
+        continue;
+      }
+      const p = 1 - pa.life / pa.maxLife;
+      const alpha = (1 - p) * 0.95;
+      const startA = pa.facing > 0 ? -Math.PI * 0.68 : Math.PI * 0.32;
+      const endA = pa.facing > 0 ? Math.PI * 0.68 : Math.PI * 1.68;
+      const curR = pa.radius * (0.72 + p * 0.32);
+      this.fxGraphics.lineStyle(11 * (1 - p * 0.4), 0x38bdf8, alpha * 0.45);
+      this.fxGraphics.beginPath();
+      this.fxGraphics.arc(pa.x, pa.y, curR, startA, endA);
+      this.fxGraphics.strokePath();
+      this.fxGraphics.lineStyle(5 * (1 - p * 0.35), 0xe0f2fe, alpha);
+      this.fxGraphics.beginPath();
+      this.fxGraphics.arc(pa.x, pa.y, curR * 0.94, startA, endA);
+      this.fxGraphics.strokePath();
+    }
+
     // Chain Lightning electric arcs!
     for (let i = this.lightningBolts.length - 1; i >= 0; i--) {
       const bolt = this.lightningBolts[i];
@@ -795,7 +1171,6 @@ export class EffectsManager {
       const alpha = Math.min(1, (bolt.life / bolt.maxLife) * 1.4);
       const isLv4 = bolt.level >= 4;
       for (const seg of bolt.segments) {
-        // Outer violet aura
         this.fxGraphics.lineStyle(isLv4 ? 9 : 7, 0xa855f7, alpha * 0.38);
         this.fxGraphics.beginPath();
         seg.forEach((pt, idx) => {
@@ -804,7 +1179,6 @@ export class EffectsManager {
         });
         this.fxGraphics.strokePath();
 
-        // Mid lavender bolt
         this.fxGraphics.lineStyle(isLv4 ? 4.5 : 3.5, 0xe879f9, alpha * 0.85);
         this.fxGraphics.beginPath();
         seg.forEach((pt, idx) => {
@@ -813,7 +1187,6 @@ export class EffectsManager {
         });
         this.fxGraphics.strokePath();
 
-        // Pure white electric core
         this.fxGraphics.lineStyle(isLv4 ? 2.2 : 1.7, 0xffffff, alpha);
         this.fxGraphics.beginPath();
         seg.forEach((pt, idx) => {
@@ -822,7 +1195,6 @@ export class EffectsManager {
         });
         this.fxGraphics.strokePath();
 
-        // Impact node flash at hop end
         const end = seg[seg.length - 1];
         this.fxGraphics.fillStyle(0xf5d0fe, alpha * 0.85);
         this.fxGraphics.fillCircle(end.x, end.y, isLv4 ? 7 : 5.5);
@@ -954,20 +1326,26 @@ export class EffectsManager {
 
   destroy(): void {
     for (const l of this.labelPool) l.text.destroy();
-    for (const c of this.critPool) {
-      c.image.destroy();
-      if (this.scene.textures.exists(c.texKey)) {
-        this.scene.textures.remove(c.texKey);
+    for (const d of this.damagePool) {
+      d.image.destroy();
+      if (this.scene.textures.exists(d.texKey)) {
+        this.scene.textures.remove(d.texKey);
       }
     }
     for (const b of this.blastSprites) b.sprite.destroy();
+    for (const c of this.corpses) c.sprite.destroy();
     this.labelPool = [];
-    this.critPool = [];
+    this.damagePool = [];
     this.blastSprites = [];
+    this.corpses = [];
+    this.bloodPools = [];
     this.particles = [];
     this.deathPuffs = [];
     this.deathDebris = [];
     this.shockwaves = [];
+    this.upgradeBeams = [];
+    this.slashStreaks = [];
+    this.polearmArcs = [];
     this.frostNovas = [];
     this.lightningBolts = [];
     this.scorches = [];

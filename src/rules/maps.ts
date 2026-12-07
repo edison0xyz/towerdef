@@ -10,8 +10,8 @@ export const MAPS: Record<MapId, MapDefinition> = {
     name: 'Emerald Highlands',
     subtitle: 'Winding Valley • 1 Lane • Classic',
     biome: 'meadow',
-    startingGold: 220,
-    enemyHpMult: 1.0,
+    startingGold: 245,
+    enemyHpMult: 0.88,
     controlLanes: [
       [
         { x: 72, y: 170 },
@@ -88,7 +88,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
     subtitle: 'Tighter Alpine Switchback • Faster Pace',
     biome: 'snow',
     startingGold: 265,
-    enemyHpMult: 0.8,
+    enemyHpMult: 0.88,
     controlLanes: [
       [
         { x: 76, y: 220 },
@@ -158,7 +158,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
     subtitle: '2 Converging Caves • Volcanic Gauntlet',
     biome: 'volcanic',
     startingGold: 290,
-    enemyHpMult: 0.78,
+    enemyHpMult: 0.84,
     controlLanes: [
       [
         { x: 74, y: 175 },

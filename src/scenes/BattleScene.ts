@@ -4,6 +4,7 @@ import {
   ENEMY_DEFS,
   GAME_HEIGHT,
   GAME_WIDTH,
+  HERO_WEAPON_DEFS,
   METEOR_RADIUS,
   TOWER_DEFS,
 } from '../rules/config.ts';
@@ -13,6 +14,7 @@ import {
   callNextWave,
   castMeteorStrike,
   castReinforcements,
+  chooseHeroWeapon,
   commandHeroMove,
   createGameState,
   cycleTowerTargeting,
@@ -25,7 +27,7 @@ import {
   upgradeTower,
 } from '../rules/simulation.ts';
 import { closestPointOnAnyLane } from '../rules/path.ts';
-import type { ArcherSpecialization, DifficultyId, GameState, MapId, SpellType, TowerType } from '../rules/types.ts';
+import type { ArcherSpecialization, DifficultyId, GameState, HeroWeaponSpec, MapId, SpellType, TowerType } from '../rules/types.ts';
 import {
   drawAnimatedMapAccents,
   drawBattlefieldMap,
@@ -278,6 +280,14 @@ export class BattleScene extends Phaser.Scene {
     this.events.emit('ui-changed');
   }
 
+  public actionChooseHeroWeapon(weapon: HeroWeaponSpec): boolean {
+    if (chooseHeroWeapon(this.state, weapon)) {
+      this.events.emit('ui-changed');
+      return true;
+    }
+    return false;
+  }
+
   public switchStage(mapId: MapId, difficulty: DifficultyId): void {
     saveSelection(mapId, difficulty);
     if (this.scene.isActive('hud')) {
@@ -364,12 +374,27 @@ export class BattleScene extends Phaser.Scene {
       case 'tower_built':
         soundEngine.playBuildThud();
         break;
-      case 'tower_upgraded':
+      case 'tower_upgraded': {
+        const tower = this.state.towers.find((t) => t.id === ev.towerId);
+        const def = TOWER_DEFS[ev.towerType];
+        const accent =
+          tower?.level === 4 && tower.specialization
+            ? ARCHER_SPECIALIZATIONS[tower.specialization].accentColor
+            : def.accentColor;
+        const label =
+          ev.level >= 4
+            ? tower?.specialization
+              ? `MAX! ${ARCHER_SPECIALIZATIONS[tower.specialization].name}`
+              : `MAX! ${def.lv4Name ?? def.name}`
+            : `UPGRADE! Lv.${ev.level}`;
+        this.effects.spawnTowerUpgrade(ev.x, ev.y, ev.level, label, accent);
         soundEngine.playUpgradeFanfare();
         break;
+      }
       case 'projectile_fired':
         if (ev.kind === 'arrow') soundEngine.playArrowTwang();
         else if (ev.kind === 'icicle') soundEngine.playIcicleSpear();
+        else if (ev.kind === 'javelin') soundEngine.playJavelinThrow();
         else if (ev.kind === 'magic') soundEngine.playChainLightning();
         else soundEngine.playCannonFire();
         break;
@@ -384,14 +409,14 @@ export class BattleScene extends Phaser.Scene {
         this.effects.spawnHealPulse(ev.x, ev.y, ev.radius, ev.amount);
         break;
       case 'damage_dealt':
-        this.effects.spawnDamageNumber(ev.x, ev.y, ev.amount, ev.damageType, ev.resisted, ev.isCrit);
+        this.effects.spawnDamageNumber(ev.x, ev.y, ev.amount, ev.damageType, ev.resisted, ev.isCrit, ev.stackIndex);
         if (ev.isCrit) soundEngine.playCritHit();
         break;
       case 'enemy_killed': {
         const isBoss = Boolean(ENEMY_DEFS[ev.enemyType]?.isBoss);
         const bossSparkCol = ev.enemyType === 'yeti' ? 0x7ae7ff : ev.enemyType === 'golem' ? 0xff7b29 : 0x62d450;
         this.effects.spawnGoldPopup(ev.x, ev.y, ev.bounty);
-        this.effects.spawnEnemyDeath(ev.x, ev.y, ev.enemyType);
+        this.effects.spawnEnemyDeath(ev.x, ev.y, ev.enemyType, ev.facing);
         this.effects.spawnSparks(ev.x, ev.y, isBoss ? bossSparkCol : 0xffd56b, isBoss ? 24 : 5);
         soundEngine.playCoinChime();
         if (isBoss) this.effects.addTrauma(0.65);
@@ -421,9 +446,24 @@ export class BattleScene extends Phaser.Scene {
         this.effects.spawnHeroCleave(ev.x, ev.y, ev.radius);
         soundEngine.playHeroCleave();
         break;
+      case 'hero_savage_slash':
+        this.effects.spawnSavageSlash(ev.x, ev.y, ev.hitIndex);
+        soundEngine.playSavageBlowSlash(ev.hitIndex);
+        break;
+      case 'hero_polearm_sweep':
+        this.effects.spawnPolearmSweep(ev.x, ev.y, ev.facing, ev.radius);
+        soundEngine.playPolearmSweep();
+        break;
+      case 'hero_weapon_chosen': {
+        const wDef = HERO_WEAPON_DEFS[ev.weapon];
+        this.effects.spawnTowerUpgrade(ev.x, ev.y, 4, `${wDef.name}!`, wDef.accentColor);
+        soundEngine.playHeroLevelUp();
+        break;
+      }
       case 'hero_leveled_up':
         this.effects.spawnHeroLevelUp(ev.x, ev.y, ev.level);
         soundEngine.playHeroLevelUp();
+        if (ev.level === 3) this.events.emit('ui-changed');
         break;
       case 'hero_died':
         this.effects.spawnFloatingText(ev.x, ev.y - 22, 'Sir Gerald Fallen!', '#ff857a', 16, 28);
