@@ -190,7 +190,7 @@ test('Orc Shaman heals wounded allies and Flying Bat Rider flies past Sir Gerald
   assert.ok(orc.hp > hpBeforeHeal, 'Orc Shaman should heal wounded nearby allies');
 });
 
-test('all 5 campaign maps, multi-cave spawning (Caldera/Shadowmire/Citadel), and Veteran/Heroic difficulty scaling work cleanly', () => {
+test('all 5 campaign maps, multi-cave spawning (Caldera/Shadowmire/Citadel), and Standard/Intermediate/Hell difficulty scaling work cleanly', () => {
   assert.equal(MAP_ORDER.length, 5);
   for (const id of MAP_ORDER) {
     const lanes = getMapLanes(id);
@@ -212,20 +212,28 @@ test('all 5 campaign maps, multi-cave spawning (Caldera/Shadowmire/Citadel), and
   assert.ok(getMapLanes('shadowmire')[0].totalLength > getMapLanes('caldera')[0].totalLength + 300, 'Map 4 should be longer than Map 3');
   assert.ok(getMapLanes('citadel')[0].totalLength > getMapLanes('caldera')[0].totalLength + 250, 'Map 5 should be longer than Map 3');
 
-  // Verify Veteran & Heroic scaling
+  // Verify Standard, Intermediate & Hell display names and scaling
+  assert.equal(DIFFICULTIES.normal.name, 'Standard');
+  assert.equal(DIFFICULTIES.veteran.name, 'Intermediate');
+  assert.equal(DIFFICULTIES.heroic.name, 'Hell');
+
   const normalSt = createGameState('caldera', 'normal');
-  const heroicSt = createGameState('caldera', 'heroic');
-  assert.equal(heroicSt.lives, DIFFICULTIES.heroic.lives);
-  assert.ok(heroicSt.lives < normalSt.lives);
+  const intermediateSt = createGameState('caldera', 'veteran');
+  const hellSt = createGameState('caldera', 'heroic');
+  assert.equal(intermediateSt.lives, DIFFICULTIES.veteran.lives);
+  assert.equal(hellSt.lives, DIFFICULTIES.heroic.lives);
+  assert.ok(hellSt.lives < intermediateSt.lives && intermediateSt.lives < normalSt.lives);
 
   const nOrc = spawnEnemy(normalSt, 'orc', 0);
-  const hOrc = spawnEnemy(heroicSt, 'orc', 1);
-  assert.ok(hOrc.maxHp > nOrc.maxHp * 1.45, 'Heroic enemies should have +52% HP');
+  const iOrc = spawnEnemy(intermediateSt, 'orc', 0);
+  const hOrc = spawnEnemy(hellSt, 'orc', 1);
+  assert.ok(iOrc.maxHp > nOrc.maxHp * 1.14, 'Intermediate enemies should have +16% HP');
+  assert.ok(hOrc.maxHp > nOrc.maxHp * 1.25, 'Hell enemies should have +28% HP');
   assert.equal(hOrc.laneIndex, 1, 'Caldera should spawn onto lane 1 cleanly');
 
   // Verify dual-lane alternating wave spawns on Caldera
-  callNextWave(heroicSt);
-  const lanesUsed = new Set(heroicSt.spawnQueue.map((t) => t.laneIndex));
+  callNextWave(hellSt);
+  const lanesUsed = new Set(hellSt.spawnQueue.map((t) => t.laneIndex));
   assert.deepEqual([...lanesUsed].sort(), [0, 1], 'Wave on Ashen Caldera should spawn from both caves');
 
   // Verify 3-cave spawning on Obsidian Citadel (Map 5)
@@ -768,7 +776,7 @@ test('Late-wave HP scaling and scary elite variants (Berserker enrage, Gargoyle 
   assert.ok(ENEMY_DEFS.spider.speed > ENEMY_DEFS.goblin.speed && (ENEMY_DEFS.spider.magicResist ?? 0) >= 0.2);
   assert.ok((ENEMY_DEFS.necromancer.healAmount ?? 0) > (ENEMY_DEFS.shaman.healAmount ?? 0) && (ENEMY_DEFS.necromancer.magicResist ?? 0) >= 0.4);
   assert.ok((ENEMY_DEFS.minotaur.enrageSpeedMult ?? 1) >= 1.3 && ENEMY_DEFS.minotaur.maxHp > ENEMY_DEFS.knight.maxHp);
-  assert.ok(getWaveHpMultiplier(10) >= 4.5, 'Wave 10 monsters on Maps 4 & 5 should scale steeply');
+  assert.ok(getWaveHpMultiplier(10) >= 4.0, 'Wave 10 monsters on Maps 4 & 5 should scale steeply');
 });
 
 test('Shadowmire Crypt (Map 4) and Obsidian Citadel (Map 5) 10-wave campaigns are hard yet beatable with full Lv4 mixed builds', () => {

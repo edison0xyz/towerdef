@@ -238,7 +238,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
     name: 'Shadowmire Crypt',
     subtitle: 'Braided Dual-Loop Marsh • 10 Hard Waves',
     biome: 'swamp',
-    startingGold: 340,
+    startingGold: 400,
     enemyHpMult: 1.0,
     controlLanes: [
       // North lane: sweeps down to central crossroads (545, 360), splits UP around crypt island, rejoins at (945, 365)
@@ -334,8 +334,8 @@ export const MAPS: Record<MapId, MapDefinition> = {
     name: 'Obsidian Citadel',
     subtitle: '3-Cave Abyssal Labyrinth • 10 Brutal Waves',
     biome: 'abyss',
-    startingGold: 420,
-    enemyHpMult: 1.08,
+    startingGold: 460,
+    enemyHpMult: 1.04,
     controlLanes: [
       // Lane 0 (North Abyss): sweeping upper switchback converging at central nexus (775, 365), then looping north to the gate
       [
