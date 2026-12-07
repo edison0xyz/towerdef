@@ -23,6 +23,8 @@ export const SPRITE_KEYS = [
   'tower-artillery-4',
   'enemy-goblin',
   'enemy-goblin-2',
+  'enemy-spider',
+  'enemy-spider-2',
   'enemy-orc',
   'enemy-orc-2',
   'enemy-berserker',
@@ -33,21 +35,31 @@ export const SPRITE_KEYS = [
   'enemy-gargoyle-2',
   'enemy-shaman',
   'enemy-shaman-2',
+  'enemy-necromancer',
+  'enemy-necromancer-2',
   'enemy-knight',
   'enemy-knight-2',
+  'enemy-minotaur',
+  'enemy-minotaur-2',
   'enemy-deathknight',
   'enemy-deathknight-2',
+  'enemy-dragon',
+  'enemy-dragon-2',
   'enemy-troll',
   'enemy-troll-2',
   'enemy-yeti',
   'enemy-yeti-2',
   'enemy-golem',
   'enemy-golem-2',
+  'enemy-voiddragon',
+  'enemy-voiddragon-2',
   'ally-soldier',
   'ally-hero',
   'ally-hero-walk',
   'ally-hero-slash',
   'ally-hero-cleave',
+  'ally-hero-dual',
+  'ally-hero-polearm',
   'landmark-cave',
   'landmark-castle',
   'prop-tree-pine',
@@ -98,10 +110,12 @@ export class SpriteManager {
         .setDepth(7);
       if (mapDef.biome === 'snow') spr.setTint(0xdceeff);
       else if (mapDef.biome === 'volcanic') spr.setTint(0xb5a198);
+      else if (mapDef.biome === 'swamp') spr.setTint(0x9fb8a5);
+      else if (mapDef.biome === 'abyss') spr.setTint(0x9a8ab5);
       this.plotSprites.set(plot.id, spr);
     }
 
-    // Spawn 1 or 2 hand-painted Goblin Caves depending on map
+    // Spawn 1, 2, or 3 hand-painted Goblin Caves depending on map
     for (const c of mapDef.caves) {
       const cave = scene.add
         .image(c.x, c.y, 'landmark-cave')
@@ -110,6 +124,8 @@ export class SpriteManager {
         .setDepth(10 + (c.y - 36) * 0.01);
       if (mapDef.biome === 'snow') cave.setTint(0xdbefff);
       else if (mapDef.biome === 'volcanic') cave.setTint(0xb89c94);
+      else if (mapDef.biome === 'swamp') cave.setTint(0x8fae99);
+      else if (mapDef.biome === 'abyss') cave.setTint(0x8872a8);
       this.caveSprites.push(cave);
     }
 
@@ -516,31 +532,46 @@ export class SpriteManager {
 
     const moving = Math.hypot(h.rallyX - h.x, h.rallyY - h.y) > 4;
 
-    // Choose dynamic hand-painted sword-fighting / stride pose!
-    let poseKey = 'ally-hero';
-    let scale = 0.52;
+    // Choose hand-painted Hero pose (with dedicated Dual Swords & Polearm art after Lv.3!)
+    let poseKey =
+      h.weaponSpec === 'dual_swords'
+        ? 'ally-hero-dual'
+        : h.weaponSpec === 'polearm'
+          ? 'ally-hero-polearm'
+          : 'ally-hero';
+    let scale = h.weaponSpec ? 0.56 : 0.52;
     let offsetX = 0;
     let offsetY = 0;
+    let extraRot = 0;
 
     if (h.cleaveAnim > 0) {
-      poseKey = 'ally-hero-cleave';
-      scale = 0.58;
+      if (!h.weaponSpec) poseKey = 'ally-hero-cleave';
+      scale = 0.6;
       const leap = Math.sin((h.cleaveAnim / 0.35) * Math.PI) * 12;
       offsetY = -leap;
       offsetX = h.facing * 6;
+    } else if (h.sweepAnim > 0 && h.weaponSpec === 'polearm') {
+      scale = 0.6;
+      const swing = Math.sin((h.sweepAnim / 0.28) * Math.PI);
+      offsetX = h.facing * swing * 11;
+      extraRot = h.facing * swing * 0.18;
     } else if (h.attackAnim > 0) {
-      poseKey = 'ally-hero-slash';
-      scale = 0.58;
+      if (!h.weaponSpec) poseKey = 'ally-hero-slash';
+      scale = h.weaponSpec ? 0.59 : 0.58;
       const lunge = Math.sin((h.attackAnim / 0.2) * Math.PI) * 9;
       offsetX = h.facing * lunge;
+      if (h.weaponSpec === 'dual_swords') {
+        extraRot = h.facing * Math.sin(timeSec * 52) * 0.14;
+      }
     } else if (moving) {
-      const stepFrame = Math.floor(h.walkPhase / 1.8) % 2;
-      poseKey = stepFrame === 0 ? 'ally-hero' : 'ally-hero-walk';
-      scale = stepFrame === 0 ? 0.52 : 0.54;
+      if (!h.weaponSpec) {
+        const stepFrame = Math.floor(h.walkPhase / 1.8) % 2;
+        poseKey = stepFrame === 0 ? 'ally-hero' : 'ally-hero-walk';
+        scale = stepFrame === 0 ? 0.52 : 0.54;
+      }
       offsetY = -Math.abs(Math.sin(h.walkPhase)) * 3.5;
     } else {
-      // Subtle heroic idle breathing motion
-      scale = 0.52 + Math.sin(timeSec * 3.2) * 0.008;
+      scale = (h.weaponSpec ? 0.56 : 0.52) + Math.sin(timeSec * 3.2) * 0.008;
     }
 
     if (this.heroSprite.texture.key !== poseKey) {
@@ -550,7 +581,7 @@ export class SpriteManager {
     this.heroSprite.setPosition(h.x + offsetX, h.y + 8 + offsetY);
     this.heroSprite.setScale(scale);
     this.heroSprite.setFlipX(h.facing < 0);
-    this.heroSprite.setRotation(moving && h.attackAnim <= 0 ? Math.sin(h.walkPhase) * 0.05 : 0);
+    this.heroSprite.setRotation(extraRot + (moving && h.attackAnim <= 0 ? Math.sin(h.walkPhase) * 0.05 : 0));
     this.heroSprite.setDepth(10 + h.y * 0.01);
 
     if (h.hurtFlash > 0) {
@@ -572,62 +603,13 @@ export class SpriteManager {
     gg.fillStyle(0x1b2b18, 0.52);
     gg.fillEllipse(h.x, h.y + 9, 32, 13);
 
-    // Visual weapon specialization flourish (Dual Swords vs Polearm Halberd)
+    // Subtle colored ground aura under Sir Gerald matching chosen weapon specialization
     if (h.weaponSpec === 'dual_swords') {
       gg.lineStyle(2, 0xf43f5e, 0.55 + Math.sin(timeSec * 5) * 0.18);
-      gg.strokeEllipse(h.x, h.y + 8, 36, 17);
-      const swing = h.attackAnim > 0 ? Math.sin(timeSec * 55) * 0.9 : Math.sin(timeSec * 4) * 0.08;
-      // Twin gleaming offhand + mainhand short-swords
-      for (const side of [-1, 1]) {
-        const bx = h.x + side * 14 * h.facing;
-        const by = h.y - 18 + offsetY;
-        const a = (h.facing > 0 ? -0.45 : Math.PI + 0.45) + side * 0.5 + swing * side;
-        this.unitHudGraphics.lineStyle(3.2, 0xfff1f2, 1);
-        this.unitHudGraphics.beginPath();
-        this.unitHudGraphics.moveTo(bx, by);
-        this.unitHudGraphics.lineTo(bx + Math.cos(a) * 20, by + Math.sin(a) * 20);
-        this.unitHudGraphics.strokePath();
-        this.unitHudGraphics.fillStyle(0xf43f5e, 1);
-        this.unitHudGraphics.fillCircle(bx, by, 3);
-      }
+      gg.strokeEllipse(h.x, h.y + 8, 38, 17);
     } else if (h.weaponSpec === 'polearm') {
       gg.lineStyle(2, 0x38bdf8, 0.55 + Math.sin(timeSec * 4) * 0.18);
-      gg.strokeEllipse(h.x, h.y + 8, 38, 18);
-      const sweep = h.sweepAnim > 0 ? Math.sin((h.sweepAnim / 0.28) * Math.PI) * 1.45 : 0;
-      const baseAngle = h.facing > 0 ? -0.75 + sweep : Math.PI + 0.75 - sweep;
-      const hx = h.x + h.facing * 4;
-      const hy = h.y - 16 + offsetY;
-      const tailX = hx - Math.cos(baseAngle) * 18;
-      const tailY = hy - Math.sin(baseAngle) * 18;
-      const tipX = hx + Math.cos(baseAngle) * 34;
-      const tipY = hy + Math.sin(baseAngle) * 34;
-      // Long gilded halberd shaft
-      this.unitHudGraphics.lineStyle(3.4, 0xd4a04a, 1);
-      this.unitHudGraphics.beginPath();
-      this.unitHudGraphics.moveTo(tailX, tailY);
-      this.unitHudGraphics.lineTo(tipX, tipY);
-      this.unitHudGraphics.strokePath();
-      // Gleaming halberd spear-point + crescent axe head
-      const perpX = -Math.sin(baseAngle);
-      const perpY = Math.cos(baseAngle);
-      this.unitHudGraphics.fillStyle(0xe0f2fe, 1);
-      this.unitHudGraphics.fillTriangle(
-        tipX + Math.cos(baseAngle) * 11,
-        tipY + Math.sin(baseAngle) * 11,
-        tipX + perpX * 6,
-        tipY + perpY * 6,
-        tipX - perpX * 6,
-        tipY - perpY * 6,
-      );
-      this.unitHudGraphics.fillStyle(0x38bdf8, 1);
-      this.unitHudGraphics.fillTriangle(
-        tipX - Math.cos(baseAngle) * 4,
-        tipY - Math.sin(baseAngle) * 4,
-        tipX - Math.cos(baseAngle) * 10 + perpX * 11,
-        tipY - Math.sin(baseAngle) * 10 + perpY * 11,
-        tipX + Math.cos(baseAngle) * 2 + perpX * 9,
-        tipY + Math.sin(baseAngle) * 2 + perpY * 9,
-      );
+      gg.strokeEllipse(h.x, h.y + 8, 40, 18);
     }
 
     // Extra radiant golden ring burst during Radiant Cleave
@@ -650,11 +632,14 @@ export class SpriteManager {
 
   private syncEnemy(e: EnemyEntity, timeSec: number): void {
     const moving = e.engagedBySoldierId === null && !e.engagedByHero;
-    // Rapid wing-flap for flying Bat Riders; cast-staff-raise for Shamans; 2-frame walk stride for ground foes
+    const isDragon = e.type === 'dragon' || e.type === 'elderdragon' || e.type === 'voiddragon';
+    const baseTex = e.type === 'elderdragon' ? 'dragon' : e.type;
+    // Wing-flap for flying Bats/Gargoyles/Dragons; cast-staff-raise for Shamans/Necromancers; 2-frame stride for ground
+    const flapSpeed = isDragon ? 4.8 : 8.5;
     const useFrame2 = e.flying
-      ? Math.floor(timeSec * 8.5 + e.id) % 2 === 1
+      ? Math.floor(timeSec * flapSpeed + e.id) % 2 === 1
       : e.castAnim > 0 || e.attackAnim > 0.05 || (moving && Math.floor(e.walkPhase / 1.55) % 2 === 1);
-    const texKey = useFrame2 ? `enemy-${e.type}-2` : `enemy-${e.type}`;
+    const texKey = useFrame2 ? `enemy-${baseTex}-2` : `enemy-${baseTex}`;
 
     let spr = this.enemySprites.get(e.id);
     if (!spr) {
@@ -664,7 +649,7 @@ export class SpriteManager {
       spr.setTexture(texKey);
     }
 
-    const flyLift = e.flying ? 32 + Math.sin(timeSec * 6.5 + e.id) * 5 : 0;
+    const flyLift = e.flying ? (isDragon ? 44 : 32) + Math.sin(timeSec * (isDragon ? 4.2 : 6.5) + e.id) * 6 : 0;
     const bob = !e.flying && moving ? Math.abs(Math.sin(e.walkPhase)) * (e.isBoss ? 4.2 : 3.2) : 0;
     const wobble = !e.flying && moving ? Math.sin(e.walkPhase) * (e.isBoss ? 0.045 : 0.07) : 0;
     const lunge = e.attackAnim > 0 ? Math.sin((e.attackAnim / 0.22) * Math.PI) * (e.isBoss ? 10 : 6) * e.facing : 0;
@@ -673,21 +658,33 @@ export class SpriteManager {
     const baseScale =
       e.type === 'goblin'
         ? 0.37
-        : e.type === 'bat'
-          ? 0.44
-          : e.type === 'gargoyle'
-            ? 0.51
-            : e.type === 'shaman'
-              ? 0.45
-              : e.type === 'orc'
-                ? 0.46
-                : e.type === 'berserker'
+        : e.type === 'spider'
+          ? 0.42
+          : e.type === 'bat'
+            ? 0.44
+            : e.type === 'gargoyle'
+              ? 0.51
+              : e.type === 'shaman'
+                ? 0.45
+                : e.type === 'necromancer'
                   ? 0.5
-                  : e.type === 'knight'
+                  : e.type === 'orc'
                     ? 0.46
-                    : e.type === 'deathknight'
-                      ? 0.54
-                      : 0.72;
+                    : e.type === 'berserker'
+                      ? 0.5
+                      : e.type === 'knight'
+                        ? 0.46
+                        : e.type === 'deathknight'
+                          ? 0.54
+                          : e.type === 'minotaur'
+                            ? 0.58
+                            : e.type === 'dragon'
+                              ? 0.68
+                              : e.type === 'elderdragon'
+                                ? 0.85
+                                : e.type === 'voiddragon'
+                                  ? 0.88
+                                  : 0.72;
 
     spr.setPosition(e.x + lunge, e.y + 7 - bob - flyLift);
     spr.setScale(baseScale);
@@ -722,12 +719,25 @@ export class SpriteManager {
       gg.fillEllipse(e.x, e.y + 7, e.radius * 2.6, e.radius * 1.2);
       gg.lineStyle(2, 0xdc2626, p);
       gg.strokeEllipse(e.x, e.y + 7, e.radius * 2.6, e.radius * 1.2);
-    } else if (e.type === 'gargoyle') {
+    } else if (e.type === 'gargoyle' || e.type === 'necromancer') {
       const p = 0.38 + Math.sin(timeSec * 5 + e.id) * 0.15;
-      gg.lineStyle(1.8, 0xc026d3, p);
+      gg.lineStyle(1.8, e.type === 'necromancer' ? 0x4ade80 : 0xc026d3, p);
       gg.strokeEllipse(e.x, e.y + 7, e.radius * 2.2, e.radius * 1.0);
+    } else if (e.type === 'dragon') {
+      const p = 0.48 + Math.sin(timeSec * 4.5 + e.id) * 0.18;
+      gg.fillStyle(0xdc2626, 0.14);
+      gg.fillEllipse(e.x, e.y + 8, e.radius * 2.6, e.radius * 1.2);
+      gg.lineStyle(2.2, 0xf97316, p);
+      gg.strokeEllipse(e.x, e.y + 8, e.radius * 2.6, e.radius * 1.2);
     } else if (e.isBoss) {
-      const bossAura = e.type === 'yeti' ? 0x38bdf8 : e.type === 'golem' ? 0xff5a1f : 0x991b1b;
+      const bossAura =
+        e.type === 'yeti'
+          ? 0x38bdf8
+          : e.type === 'golem' || e.type === 'elderdragon'
+            ? 0xff5a1f
+            : e.type === 'voiddragon'
+              ? 0xa855f7
+              : 0x991b1b;
       const p = 0.5 + Math.sin(timeSec * 3.5) * 0.2;
       gg.fillStyle(bossAura, 0.16);
       gg.fillEllipse(e.x, e.y + 8, e.radius * 2.8, e.radius * 1.3);
@@ -744,33 +754,41 @@ export class SpriteManager {
       this.unitHudGraphics.fillCircle(e.x - Math.cos(a) * (e.radius + 4), e.y - 8 - flyLift - Math.sin(a) * 5, 1.8);
     }
 
-    if (e.hp < e.maxHp || e.isBoss) {
-      const barW = e.isBoss ? 60 : e.type === 'deathknight' ? 36 : 28;
-      const barH = e.isBoss ? 6 : 4;
+    if (e.hp < e.maxHp || e.isBoss || e.type === 'dragon') {
+      const barW = e.isBoss ? 64 : e.type === 'dragon' ? 46 : e.type === 'deathknight' || e.type === 'minotaur' ? 36 : 28;
+      const barH = e.isBoss ? 6 : e.type === 'dragon' ? 5 : 4;
       const barOffset =
-        e.isBoss
-          ? 102
-          : e.type === 'deathknight'
-            ? 74
-            : e.type === 'gargoyle'
-              ? 72
-              : e.type === 'bat' || e.type === 'knight'
-                ? 64
-                : e.type === 'berserker'
-                  ? 58
-                  : e.type === 'orc' || e.type === 'shaman'
-                    ? 52
-                    : 42;
+        e.type === 'elderdragon' || e.type === 'voiddragon'
+          ? 122
+          : e.isBoss
+            ? 102
+            : e.type === 'dragon'
+              ? 96
+              : e.type === 'minotaur'
+                ? 78
+                : e.type === 'deathknight'
+                  ? 74
+                  : e.type === 'gargoyle'
+                    ? 72
+                    : e.type === 'bat' || e.type === 'knight'
+                      ? 64
+                      : e.type === 'berserker' || e.type === 'necromancer'
+                        ? 58
+                        : e.type === 'orc' || e.type === 'shaman'
+                          ? 52
+                          : 42;
       const barCol =
         e.type === 'yeti'
           ? 0x56d8ff
-          : e.type === 'golem'
+          : e.type === 'golem' || e.type === 'dragon' || e.type === 'elderdragon'
             ? 0xff7b29
-            : e.type === 'deathknight'
-              ? 0xdc2626
-              : e.isBoss
-                ? 0xff4d4f
-                : 0xe84848;
+            : e.type === 'voiddragon'
+              ? 0xc084fc
+              : e.type === 'deathknight' || e.type === 'minotaur'
+                ? 0xdc2626
+                : e.isBoss
+                  ? 0xff4d4f
+                  : 0xe84848;
       this.drawHealthBar(e.x, e.y - barOffset - bob, barW, barH, e.hp / e.maxHp, barCol);
     }
   }

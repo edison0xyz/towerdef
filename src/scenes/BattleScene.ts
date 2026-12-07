@@ -414,10 +414,17 @@ export class BattleScene extends Phaser.Scene {
         break;
       case 'enemy_killed': {
         const isBoss = Boolean(ENEMY_DEFS[ev.enemyType]?.isBoss);
-        const bossSparkCol = ev.enemyType === 'yeti' ? 0x7ae7ff : ev.enemyType === 'golem' ? 0xff7b29 : 0x62d450;
+        const bossSparkCol =
+          ev.enemyType === 'yeti'
+            ? 0x7ae7ff
+            : ev.enemyType === 'golem' || ev.enemyType === 'elderdragon'
+              ? 0xff7b29
+              : ev.enemyType === 'voiddragon'
+                ? 0xc084fc
+                : 0x62d450;
         this.effects.spawnGoldPopup(ev.x, ev.y, ev.bounty);
         this.effects.spawnEnemyDeath(ev.x, ev.y, ev.enemyType, ev.facing);
-        this.effects.spawnSparks(ev.x, ev.y, isBoss ? bossSparkCol : 0xffd56b, isBoss ? 24 : 5);
+        this.effects.spawnSparks(ev.x, ev.y, isBoss ? bossSparkCol : 0xffd56b, isBoss ? 26 : 5);
         soundEngine.playCoinChime();
         if (isBoss) this.effects.addTrauma(0.65);
         break;
@@ -501,6 +508,7 @@ export class BattleScene extends Phaser.Scene {
           score: ev.score,
           stars: ev.stars,
           waveReached: this.state.currentWave,
+          totalWaves: this.state.totalWaves,
           enemiesKilled: this.state.enemiesKilled,
           livesLeft: this.state.lives,
           maxLives: this.state.maxLives,

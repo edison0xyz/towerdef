@@ -135,6 +135,66 @@ const BIOMES: Record<BiomeType, BiomePalette> = {
     sparkleHex: 0xfff8b8,
     propTint: 0x8f8282,
   },
+  swamp: {
+    gradTop: '#314539',
+    gradMid: '#26382f',
+    gradBot: '#1c2924',
+    hillLight: 'rgba(78, 122, 92, 0.32)',
+    hillDark: 'rgba(14, 26, 20, 0.42)',
+    slopeRim: 'rgba(116, 178, 134, 0.25)',
+    slopeShadow: 'rgba(10, 20, 16, 0.46)',
+    tuftLight: 'rgba(92, 146, 108, 0.24)',
+    tuftDark: 'rgba(18, 34, 26, 0.34)',
+    roadLip: 'rgba(16, 28, 22, 0.72)',
+    roadInk: '#1b221e',
+    roadBorder: '#4c5750',
+    roadBody: '#68736a',
+    roadCenter: '#7d8a7e',
+    rutColor: 'rgba(34, 48, 38, 0.36)',
+    edgeStones: ['#424f47', '#546359', '#323d37'],
+    innerStones: ['#5d6b61', '#738277', '#849487', '#4d5950'],
+    grassStroke: '#2d4f3a',
+    flowerA: '#5ef2a8',
+    flowerB: '#b8ffda',
+    streamBank: 'rgba(18, 36, 28, 0.85)',
+    streamEdge: '#1a382c',
+    streamDeep: '#105442',
+    streamMid: '#1f8a6b',
+    streamGlow: 'rgba(94, 242, 168, 0.65)',
+    rippleHex: 0x86efac,
+    sparkleHex: 0xd1fae5,
+    propTint: 0x92b39c,
+  },
+  abyss: {
+    gradTop: '#2c2338',
+    gradMid: '#211a2c',
+    gradBot: '#16111f',
+    hillLight: 'rgba(92, 62, 128, 0.32)',
+    hillDark: 'rgba(10, 7, 16, 0.5)',
+    slopeRim: 'rgba(162, 108, 224, 0.25)',
+    slopeShadow: 'rgba(8, 5, 14, 0.52)',
+    tuftLight: 'rgba(104, 72, 145, 0.24)',
+    tuftDark: 'rgba(14, 10, 22, 0.4)',
+    roadLip: 'rgba(12, 8, 20, 0.78)',
+    roadInk: '#120d1a',
+    roadBorder: '#463b57',
+    roadBody: '#5d5070',
+    roadCenter: '#74668a',
+    rutColor: 'rgba(28, 18, 42, 0.42)',
+    edgeStones: ['#3a3147', '#4b405c', '#2a2336'],
+    innerStones: ['#544866', '#685b7d', '#7a6c91', '#443a54'],
+    grassStroke: '#4c2d6e',
+    flowerA: '#c084fc',
+    flowerB: '#f0abfc',
+    streamBank: 'rgba(20, 10, 32, 0.88)',
+    streamEdge: '#24123b',
+    streamDeep: '#581c87',
+    streamMid: '#9333ea',
+    streamGlow: 'rgba(216, 180, 254, 0.75)',
+    rippleHex: 0xe879f9,
+    sparkleHex: 0xf5d0fe,
+    propTint: 0x86789c,
+  },
 };
 
 export interface MapAnimatedLayers {
@@ -285,9 +345,10 @@ function buildPainterlyTerrainCanvas(scene: Phaser.Scene, mapId: MapId): Phaser.
     if (x < 295 && y > 585) continue;
     if (closestPointOnAnyLane(lanes, x, y).distToPoint < ROAD_WIDTH * 0.5 + 10) continue;
 
-    if (mapDef.biome === 'volcanic') {
+    if (mapDef.biome === 'volcanic' || mapDef.biome === 'abyss') {
       if (rand() < 0.35) {
-        ctx.strokeStyle = 'rgba(255, 112, 36, 0.35)';
+        ctx.strokeStyle =
+          mapDef.biome === 'abyss' ? 'rgba(192, 132, 252, 0.38)' : 'rgba(255, 112, 36, 0.35)';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.moveTo(x, y);
