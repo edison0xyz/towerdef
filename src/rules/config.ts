@@ -43,7 +43,7 @@ export const PATH_WAYPOINTS: Vec2[] = [
 ];
 
 export const BUILD_PLOTS: PlotConfig[] = [
-  { id: 'p1', x: 192, y: 325 }, // Inside first bend
+  { id: 'p1', x: 198, y: 356 }, // Inside first bend (clear of cave skull)
   { id: 'p2', x: 198, y: 148 }, // Above cave entrance straight
   { id: 'p3', x: 424, y: 426 }, // Center of lower U-bend
   { id: 'p4', x: 472, y: 286 }, // West side of middle north climb

@@ -353,6 +353,8 @@ export class BattleScene extends Phaser.Scene {
         break;
       case 'wave_started':
         soundEngine.playWaveHorn();
+        recordRunResult(this.state.score, this.state.currentWave, 0, false);
+        this.events.emit('progress-updated');
         break;
       case 'wave_cleared': {
         this.effects.spawnFloatingText(GAME_WIDTH / 2, 115, `Wave ${ev.wave} Cleared! +${ev.bonusGold}g`, '#ffe478', 22, 22);

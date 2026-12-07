@@ -94,7 +94,8 @@ export class HudScene extends Phaser.Scene {
     };
     const onMuteSync = (muted: boolean) => {
       this.isMuted = muted;
-      this.muteBtnText.setText(muted ? '🔇 Muted' : '🔊 Sound');
+      this.muteBtnText.setText(muted ? 'Muted' : 'SFX On');
+      this.muteBtnText.setColor(muted ? '#ff9999' : '#f4efe1');
     };
     const onProgressUpdated = () => this.refreshBestBadge();
     const onEndScreen = (payload: {
@@ -140,7 +141,7 @@ export class HudScene extends Phaser.Scene {
     this.topBarGraphics.lineTo(GAME_WIDTH, 54);
     this.topBarGraphics.strokePath();
 
-    // Stat pills on left
+    // Stat pills on left with crisp procedural vector icons
     const pills = [
       { x: 16, w: 122 },
       { x: 148, w: 126 },
@@ -154,6 +155,29 @@ export class HudScene extends Phaser.Scene {
       this.topBarGraphics.strokeRoundedRect(p.x, 9, p.w, 36, 8);
     }
 
+    // Gold coin icon
+    this.topBarGraphics.fillStyle(0xffd24c, 1);
+    this.topBarGraphics.fillCircle(36, 27, 9);
+    this.topBarGraphics.lineStyle(1.8, 0xb57c14, 1);
+    this.topBarGraphics.strokeCircle(36, 27, 6.2);
+
+    // Heart icon
+    this.topBarGraphics.fillStyle(0xff5252, 1);
+    this.topBarGraphics.fillCircle(165, 24, 5.2);
+    this.topBarGraphics.fillCircle(173, 24, 5.2);
+    this.topBarGraphics.fillTriangle(160, 26, 178, 26, 169, 36);
+
+    // Wave crossed-swords / shield icon
+    this.topBarGraphics.lineStyle(2.2, 0xd9e4f0, 1);
+    this.topBarGraphics.beginPath();
+    this.topBarGraphics.moveTo(298, 20);
+    this.topBarGraphics.lineTo(311, 33);
+    this.topBarGraphics.moveTo(311, 20);
+    this.topBarGraphics.lineTo(298, 33);
+    this.topBarGraphics.strokePath();
+    this.topBarGraphics.fillStyle(0xe5b94c, 1);
+    this.topBarGraphics.fillCircle(304.5, 26.5, 3);
+
     const labelStyle: Phaser.Types.GameObjects.Text.TextStyle = {
       fontFamily: 'system-ui, -apple-system, sans-serif',
       fontSize: '18px',
@@ -161,9 +185,9 @@ export class HudScene extends Phaser.Scene {
       color: '#f5efe0',
     };
 
-    this.goldText = this.add.text(77, 27, '🪙 240', { ...labelStyle, color: '#ffd84d' }).setOrigin(0.5).setDepth(102);
-    this.livesText = this.add.text(211, 27, '❤ 20/20', { ...labelStyle, color: '#ff7b7b' }).setOrigin(0.5).setDepth(102);
-    this.waveText = this.add.text(353, 27, '⚔ Wave 0/8', { ...labelStyle, color: '#e8eef5' }).setOrigin(0.5).setDepth(102);
+    this.goldText = this.add.text(85, 27, '240', { ...labelStyle, color: '#ffd84d' }).setOrigin(0.5).setDepth(102);
+    this.livesText = this.add.text(221, 27, '20/20', { ...labelStyle, color: '#ff8a8a' }).setOrigin(0.5).setDepth(102);
+    this.waveText = this.add.text(364, 27, 'Wave 0/8', { ...labelStyle, fontSize: '16px', color: '#e8eef5' }).setOrigin(0.5).setDepth(102);
 
     const saved = loadProgress();
     const bestLabel = saved.bestScore > 0 ? `★ Best W${saved.bestWave} • ${saved.bestScore}` : '★ Best: —';
@@ -173,15 +197,15 @@ export class HudScene extends Phaser.Scene {
       .setDepth(102);
 
     // Right-side control buttons
-    this.speedBtnText = this.createTopButton(910, 88, '▶ 1x', () => {
+    this.speedBtnText = this.createTopButton(910, 88, '1x Speed', () => {
       this.battle.consumeUiClick();
       this.battle.toggleSpeed();
     });
-    this.pauseBtnText = this.createTopButton(1008, 92, '⏸ Pause', () => {
+    this.pauseBtnText = this.createTopButton(1008, 92, 'Pause', () => {
       this.battle.consumeUiClick();
       this.battle.togglePause();
     });
-    this.muteBtnText = this.createTopButton(1110, 96, this.isMuted ? '🔇 Muted' : '🔊 Sound', () => {
+    this.muteBtnText = this.createTopButton(1110, 96, this.isMuted ? 'Muted' : 'SFX On', () => {
       this.battle.consumeUiClick();
       this.battle.toggleMute();
     });
@@ -406,7 +430,7 @@ export class HudScene extends Phaser.Scene {
   }
 
   private createNextWaveSkull(): void {
-    const sx = 144;
+    const sx = 128;
     const sy = 235;
     this.skullContainer = this.add.container(sx, sy).setDepth(90);
     this.skullGraphics = this.add.graphics();
@@ -1009,7 +1033,7 @@ export class HudScene extends Phaser.Scene {
   private syncTopHud(state: GameState): void {
     if (state.gold !== this.lastGold) {
       this.lastGold = state.gold;
-      this.goldText.setText(`🪙 ${state.gold}`);
+      this.goldText.setText(`${state.gold}`);
       // Refresh radial affordability whenever gold changes while a radial menu is open!
       if (this.battle.interactionMode.kind === 'plot_menu' || this.battle.interactionMode.kind === 'tower_menu') {
         this.rebuildRadialMenu();
@@ -1017,20 +1041,21 @@ export class HudScene extends Phaser.Scene {
     }
     if (state.lives !== this.lastLives) {
       this.lastLives = state.lives;
-      this.livesText.setText(`❤ ${state.lives}/${state.maxLives}`);
+      this.livesText.setText(`${state.lives}/${state.maxLives}`);
     }
     if (state.currentWave !== this.lastWave) {
       this.lastWave = state.currentWave;
-      this.waveText.setText(`⚔ Wave ${state.currentWave}/${state.totalWaves}`);
+      this.waveText.setText(`Wave ${state.currentWave}/${state.totalWaves}`);
     }
     if (state.paused !== this.lastPaused) {
       this.lastPaused = state.paused;
-      this.pauseBtnText.setText(state.paused ? '▶ Resume' : '⏸ Pause');
+      this.pauseBtnText.setText(state.paused ? 'Resume' : 'Pause');
+      this.pauseBtnText.setColor(state.paused ? '#ffe478' : '#f4efe1');
       this.pausedOverlay.setVisible(state.paused && state.status === 'playing');
     }
     if (state.speedMultiplier !== this.lastSpeed) {
       this.lastSpeed = state.speedMultiplier;
-      this.speedBtnText.setText(state.speedMultiplier === 2 ? '⏩ 2x' : '▶ 1x');
+      this.speedBtnText.setText(state.speedMultiplier === 2 ? '2x Speed' : '1x Speed');
       this.speedBtnText.setColor(state.speedMultiplier === 2 ? '#ffe478' : '#f4efe1');
     }
   }
