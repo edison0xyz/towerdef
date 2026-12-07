@@ -4,11 +4,12 @@ import {
   ARCHER_SPECIALIZATIONS,
   DIFFICULTIES,
   DIFFICULTY_ORDER,
+  ENEMY_DEFS,
   GAME_HEIGHT,
   GAME_WIDTH,
+  getMapWaves,
   TOWER_DEFS,
   TOWER_ORDER,
-  WAVES,
 } from '../rules/config.ts';
 import { getMapDef, MAP_ORDER, MAPS } from '../rules/maps.ts';
 import { canSpecializeTower, getSellRefund, getUpgradeCost } from '../rules/simulation.ts';
@@ -37,6 +38,7 @@ export class HudScene extends Phaser.Scene {
   // Boss health bar
   private bossBarContainer!: Phaser.GameObjects.Container;
   private bossBarGraphics!: Phaser.GameObjects.Graphics;
+  private bossTitleText!: Phaser.GameObjects.Text;
   private bossHpText!: Phaser.GameObjects.Text;
 
   // Global spell buttons & Hero portrait (bottom-left)
@@ -283,8 +285,8 @@ export class HudScene extends Phaser.Scene {
   private createBossBar(): void {
     this.bossBarContainer = this.add.container(GAME_WIDTH / 2, 76).setDepth(95).setVisible(false);
     this.bossBarGraphics = this.add.graphics();
-    const title = this.add
-      .text(0, -14, 'FOREST TROLL BOSS', {
+    this.bossTitleText = this.add
+      .text(0, -14, 'BOSS', {
         fontFamily: FONT_DISPLAY,
         fontSize: '14px',
         fontStyle: '800',
@@ -305,7 +307,7 @@ export class HudScene extends Phaser.Scene {
         strokeThickness: 2,
       })
       .setOrigin(0.5);
-    this.bossBarContainer.add([this.bossBarGraphics, title, this.bossHpText]);
+    this.bossBarContainer.add([this.bossBarGraphics, this.bossTitleText, this.bossHpText]);
   }
 
   private renderBossBar(state: GameState): void {
@@ -315,6 +317,13 @@ export class HudScene extends Phaser.Scene {
       return;
     }
     this.bossBarContainer.setVisible(true);
+    const bossDef = ENEMY_DEFS[boss.type];
+    const bossLabel = `${bossDef.name.toUpperCase()} BOSS`;
+    if (this.bossTitleText.text !== bossLabel) {
+      this.bossTitleText.setText(bossLabel);
+    }
+    const barFill = boss.type === 'yeti' ? 0x38bdf8 : boss.type === 'golem' ? 0xff6b24 : 0xe53935;
+    const barTrack = boss.type === 'yeti' ? 0x173147 : boss.type === 'golem' ? 0x472214 : 0x471a1a;
     const ratio = Math.max(0, boss.hp / boss.maxHp);
     const w = 320;
     const h = 14;
@@ -323,9 +332,9 @@ export class HudScene extends Phaser.Scene {
     this.bossBarGraphics.fillRoundedRect(-w / 2 - 4, -4, w + 8, h + 8, 6);
     this.bossBarGraphics.lineStyle(2, 0xc79d46, 0.9);
     this.bossBarGraphics.strokeRoundedRect(-w / 2 - 4, -4, w + 8, h + 8, 6);
-    this.bossBarGraphics.fillStyle(0x471a1a, 1);
+    this.bossBarGraphics.fillStyle(barTrack, 1);
     this.bossBarGraphics.fillRoundedRect(-w / 2, 0, w, h, 4);
-    this.bossBarGraphics.fillStyle(0xe53935, 1);
+    this.bossBarGraphics.fillStyle(barFill, 1);
     this.bossBarGraphics.fillRoundedRect(-w / 2, 0, w * ratio, h, 4);
     this.bossHpText.setText(`${Math.ceil(boss.hp)} / ${boss.maxHp}`);
   }
@@ -615,7 +624,7 @@ export class HudScene extends Phaser.Scene {
 
   private showSkullTooltip(sx: number, sy: number): void {
     const st = this.battle.state;
-    const nextWaveDef = WAVES[st.currentWave];
+    const nextWaveDef = getMapWaves(st.mapId)[st.currentWave];
     if (!nextWaveDef) return;
     const bonusNote =
       st.currentWave > 0 && st.waveCountdown !== null
@@ -751,7 +760,7 @@ export class HudScene extends Phaser.Scene {
 
     const offsets: { type: TowerType; angle: number }[] = [
       { type: TOWER_ORDER[0], angle: (-3 * Math.PI) / 4 }, // Top-left: Archer
-      { type: TOWER_ORDER[1], angle: -Math.PI / 4 }, // Top-right: Barracks
+      { type: TOWER_ORDER[1], angle: -Math.PI / 4 }, // Top-right: Ice
       { type: TOWER_ORDER[2], angle: (3 * Math.PI) / 4 }, // Bottom-left: Mage
       { type: TOWER_ORDER[3], angle: Math.PI / 4 }, // Bottom-right: Artillery
     ];
@@ -854,7 +863,9 @@ export class HudScene extends Phaser.Scene {
     const displayName =
       tower.level === 4 && tower.specialization
         ? `${ARCHER_SPECIALIZATIONS[tower.specialization].name} Lv.4`
-        : `${def.name} Lv.${tower.level}`;
+        : tower.level === 4 && def.lv4Name
+          ? `${def.lv4Name} Lv.4`
+          : `${def.name} Lv.${tower.level}`;
 
     // Header badge
     const header = this.add
@@ -993,13 +1004,25 @@ export class HudScene extends Phaser.Scene {
       zone.on('pointerover', () => {
         drawBtn(true);
         if (!isMax) {
-          const nextStats = def.levels[tower.level as 1 | 2];
+          const nextLevel = tower.level + 1;
+          const nextStats = def.levels[tower.level];
           this.battle.setPreviewRange(cx, cy, nextStats.range, 0x7ef28d);
-          const statDesc =
-            tower.type === 'ice'
-              ? `Dmg ${nextStats.damage} • Slow ${Math.round((nextStats.slowFactor ?? 0.4) * 100)}% • Range ${nextStats.range}`
-              : `Dmg ${nextStats.damage} • Range ${nextStats.range}`;
-          this.showRadialTooltip(cx, cy + 104, `Upgrade to Lv.${tower.level + 1} (${upgradeCost}g) — ${statDesc}`);
+          let statDesc = `Dmg ${nextStats.damage} • Range ${nextStats.range}`;
+          if (tower.type === 'ice') {
+            const spears = nextStats.icicleTargetCount ?? 1;
+            statDesc = `Nova ${nextStats.damage} + ${spears}× Icicle ${nextStats.icicleDamage ?? 0} • Slow ${Math.round((nextStats.slowFactor ?? 0.4) * 100)}% • Range ${nextStats.range}`;
+          } else if (tower.type === 'mage') {
+            statDesc = `Chain Lightning (${nextStats.chainCount ?? 1} targets, -10%/hop) • Dmg ${nextStats.damage} • Range ${nextStats.range}`;
+          } else if (tower.type === 'artillery') {
+            statDesc = nextStats.burnDps
+              ? `Dmg ${nextStats.damage} • Splash ${nextStats.splashRadius} • Magma Burn ${nextStats.burnDps}/s • Range ${nextStats.range}`
+              : `Dmg ${nextStats.damage} • Splash ${nextStats.splashRadius} • Range ${nextStats.range}`;
+          }
+          const upgradeTitle =
+            nextLevel === 4 && def.lv4Name
+              ? `Upgrade to ${def.lv4Name} Lv.4 (${upgradeCost}g)`
+              : `Upgrade to Lv.${nextLevel} (${upgradeCost}g)`;
+          this.showRadialTooltip(cx, cy + 104, `${upgradeTitle} — ${statDesc}`);
         }
       });
       zone.on('pointerout', () => {
@@ -1065,8 +1088,8 @@ export class HudScene extends Phaser.Scene {
       this.radialContainer.add([btnG, label, zone]);
     }
 
-    // 3. TARGETING MODE toggle button (right side — Archer, Mage, Artillery)
-    if (tower.type !== 'ice') {
+    // 3. TARGETING MODE toggle button (right side — all towers including Ice Icicle Spears!)
+    {
       const bx = cx + ringRadius;
       const by = cy;
       const modeNames: Record<TowerEntity['targeting'], string> = {

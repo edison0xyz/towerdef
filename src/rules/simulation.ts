@@ -1,9 +1,12 @@
 import {
   ARCHER_SPECIALIZATIONS,
+  CRIT_CHANCE,
+  CRIT_DAMAGE_MULT,
   DIFFICULTIES,
   ENEMY_DEFS,
   GAME_HEIGHT,
   GAME_WIDTH,
+  getMapWaves,
   HERO_AURA_DAMAGE_MULT,
   HERO_AURA_RADIUS,
   HERO_CLEAVE_COOLDOWN,
@@ -21,7 +24,6 @@ import {
   REINFORCEMENTS_DURATION,
   SELL_REFUND_RATE,
   TOWER_DEFS,
-  WAVES,
 } from './config.ts';
 import { getMapDef, getMapLanes } from './maps.ts';
 import { closestPointOnAnyLane, samplePath } from './path.ts';
@@ -48,6 +50,22 @@ const SOLDIER_REGEN_DELAY = 3.5;
 const SOLDIER_REGEN_RATE = 0.14;
 
 const TARGETING_CYCLE: TargetingMode[] = ['first', 'strongest', 'closest'];
+
+let simulationRng: () => number = () => Math.random();
+
+export function setSimulationRng(rng: () => number): void {
+  simulationRng = rng;
+}
+
+export function rollCriticalDamage(
+  baseDamage: number,
+  rng: () => number = simulationRng,
+): { damage: number; isCrit: boolean } {
+  if (rng() < CRIT_CHANCE) {
+    return { damage: Math.max(1, Math.round(baseDamage * CRIT_DAMAGE_MULT)), isCrit: true };
+  }
+  return { damage: Math.max(1, Math.round(baseDamage)), isCrit: false };
+}
 
 function createInitialHero(id: number, spawn: Vec2): HeroEntity {
   const lv1 = HERO_LEVEL_STATS[0];
@@ -89,6 +107,7 @@ function createInitialHero(id: number, spawn: Vec2): HeroEntity {
 export function createGameState(mapId: MapId = 'highlands', difficulty: DifficultyId = 'normal'): GameState {
   const mapDef = getMapDef(mapId);
   const diff = DIFFICULTIES[difficulty];
+  const mapWaves = getMapWaves(mapId);
   return {
     mapId,
     difficulty,
@@ -101,7 +120,7 @@ export function createGameState(mapId: MapId = 'highlands', difficulty: Difficul
     score: 0,
     enemiesKilled: 0,
     currentWave: 0,
-    totalWaves: WAVES.length,
+    totalWaves: mapWaves.length,
     waveInProgress: false,
     spawningActive: false,
     waveCountdown: null,
@@ -116,6 +135,7 @@ export function createGameState(mapId: MapId = 'highlands', difficulty: Difficul
     enemies: [],
     projectiles: [],
     pendingMeteors: [],
+    burnZones: [],
     spells: {
       reinforcements: {
         type: 'reinforcements',
@@ -146,7 +166,8 @@ export function getTowerStats(tower: TowerEntity) {
   if (tower.type === 'archer' && tower.level === 4 && tower.specialization) {
     return ARCHER_SPECIALIZATIONS[tower.specialization].stats;
   }
-  return TOWER_DEFS[tower.type].levels[Math.min(2, tower.level - 1)];
+  const levels = TOWER_DEFS[tower.type].levels;
+  return levels[Math.min(levels.length - 1, tower.level - 1)];
 }
 
 export function canSpecializeTower(tower: TowerEntity): boolean {
@@ -154,8 +175,10 @@ export function canSpecializeTower(tower: TowerEntity): boolean {
 }
 
 export function getUpgradeCost(tower: TowerEntity): number | null {
-  if (tower.level === 1) return TOWER_DEFS[tower.type].levels[1].cost;
-  if (tower.level === 2) return TOWER_DEFS[tower.type].levels[2].cost;
+  const levels = TOWER_DEFS[tower.type].levels;
+  if (tower.level < levels.length) {
+    return levels[tower.level].cost;
+  }
   return null;
 }
 
@@ -233,6 +256,7 @@ export function buildTower(state: GameState, plotId: string, type: TowerType): T
     totalInvested: cost,
     cooldown: 0.15,
     maxCooldown: def.levels[0].fireRate > 0 ? 1 / def.levels[0].fireRate : 1,
+    secondaryCooldown: 0.2,
     fireAnim: 0,
     aimAngle: 0,
   };
@@ -244,14 +268,17 @@ export function buildTower(state: GameState, plotId: string, type: TowerType): T
 export function upgradeTower(state: GameState, towerId: number): boolean {
   if (state.status !== 'playing') return false;
   const tower = state.towers.find((t) => t.id === towerId);
-  if (!tower || tower.level >= 3) return false;
+  if (!tower) return false;
 
   const cost = getUpgradeCost(tower);
   if (cost === null || state.gold < cost) return false;
 
   state.gold -= cost;
-  tower.level = (tower.level + 1) as 1 | 2 | 3;
+  tower.level = (tower.level + 1) as 1 | 2 | 3 | 4;
   tower.totalInvested += cost;
+  const nextStats = getTowerStats(tower);
+  tower.maxCooldown = nextStats.fireRate > 0 ? 1 / nextStats.fireRate : 1;
+  tower.cooldown = Math.min(tower.cooldown, tower.maxCooldown);
 
   state.events.push({
     type: 'tower_upgraded',
@@ -395,7 +422,7 @@ export function callNextWave(state: GameState): { started: boolean; bonusGold: n
 }
 
 function startWaveInternal(state: GameState, waveNumber: number, earlyBonusGold: number): void {
-  const waveDef = WAVES[waveNumber - 1];
+  const waveDef = getMapWaves(state.mapId)[waveNumber - 1];
   if (!waveDef) return;
   const laneCount = getMapLanes(state.mapId).length;
 
@@ -539,9 +566,16 @@ function damageHero(state: GameState, rawDamage: number): void {
   }
 }
 
-function damageEnemy(state: GameState, enemy: EnemyEntity, rawDamage: number, damageType: DamageType): void {
+function damageEnemy(
+  state: GameState,
+  enemy: EnemyEntity,
+  rawDamage: number,
+  damageType: DamageType,
+  allowCrit = true,
+): void {
   if (enemy.hp <= 0) return;
-  const { damage, resisted } = computeDamageAfterArmor(rawDamage, damageType, enemy.armor);
+  const { damage: postArmor, resisted } = computeDamageAfterArmor(rawDamage, damageType, enemy.armor);
+  const { damage, isCrit } = allowCrit ? rollCriticalDamage(postArmor) : { damage: postArmor, isCrit: false };
   enemy.hp -= damage;
   enemy.hurtFlash = 0.12;
   state.events.push({
@@ -551,6 +585,7 @@ function damageEnemy(state: GameState, enemy: EnemyEntity, rawDamage: number, da
     amount: damage,
     damageType,
     resisted,
+    isCrit,
   });
 
   if (enemy.hp <= 0) {
@@ -710,35 +745,165 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
   }
 
-  // 4. Tower attacks (Archer, Ice Frost Nova, Mage, Artillery)
+  // 3b. Burning Crater Zones (from Lv4 Artillery Colossus Mortar)
+  for (let i = state.burnZones.length - 1; i >= 0; i--) {
+    const bz = state.burnZones[i];
+    bz.remaining -= dt;
+    bz.tickTimer -= dt;
+    if (bz.tickTimer <= 0) {
+      bz.tickTimer += 0.5;
+      for (const enemy of state.enemies) {
+        if (enemy.hp <= 0 || enemy.flying) continue;
+        if (Math.hypot(enemy.x - bz.x, enemy.y - bz.y) <= bz.radius + enemy.radius) {
+          damageEnemy(state, enemy, bz.dps * 0.5, 'explosive');
+        }
+      }
+    }
+    if (bz.remaining <= 0) {
+      state.burnZones.splice(i, 1);
+    }
+  }
+
+  // 4. Tower attacks (Archer, Ice Frost Nova + Icicle Spear, Mage Chain Lightning, Artillery)
   for (const tower of state.towers) {
     const def = TOWER_DEFS[tower.type];
     const stats = getTowerStats(tower);
 
     tower.cooldown = Math.max(0, tower.cooldown - dt);
+    tower.secondaryCooldown = Math.max(0, tower.secondaryCooldown - dt);
     tower.fireAnim = Math.max(0, tower.fireAnim - dt * 2.8);
-    if (tower.cooldown > 0) continue;
 
     if (tower.type === 'ice') {
-      const inRange = state.enemies.filter(
-        (e) => e.hp > 0 && Math.hypot(e.x - tower.x, e.y - tower.y) <= stats.range + e.radius,
+      // 4a. Frost Nova AoE pulse
+      if (tower.cooldown <= 0) {
+        const inRange = state.enemies.filter(
+          (e) => e.hp > 0 && Math.hypot(e.x - tower.x, e.y - tower.y) <= stats.range + e.radius,
+        );
+        if (inRange.length > 0) {
+          tower.maxCooldown = 1 / stats.fireRate;
+          tower.cooldown = tower.maxCooldown;
+          tower.fireAnim = 1.0;
+
+          const baseSlow = stats.slowFactor ?? 0.38;
+          const slowDuration = stats.slowDuration ?? 2.5;
+          state.events.push({ type: 'frost_nova', x: tower.x, y: tower.y, radius: stats.range, level: tower.level });
+
+          for (const e of inRange) {
+            const appliedSlow = baseSlow * (1 - e.slowResist);
+            e.slowFactor = Math.max(e.slowFactor, appliedSlow);
+            e.slowTimer = Math.max(e.slowTimer, slowDuration * (1 - e.slowResist * 0.35));
+            damageEnemy(state, e, stats.damage, 'frost');
+          }
+        }
+      }
+
+      // 4b. Icicle Spear ranged projectile (also hits flying & lightly chills!)
+      if (tower.secondaryCooldown <= 0 && stats.icicleDamage && stats.icicleFireRate) {
+        const icicleCount = stats.icicleTargetCount ?? 1;
+        const icicleTargets = selectTowerTargets(
+          state.enemies,
+          tower.x,
+          tower.y,
+          stats.range,
+          tower.targeting,
+          true,
+          icicleCount,
+          lanes,
+        );
+        if (icicleTargets.length > 0) {
+          tower.secondaryCooldown = 1 / stats.icicleFireRate;
+          tower.aimAngle = Math.atan2(icicleTargets[0].y - tower.y, icicleTargets[0].x - tower.x);
+          const speed = stats.projectileSpeed ?? 560;
+          const muzzleY = tower.y - 36;
+          icicleTargets.forEach((target, idx) => {
+            const offsetX = icicleTargets.length > 1 ? (idx === 0 ? -12 : 12) : 0;
+            const fromX = tower.x + offsetX;
+            const dist = Math.hypot(target.x - fromX, target.y - muzzleY);
+            state.projectiles.push({
+              id: state.nextEntityId++,
+              kind: 'icicle',
+              variant: tower.level === 4 ? 'lv4' : 'normal',
+              fromX,
+              fromY: muzzleY,
+              x: fromX,
+              y: muzzleY,
+              targetX: target.x,
+              targetY: target.y - (target.flying ? 26 : 6),
+              targetEnemyId: target.id,
+              damage: stats.icicleDamage!,
+              damageType: 'frost',
+              splashRadius: 0,
+              slowFactor: (stats.slowFactor ?? 0.38) * 0.7,
+              slowDuration: (stats.slowDuration ?? 2.5) * 0.65,
+              speed,
+              progress: 0,
+              flightDuration: Math.max(0.14, dist / speed),
+              elapsed: 0,
+              arcHeight: 0,
+              angle: Math.atan2(target.y - muzzleY, target.x - fromX),
+            });
+          });
+          state.events.push({ type: 'projectile_fired', kind: 'icicle', x: tower.x, y: muzzleY });
+        }
+      }
+      continue;
+    }
+
+    if (tower.cooldown > 0) continue;
+
+    // 4c. Mage Tower — Chain Lightning (ignores armor, hops to 1/2/3/5 enemies, -10% dmg per hop!)
+    if (tower.type === 'mage') {
+      const primary = selectTowerTarget(
+        state.enemies,
+        tower.x,
+        tower.y,
+        stats.range,
+        tower.targeting,
+        def.canHitFlying,
+        lanes,
       );
-      if (inRange.length === 0) continue;
+      if (!primary) continue;
 
       tower.maxCooldown = 1 / stats.fireRate;
       tower.cooldown = tower.maxCooldown;
       tower.fireAnim = 1.0;
+      tower.aimAngle = Math.atan2(primary.y - tower.y, primary.x - tower.x);
 
-      const baseSlow = stats.slowFactor ?? 0.38;
-      const slowDuration = stats.slowDuration ?? 2.5;
-      state.events.push({ type: 'frost_nova', x: tower.x, y: tower.y, radius: stats.range, level: tower.level });
+      const maxHops = stats.chainCount ?? 1;
+      const chainRadius = stats.chainRadius ?? 140;
+      const falloff = stats.chainFalloff ?? 0.1;
+      const hitIds = new Set<number>();
+      const points: Vec2[] = [{ x: tower.x, y: tower.y - 44 }];
+      let current: EnemyEntity | null = primary;
 
-      for (const e of inRange) {
-        const appliedSlow = baseSlow * (1 - e.slowResist);
-        e.slowFactor = Math.max(e.slowFactor, appliedSlow);
-        e.slowTimer = Math.max(e.slowTimer, slowDuration * (1 - e.slowResist * 0.35));
-        damageEnemy(state, e, stats.damage, 'frost');
+      for (let hop = 0; hop < maxHops && current; hop++) {
+        hitIds.add(current.id);
+        const targetPos = { x: current.x, y: current.y - (current.flying ? 28 : 10) };
+        points.push(targetPos);
+
+        const hopDamage = stats.damage * Math.pow(1 - falloff, hop);
+        const curX = current.x;
+        const curY = current.y;
+        damageEnemy(state, current, hopDamage, 'magic');
+
+        // Find closest remaining enemy within chainRadius for next hop
+        let nextTarget: EnemyEntity | null = null;
+        let bestDistSq = chainRadius * chainRadius;
+        for (const candidate of state.enemies) {
+          if (candidate.hp <= 0 || hitIds.has(candidate.id)) continue;
+          const dx = candidate.x - curX;
+          const dy = candidate.y - curY;
+          const dSq = dx * dx + dy * dy;
+          if (dSq <= bestDistSq) {
+            bestDistSq = dSq;
+            nextTarget = candidate;
+          }
+        }
+        current = nextTarget;
       }
+
+      state.events.push({ type: 'chain_lightning', points, level: tower.level });
+      state.events.push({ type: 'projectile_fired', kind: 'magic', x: tower.x, y: tower.y - 44 });
       continue;
     }
 
@@ -761,13 +926,15 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     tower.fireAnim = 1.0;
     tower.aimAngle = Math.atan2(primary.y - tower.y, primary.x - tower.x);
 
-    const kind = tower.type === 'archer' ? 'arrow' : tower.type === 'mage' ? 'magic' : 'shell';
+    const kind = tower.type === 'archer' ? 'arrow' : 'shell';
     const variant =
       tower.type === 'archer' && tower.specialization === 'multishot'
         ? 'volley'
         : tower.type === 'archer' && tower.specialization === 'rapid'
           ? 'rapid'
-          : 'normal';
+          : tower.level === 4
+            ? 'lv4'
+            : 'normal';
     const speed = stats.projectileSpeed ?? 420;
     const muzzleY = tower.y - 24;
 
@@ -802,6 +969,8 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         damage: stats.damage,
         damageType: def.damageType,
         splashRadius: stats.splashRadius ?? 0,
+        burnDps: stats.burnDps,
+        burnDuration: stats.burnDuration,
         speed,
         progress: 0,
         flightDuration,
@@ -841,6 +1010,18 @@ export function stepSimulation(state: GameState, rawDt: number): void {
             damageEnemy(state, enemy, p.damage * falloff, p.damageType);
           }
         }
+        if (p.burnDps && p.burnDuration) {
+          state.burnZones.push({
+            id: state.nextEntityId++,
+            x: p.targetX,
+            y: p.targetY,
+            radius: p.splashRadius * 0.68,
+            dps: p.burnDps,
+            tickTimer: 0.5,
+            remaining: p.burnDuration,
+            maxDuration: p.burnDuration,
+          });
+        }
       }
       continue;
     }
@@ -859,6 +1040,11 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     if (dist <= step + 8) {
       state.projectiles.splice(i, 1);
       if (target && target.hp > 0) {
+        if (p.kind === 'icicle' && p.slowFactor && p.slowDuration) {
+          const appliedSlow = p.slowFactor * (1 - target.slowResist);
+          target.slowFactor = Math.max(target.slowFactor, appliedSlow);
+          target.slowTimer = Math.max(target.slowTimer, p.slowDuration * (1 - target.slowResist * 0.35));
+        }
         damageEnemy(state, target, p.damage, p.damageType);
       }
     } else {
@@ -1090,7 +1276,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
   // 8. Check wave clear & Victory
   if (state.waveInProgress && !state.spawningActive && state.enemies.length === 0) {
     state.waveInProgress = false;
-    const waveDef = WAVES[state.currentWave - 1];
+    const waveDef = getMapWaves(state.mapId)[state.currentWave - 1];
     if (waveDef) {
       state.gold += waveDef.clearBonus;
       state.score += Math.round((waveDef.clearBonus * 10 + state.lives * 15) * diff.scoreMult);
