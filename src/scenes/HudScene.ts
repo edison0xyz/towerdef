@@ -1,5 +1,7 @@
 import Phaser from 'phaser';
 import {
+  ARCHER_SPEC_ORDER,
+  ARCHER_SPECIALIZATIONS,
   DIFFICULTIES,
   DIFFICULTY_ORDER,
   GAME_HEIGHT,
@@ -9,7 +11,7 @@ import {
   WAVES,
 } from '../rules/config.ts';
 import { getMapDef, MAP_ORDER, MAPS } from '../rules/maps.ts';
-import { getSellRefund, getUpgradeCost } from '../rules/simulation.ts';
+import { canSpecializeTower, getSellRefund, getUpgradeCost } from '../rules/simulation.ts';
 import { loadProgress } from '../rules/storage.ts';
 import type { DifficultyId, GameState, MapId, SpellType, TowerEntity, TowerType } from '../rules/types.ts';
 import type { BattleScene } from './BattleScene.ts';
@@ -838,15 +840,25 @@ export class HudScene extends Phaser.Scene {
     const def = TOWER_DEFS[tower.type];
     const upgradeCost = getUpgradeCost(tower);
     const sellRefund = getSellRefund(tower);
+    const canSpec = canSpecializeTower(tower);
+    const accent =
+      tower.level === 4 && tower.specialization
+        ? ARCHER_SPECIALIZATIONS[tower.specialization].accentColor
+        : def.accentColor;
 
     const g = this.add.graphics();
-    g.lineStyle(3.5, def.accentColor, 0.8);
+    g.lineStyle(3.5, accent, 0.8);
     g.strokeCircle(cx, cy, ringRadius);
     this.radialContainer.add(g);
 
+    const displayName =
+      tower.level === 4 && tower.specialization
+        ? `${ARCHER_SPECIALIZATIONS[tower.specialization].name} Lv.4`
+        : `${def.name} Lv.${tower.level}`;
+
     // Header badge
     const header = this.add
-      .text(cx, cy - 104, `${def.name} Lv.${tower.level}`, {
+      .text(cx, cy - (canSpec ? 114 : 104), displayName, {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
         fontSize: '13px',
@@ -858,8 +870,85 @@ export class HudScene extends Phaser.Scene {
       .setOrigin(0.5);
     this.radialContainer.add(header);
 
-    // 1. UPGRADE button (top)
-    {
+    // 1. UPGRADE or LV.4 BRANCHING SPECIALIZATION buttons (top)
+    if (canSpec) {
+      const specAngles = [(-3 * Math.PI) / 4, -Math.PI / 4];
+      ARCHER_SPEC_ORDER.forEach((specId, idx) => {
+        const specDef = ARCHER_SPECIALIZATIONS[specId];
+        const cost = specDef.stats.cost;
+        const affordable = gold >= cost;
+        const angle = specAngles[idx];
+        const bx = cx + Math.cos(angle) * (ringRadius + 6);
+        const by = cy + Math.sin(angle) * (ringRadius + 6);
+
+        const btnG = this.add.graphics();
+        const drawBtn = (hover: boolean) => {
+          btnG.clear();
+          btnG.fillStyle(0x121518, 0.8);
+          btnG.fillCircle(bx, by + 2, 29);
+          btnG.fillStyle(hover && affordable ? 0x3b4452 : affordable ? 0x242b33 : 0x1e2024, 1);
+          btnG.fillCircle(bx, by, 28);
+          btnG.lineStyle(hover ? 3 : 2.2, affordable ? (hover ? 0xffe478 : specDef.accentColor) : 0x5c4444, 1);
+          btnG.strokeCircle(bx, by, 28);
+
+          btnG.fillStyle(affordable ? 0x2d2412 : 0x3a1c1c, 0.96);
+          btnG.fillRoundedRect(bx - 22, by + 15, 44, 16, 6);
+          btnG.lineStyle(1, affordable ? 0xe5b94c : 0xa34343, 1);
+          btnG.strokeRoundedRect(bx - 22, by + 15, 44, 16, 6);
+        };
+        drawBtn(false);
+
+        const iconImg = this.add
+          .image(bx, by - 4, `tower-archer-4-${specId}`)
+          .setScale(0.27)
+          .setAlpha(affordable ? 1 : 0.45);
+
+        const costTxt = this.add
+          .text(bx, by + 23, `${cost}g`, {
+            fontFamily: FONT_UI,
+            resolution: TEXT_RESOLUTION,
+            fontSize: '11px',
+            fontStyle: 'bold',
+            color: affordable ? '#ffd84d' : '#ff7b7b',
+          })
+          .setOrigin(0.5);
+
+        const nameTxt = this.add
+          .text(bx, by - 36, specDef.shortName, {
+            fontFamily: FONT_UI,
+            resolution: TEXT_RESOLUTION,
+            fontSize: '11px',
+            fontStyle: 'bold',
+            color: '#f5efe0',
+            stroke: '#141414',
+            strokeThickness: 3,
+          })
+          .setOrigin(0.5);
+
+        const zone = this.add.zone(bx, by, 60, 60).setInteractive({ useHandCursor: affordable });
+        zone.on('pointerover', () => {
+          drawBtn(true);
+          iconImg.setScale(0.3);
+          this.battle.setPreviewRange(cx, cy, specDef.stats.range, specDef.accentColor);
+          this.showRadialTooltip(cx, cy + 108, `${specDef.name} (${cost}g) — ${specDef.description}`);
+        });
+        zone.on('pointerout', () => {
+          drawBtn(false);
+          iconImg.setScale(0.27);
+          this.battle.clearPreviewRange();
+          this.radialTooltip.setVisible(false);
+        });
+        zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+          ev.stopPropagation();
+          this.battle.consumeUiClick();
+          if (affordable) {
+            this.battle.actionSpecializeArcher(tower.id, specId);
+          }
+        });
+
+        this.radialContainer.add([btnG, iconImg, costTxt, nameTxt, zone]);
+      });
+    } else {
       const bx = cx;
       const by = cy - ringRadius;
       const isMax = upgradeCost === null;
@@ -891,7 +980,7 @@ export class HudScene extends Phaser.Scene {
       const label = this.add
         .text(bx, by + 20, isMax ? 'MAX' : `${upgradeCost}g`, {
           fontFamily: FONT_UI,
-        resolution: TEXT_RESOLUTION,
+          resolution: TEXT_RESOLUTION,
           fontSize: '11px',
           fontStyle: 'bold',
           color: isMax ? '#ffd84d' : affordable ? '#8cf59a' : '#ff7b7b',
