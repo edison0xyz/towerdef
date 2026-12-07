@@ -3,9 +3,9 @@ export interface Vec2 {
   y: number;
 }
 
-export type TowerType = 'archer' | 'barracks' | 'mage' | 'artillery';
+export type TowerType = 'archer' | 'ice' | 'mage' | 'artillery';
 export type EnemyType = 'goblin' | 'orc' | 'knight' | 'troll';
-export type DamageType = 'physical' | 'magic' | 'explosive';
+export type DamageType = 'physical' | 'magic' | 'explosive' | 'frost';
 export type SpellType = 'reinforcements' | 'meteor';
 export type GameStatus = 'playing' | 'victory' | 'defeat';
 
@@ -16,13 +16,9 @@ export interface TowerLevelStats {
   range: number; // attack range or barracks rally radius
   splashRadius?: number;
   projectileSpeed?: number;
-  // Barracks-specific
-  soldierCount?: number;
-  soldierHp?: number;
-  soldierDamage?: number;
-  soldierArmor?: number;
-  soldierAttackRate?: number;
-  soldierRespawn?: number;
+  // Ice Tower-specific
+  slowFactor?: number; // 0..0.6 speed reduction
+  slowDuration?: number; // seconds
 }
 
 export interface TowerDefinition {
@@ -84,10 +80,6 @@ export interface TowerEntity {
   maxCooldown: number;
   fireAnim: number; // 0..1 recoil/release decay
   aimAngle: number;
-  // Barracks-specific
-  rallyPoint: Vec2 | null;
-  soldierIds: number[];
-  respawnTimers: number[];
 }
 
 export interface HeroEntity {
@@ -167,6 +159,8 @@ export interface EnemyEntity {
   radius: number;
   engagedBySoldierId: number | null;
   engagedByHero: boolean;
+  slowTimer: number;
+  slowFactor: number;
   facing: number;
   hurtFlash: number;
   attackAnim: number;
@@ -220,8 +214,8 @@ export type GameEvent =
   | { type: 'tower_built'; towerId: number; towerType: TowerType; x: number; y: number }
   | { type: 'tower_upgraded'; towerId: number; towerType: TowerType; level: number; x: number; y: number }
   | { type: 'tower_sold'; x: number; y: number; refund: number }
-  | { type: 'rally_set'; towerId: number; x: number; y: number }
   | { type: 'projectile_fired'; kind: 'arrow' | 'magic' | 'shell'; x: number; y: number }
+  | { type: 'frost_nova'; x: number; y: number; radius: number; level: number }
   | { type: 'damage_dealt'; x: number; y: number; amount: number; damageType: DamageType; resisted: boolean }
   | { type: 'melee_clash'; x: number; y: number; heavy?: boolean }
   | { type: 'explosion'; x: number; y: number; radius: number; isMeteor: boolean }

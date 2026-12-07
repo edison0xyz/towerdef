@@ -26,7 +26,7 @@ import {
   TOWER_DEFS,
   WAVES,
 } from './config.ts';
-import { buildRoadPath, clampRoadPointWithinRadius, closestPointOnPath, samplePath } from './path.ts';
+import { buildRoadPath, closestPointOnPath, samplePath } from './path.ts';
 import type {
   DamageType,
   EnemyEntity,
@@ -154,7 +154,7 @@ export function computeDamageAfterArmor(rawDamage: number, damageType: DamageTyp
   damage: number;
   resisted: boolean;
 } {
-  if (damageType === 'magic') {
+  if (damageType === 'magic' || damageType === 'frost') {
     return { damage: Math.max(1, Math.round(rawDamage)), resisted: false };
   }
   const effectiveArmor = damageType === 'explosive' ? armor * 0.55 : armor;
@@ -172,41 +172,6 @@ function getSoldierFormationOffset(slotIndex: number, count: number): Vec2 {
   return { x: Math.cos(a) * 16, y: Math.sin(a) * 13 };
 }
 
-function spawnBarracksSoldier(state: GameState, tower: TowerEntity, slotIndex: number): SoldierEntity {
-  const stats = getTowerStats(tower);
-  const count = stats.soldierCount ?? 2;
-  const rally = tower.rallyPoint ?? closestPointOnPath(ROAD_PATH, tower.x, tower.y);
-  const offset = getSoldierFormationOffset(slotIndex, count);
-  const soldier: SoldierEntity = {
-    id: state.nextEntityId++,
-    towerId: tower.id,
-    slotIndex,
-    x: tower.x,
-    y: tower.y + 8,
-    rallyX: rally.x + offset.x,
-    rallyY: rally.y + offset.y,
-    hp: stats.soldierHp ?? 100,
-    maxHp: stats.soldierHp ?? 100,
-    damage: stats.soldierDamage ?? 8,
-    armor: stats.soldierArmor ?? 0.1,
-    attackRate: stats.soldierAttackRate ?? 1.0,
-    attackCooldown: 0,
-    engagedEnemyId: null,
-    isTemporary: false,
-    remainingLifetime: null,
-    maxLifetime: null,
-    facing: rally.x >= tower.x ? 1 : -1,
-    hurtFlash: 0,
-    attackAnim: 0,
-    regenDelay: 0,
-    level: tower.level,
-  };
-  state.soldiers.push(soldier);
-  tower.soldierIds.push(soldier.id);
-  state.events.push({ type: 'soldier_spawned', x: soldier.x, y: soldier.y, isTemporary: false });
-  return soldier;
-}
-
 export function buildTower(state: GameState, plotId: string, type: TowerType): TowerEntity | null {
   if (state.status !== 'playing') return null;
   const plot = BUILD_PLOTS.find((p) => p.id === plotId);
@@ -218,14 +183,6 @@ export function buildTower(state: GameState, plotId: string, type: TowerType): T
   if (state.gold < cost) return null;
 
   state.gold -= cost;
-  const rallyPoint =
-    type === 'barracks'
-      ? (() => {
-          const nearest = closestPointOnPath(ROAD_PATH, plot.x, plot.y);
-          return { x: nearest.x, y: nearest.y };
-        })()
-      : null;
-
   const tower: TowerEntity = {
     id: state.nextEntityId++,
     plotId: plot.id,
@@ -238,18 +195,8 @@ export function buildTower(state: GameState, plotId: string, type: TowerType): T
     maxCooldown: def.levels[0].fireRate > 0 ? 1 / def.levels[0].fireRate : 1,
     fireAnim: 0,
     aimAngle: 0,
-    rallyPoint,
-    soldierIds: [],
-    respawnTimers: [],
   };
   state.towers.push(tower);
-
-  if (type === 'barracks') {
-    const count = def.levels[0].soldierCount ?? 2;
-    for (let i = 0; i < count; i++) {
-      spawnBarracksSoldier(state, tower, i);
-    }
-  }
 
   state.events.push({ type: 'tower_built', towerId: tower.id, towerType: type, x: tower.x, y: tower.y });
   return tower;
@@ -266,29 +213,6 @@ export function upgradeTower(state: GameState, towerId: number): boolean {
   state.gold -= cost;
   tower.level = (tower.level + 1) as 1 | 2 | 3;
   tower.totalInvested += cost;
-
-  if (tower.type === 'barracks') {
-    const stats = getTowerStats(tower);
-    const targetCount = stats.soldierCount ?? 3;
-    const existing = state.soldiers.filter((s) => s.towerId === tower.id);
-    // Heal and upgrade surviving soldiers
-    for (let idx = 0; idx < existing.length; idx++) {
-      const s = existing[idx];
-      s.level = tower.level;
-      s.maxHp = stats.soldierHp ?? s.maxHp;
-      s.hp = s.maxHp;
-      s.damage = stats.soldierDamage ?? s.damage;
-      s.armor = stats.soldierArmor ?? s.armor;
-      s.attackRate = stats.soldierAttackRate ?? s.attackRate;
-      s.slotIndex = idx;
-    }
-    // Spawn any newly unlocked soldier slots immediately
-    const totalActiveOrPending = existing.length + tower.respawnTimers.length;
-    for (let i = totalActiveOrPending; i < targetCount; i++) {
-      spawnBarracksSoldier(state, tower, i);
-    }
-    updateBarracksFormation(state, tower);
-  }
 
   state.events.push({
     type: 'tower_upgraded',
@@ -310,50 +234,9 @@ export function sellTower(state: GameState, towerId: number): number {
   const refund = getSellRefund(tower);
   state.gold += refund;
 
-  // Release any enemies engaged by this barracks' soldiers
-  for (let i = state.soldiers.length - 1; i >= 0; i--) {
-    const s = state.soldiers[i];
-    if (s.towerId === tower.id) {
-      releaseSoldierEngagement(state, s);
-      state.soldiers.splice(i, 1);
-    }
-  }
-
   state.towers.splice(idx, 1);
   state.events.push({ type: 'tower_sold', x: tower.x, y: tower.y, refund });
   return refund;
-}
-
-function updateBarracksFormation(state: GameState, tower: TowerEntity): void {
-  if (!tower.rallyPoint) return;
-  const stats = getTowerStats(tower);
-  const count = stats.soldierCount ?? 2;
-  const soldiers = state.soldiers.filter((s) => s.towerId === tower.id);
-  soldiers.forEach((s, idx) => {
-    s.slotIndex = idx;
-    const offset = getSoldierFormationOffset(idx, count);
-    s.rallyX = tower.rallyPoint!.x + offset.x;
-    s.rallyY = tower.rallyPoint!.y + offset.y;
-  });
-}
-
-export function setBarracksRallyPoint(state: GameState, towerId: number, targetX: number, targetY: number): Vec2 | null {
-  const tower = state.towers.find((t) => t.id === towerId);
-  if (!tower || tower.type !== 'barracks') return null;
-
-  const stats = getTowerStats(tower);
-  const clamped = clampRoadPointWithinRadius(ROAD_PATH, tower.x, tower.y, targetX, targetY, stats.range);
-  tower.rallyPoint = clamped;
-
-  // Disengage soldiers so they immediately march to the new rally point
-  for (const s of state.soldiers) {
-    if (s.towerId === tower.id) {
-      releaseSoldierEngagement(state, s);
-    }
-  }
-  updateBarracksFormation(state, tower);
-  state.events.push({ type: 'rally_set', towerId: tower.id, x: clamped.x, y: clamped.y });
-  return clamped;
 }
 
 export function commandHeroMove(state: GameState, targetX: number, targetY: number): Vec2 | null {
@@ -511,6 +394,8 @@ export function spawnEnemy(state: GameState, type: EnemyType): EnemyEntity {
     radius: def.radius,
     engagedBySoldierId: null,
     engagedByHero: false,
+    slowTimer: 0,
+    slowFactor: 0,
     facing: start.dx >= 0 ? 1 : -1,
     hurtFlash: 0,
     attackAnim: 0,
@@ -632,14 +517,6 @@ function damageSoldier(state: GameState, soldier: SoldierEntity, rawDamage: numb
 
   if (soldier.hp <= 0) {
     releaseSoldierEngagement(state, soldier);
-    if (soldier.towerId !== null) {
-      const tower = state.towers.find((t) => t.id === soldier.towerId);
-      if (tower) {
-        const stats = getTowerStats(tower);
-        tower.soldierIds = tower.soldierIds.filter((id) => id !== soldier.id);
-        tower.respawnTimers.push(stats.soldierRespawn ?? 9);
-      }
-    }
     state.events.push({ type: 'soldier_died', x: soldier.x, y: soldier.y });
   }
 }
@@ -727,29 +604,36 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
   }
 
-  // 4. Barracks respawns & Tower attacks
+  // 4. Tower attacks (Archer, Ice Frost Nova, Mage, Artillery)
   for (const tower of state.towers) {
     const stats = getTowerStats(tower);
 
-    if (tower.type === 'barracks') {
-      const maxSoldiers = stats.soldierCount ?? 2;
-      for (let i = tower.respawnTimers.length - 1; i >= 0; i--) {
-        tower.respawnTimers[i] -= dt;
-        if (tower.respawnTimers[i] <= 0) {
-          tower.respawnTimers.splice(i, 1);
-          const currentCount = state.soldiers.filter((s) => s.towerId === tower.id).length;
-          if (currentCount < maxSoldiers) {
-            spawnBarracksSoldier(state, tower, currentCount);
-            updateBarracksFormation(state, tower);
-          }
-        }
+    tower.cooldown = Math.max(0, tower.cooldown - dt);
+    tower.fireAnim = Math.max(0, tower.fireAnim - dt * 2.8);
+    if (tower.cooldown > 0) continue;
+
+    if (tower.type === 'ice') {
+      // Ice Tower unleashes a Frost Nova AoE pulse whenever any enemy enters range!
+      const inRange = state.enemies.filter(
+        (e) => e.hp > 0 && Math.hypot(e.x - tower.x, e.y - tower.y) <= stats.range + e.radius,
+      );
+      if (inRange.length === 0) continue;
+
+      tower.maxCooldown = 1 / stats.fireRate;
+      tower.cooldown = tower.maxCooldown;
+      tower.fireAnim = 1.0;
+
+      const slowFactor = stats.slowFactor ?? 0.4;
+      const slowDuration = stats.slowDuration ?? 2.6;
+      state.events.push({ type: 'frost_nova', x: tower.x, y: tower.y, radius: stats.range, level: tower.level });
+
+      for (const e of inRange) {
+        e.slowFactor = Math.max(e.slowFactor, slowFactor);
+        e.slowTimer = Math.max(e.slowTimer, slowDuration);
+        damageEnemy(state, e, stats.damage, 'frost');
       }
       continue;
     }
-
-    tower.cooldown = Math.max(0, tower.cooldown - dt);
-    tower.fireAnim = Math.max(0, tower.fireAnim - dt * 3.0);
-    if (tower.cooldown > 0) continue;
 
     const target = selectFirstTarget(state.enemies, tower.x, tower.y, stats.range);
     if (!target) continue;
@@ -769,7 +653,8 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     let aimX = target.x;
     let aimY = target.y;
     if (kind === 'shell' && target.engagedBySoldierId === null && !target.engagedByHero) {
-      const leadDist = Math.min(ROAD_PATH.totalLength, target.pathDistance + target.speed * flightDuration * 0.65);
+      const effSpeed = target.speed * (1 - target.slowFactor);
+      const leadDist = Math.min(ROAD_PATH.totalLength, target.pathDistance + effSpeed * flightDuration * 0.65);
       const leadPt = samplePath(ROAD_PATH, leadDist);
       aimX = leadPt.x;
       aimY = leadPt.y;
@@ -964,6 +849,10 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     e.hurtFlash = Math.max(0, e.hurtFlash - dt);
     e.attackAnim = Math.max(0, e.attackAnim - dt);
     e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+    if (e.slowTimer > 0) {
+      e.slowTimer = Math.max(0, e.slowTimer - dt);
+      if (e.slowTimer <= 0) e.slowFactor = 0;
+    }
 
     const def = ENEMY_DEFS[e.type];
     if (def.regenPerSec && e.hp < e.maxHp) {
@@ -1011,9 +900,10 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       e.engagedByHero = false;
     }
 
-    // Advance along road with exact distance carryover around corners
-    e.pathDistance += e.speed * dt;
-    e.walkPhase += dt * (e.speed * 0.14);
+    // Advance along road with exact distance carryover around corners (chilled by Ice Tower slow!)
+    const effectiveSpeed = e.speed * (1 - e.slowFactor);
+    e.pathDistance += effectiveSpeed * dt;
+    e.walkPhase += dt * (effectiveSpeed * 0.14);
 
     if (e.pathDistance >= ROAD_PATH.totalLength) {
       // Leaked into Castle Gate!

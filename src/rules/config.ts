@@ -91,50 +91,17 @@ export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
       { cost: 150, damage: 36, fireRate: 1.9, range: 240, projectileSpeed: 660 },
     ],
   },
-  barracks: {
-    type: 'barracks',
-    name: 'Barracks',
-    shortName: 'Barracks',
-    description: 'Stalls enemies with melee militia',
-    damageType: 'physical',
-    accentColor: 0x4c9be8,
+  ice: {
+    type: 'ice',
+    name: 'Ice Tower',
+    shortName: 'Ice',
+    description: 'Frost Nova AoE • Chills & slows enemies',
+    damageType: 'frost',
+    accentColor: 0x4cc9f0,
     levels: [
-      {
-        cost: 70,
-        damage: 7,
-        fireRate: 0,
-        range: 165,
-        soldierCount: 2,
-        soldierHp: 105,
-        soldierDamage: 8,
-        soldierArmor: 0.1,
-        soldierAttackRate: 1.0,
-        soldierRespawn: 9,
-      },
-      {
-        cost: 100,
-        damage: 12,
-        fireRate: 0,
-        range: 175,
-        soldierCount: 3,
-        soldierHp: 155,
-        soldierDamage: 13,
-        soldierArmor: 0.25,
-        soldierAttackRate: 1.1,
-        soldierRespawn: 8,
-      },
-      {
-        cost: 150,
-        damage: 20,
-        fireRate: 0,
-        range: 190,
-        soldierCount: 3,
-        soldierHp: 245,
-        soldierDamage: 21,
-        soldierArmor: 0.4,
-        soldierAttackRate: 1.2,
-        soldierRespawn: 7,
-      },
+      { cost: 70, damage: 14, fireRate: 0.5, range: 165, slowFactor: 0.4, slowDuration: 2.6 },
+      { cost: 100, damage: 24, fireRate: 0.55, range: 185, slowFactor: 0.48, slowDuration: 3.2 },
+      { cost: 150, damage: 40, fireRate: 0.62, range: 208, slowFactor: 0.56, slowDuration: 3.8 },
     ],
   },
   mage: {
@@ -165,7 +132,7 @@ export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
   },
 };
 
-export const TOWER_ORDER: TowerType[] = ['archer', 'barracks', 'mage', 'artillery'];
+export const TOWER_ORDER: TowerType[] = ['archer', 'ice', 'mage', 'artillery'];
 
 export const ENEMY_DEFS: Record<EnemyType, EnemyDefinition> = {
   goblin: {

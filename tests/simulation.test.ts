@@ -13,7 +13,6 @@ import {
   ROAD_PATH,
   selectFirstTarget,
   sellTower,
-  setBarracksRallyPoint,
   spawnEnemy,
   stepSimulation,
   upgradeTower,
@@ -99,34 +98,36 @@ test('building, upgrading (1->2->3), and selling grants exact 70% refund', () =>
   assert.equal(state.towers.length, 0);
 });
 
-test('barracks spawns militia, sets clamped rally point, and stalls approaching enemy', () => {
+test('ice tower unleashes Frost Nova AoE that damages and slows approaching enemies', () => {
   const state = createGameState();
-  const plot = BUILD_PLOTS[0];
-  const barracks = buildTower(state, plot.id, 'barracks');
-  assert.ok(barracks);
-  assert.equal(state.soldiers.length, 2);
+  state.hero.alive = false;
+  state.hero.respawnTimer = 999;
 
-  // Set rally point far away -> must clamp within barracks range
-  const clamped = setBarracksRallyPoint(state, barracks.id, 1200, 600);
-  assert.ok(clamped);
-  const distFromTower = Math.hypot(clamped.x - barracks.x, clamped.y - barracks.y);
-  assert.ok(distFromTower <= 170, `Expected clamped rally within range, got ${distFromTower}`);
+  const plot = BUILD_PLOTS[0]; // (188, 268)
+  const ice = buildTower(state, plot.id, 'ice');
+  assert.ok(ice);
+  ice.cooldown = 0;
 
-  // Let soldiers reach rally point
-  for (let i = 0; i < 180; i++) stepSimulation(state, 1 / 60);
-
-  // Spawn an orc right near the rally point and verify it gets engaged & stalled
+  // Place an Orc Warrior right on the road near plot p1
   const orc = spawnEnemy(state, 'orc');
-  const nearRally = closestPointOnPath(ROAD_PATH, clamped.x, clamped.y);
-  orc.pathDistance = Math.max(0, nearRally.distance - 20);
-  orc.x = clamped.x - 10;
-  orc.y = clamped.y;
+  const nearRoad = closestPointOnPath(ROAD_PATH, plot.x, plot.y);
+  orc.pathDistance = nearRoad.distance;
+  orc.x = nearRoad.x;
+  orc.y = nearRoad.y;
 
+  const hpBefore = orc.hp;
   stepSimulation(state, 0.05);
-  assert.ok(orc.engagedBySoldierId !== null, 'Orc should be intercepted and stalled by Barracks soldier');
-  const stalledDist = orc.pathDistance;
-  stepSimulation(state, 0.05);
-  assert.equal(orc.pathDistance, stalledDist, 'Stalled enemy must not advance along the road');
+
+  assert.ok(orc.hp < hpBefore, 'Ice Tower Frost Nova should deal damage to enemies in range');
+  assert.ok(orc.slowFactor >= 0.4, `Expected >=40% slow factor, got ${orc.slowFactor}`);
+  assert.ok(orc.slowTimer > 2.0, 'Expected slow timer to be active');
+
+  // Verify slowed enemy advances ~60% as far as normal speed
+  const distBefore = orc.pathDistance;
+  stepSimulation(state, 0.1);
+  const moved = orc.pathDistance - distBefore;
+  const expectedSlowed = orc.speed * (1 - orc.slowFactor) * 0.1;
+  assert.ok(Math.abs(moved - expectedSlowed) < 0.5, `Expected slowed advance ~${expectedSlowed}, got ${moved}`);
 });
 
 test('reinforcements drops 2 temporary soldiers that expire after 12s, and meteor blasts enemies', () => {
