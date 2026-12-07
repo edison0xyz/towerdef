@@ -23,35 +23,58 @@ export const METEOR_DAMAGE = 185;
 export const METEOR_RADIUS = 96;
 export const METEOR_FALL_DURATION = 0.45;
 
+export const HERO_MOVE_SPEED = 152;
+export const HERO_INTERCEPT_RADIUS = 76;
+export const HERO_AURA_RADIUS = 118;
+export const HERO_AURA_DAMAGE_MULT = 1.2;
+export const HERO_CLEAVE_COOLDOWN = 7.0;
+export const HERO_CLEAVE_RADIUS = 68;
+export const HERO_RESPAWN_SECONDS = 14;
+export const HERO_SPAWN_POS: Vec2 = { x: 1098, y: 364 };
+
+export const HERO_LEVEL_STATS = [
+  { maxHp: 300, damage: 18, armor: 0.3, cleaveDamage: 42, xpToNext: 120 },
+  { maxHp: 375, damage: 24, armor: 0.36, cleaveDamage: 58, xpToNext: 220 },
+  { maxHp: 460, damage: 31, armor: 0.42, cleaveDamage: 76, xpToNext: 360 },
+  { maxHp: 560, damage: 39, armor: 0.48, cleaveDamage: 96, xpToNext: 540 },
+  { maxHp: 680, damage: 48, armor: 0.54, cleaveDamage: 120, xpToNext: 0 },
+] as const;
+
 export const PATH_WAYPOINTS: Vec2[] = [
-  { x: 74, y: 235 },
-  { x: 235, y: 235 },
-  { x: 282, y: 266 },
-  { x: 290, y: 448 },
-  { x: 336, y: 514 },
-  { x: 492, y: 522 },
-  { x: 556, y: 468 },
-  { x: 566, y: 224 },
-  { x: 624, y: 165 },
-  { x: 806, y: 165 },
-  { x: 866, y: 226 },
-  { x: 866, y: 462 },
-  { x: 924, y: 520 },
-  { x: 1058, y: 504 },
-  { x: 1116, y: 424 },
-  { x: 1188, y: 394 },
+  { x: 72, y: 162 },
+  { x: 230, y: 162 },
+  { x: 278, y: 204 },
+  { x: 278, y: 472 },
+  { x: 322, y: 526 },
+  { x: 430, y: 526 },
+  { x: 476, y: 472 },
+  { x: 476, y: 210 },
+  { x: 522, y: 152 },
+  { x: 648, y: 152 },
+  { x: 696, y: 206 },
+  { x: 696, y: 514 },
+  { x: 744, y: 568 },
+  { x: 862, y: 568 },
+  { x: 912, y: 514 },
+  { x: 912, y: 232 },
+  { x: 962, y: 184 },
+  { x: 1054, y: 196 },
+  { x: 1098, y: 252 },
+  { x: 1098, y: 364 },
+  { x: 1186, y: 394 },
 ];
 
 export const BUILD_PLOTS: PlotConfig[] = [
-  { id: 'p1', x: 198, y: 356 }, // Inside first bend (clear of cave skull)
-  { id: 'p2', x: 198, y: 148 }, // Above cave entrance straight
-  { id: 'p3', x: 424, y: 426 }, // Center of lower U-bend
-  { id: 'p4', x: 472, y: 286 }, // West side of middle north climb
-  { id: 'p5', x: 422, y: 604 }, // South of bottom road
-  { id: 'p6', x: 716, y: 274 }, // Upper-center triple-lane island
-  { id: 'p7', x: 736, y: 444 }, // Lower-center island choke
-  { id: 'p8', x: 984, y: 396 }, // Inside final bend before gate
-  { id: 'p9', x: 1018, y: 594 }, // Outer final curve defense
+  { id: 'p1', x: 188, y: 268 }, // Inside first bend (clear of cave skull)
+  { id: 'p2', x: 190, y: 428 }, // West of lower leg 1
+  { id: 'p3', x: 378, y: 422 }, // Lower-left U-bend interior
+  { id: 'p4', x: 378, y: 256 }, // Upper-left interior between leg 1 & 2
+  { id: 'p5', x: 586, y: 256 }, // Upper-center inverted-U interior
+  { id: 'p6', x: 586, y: 444 }, // Lower-center between leg 2 & 3
+  { id: 'p7', x: 804, y: 466 }, // Lower-right U-bend interior
+  { id: 'p8', x: 804, y: 290 }, // Mid-right interior between leg 3 & 4
+  { id: 'p9', x: 1006, y: 294 }, // Upper-right final bend interior
+  { id: 'p10', x: 1012, y: 474 }, // Outer final gate defense
 ];
 
 export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
@@ -148,8 +171,8 @@ export const ENEMY_DEFS: Record<EnemyType, EnemyDefinition> = {
   goblin: {
     type: 'goblin',
     name: 'Goblin',
-    maxHp: 50,
-    speed: 90,
+    maxHp: 60,
+    speed: 94,
     armor: 0,
     meleeDamage: 5,
     meleeRate: 1.0,
@@ -160,10 +183,10 @@ export const ENEMY_DEFS: Record<EnemyType, EnemyDefinition> = {
   orc: {
     type: 'orc',
     name: 'Orc Warrior',
-    maxHp: 150,
-    speed: 58,
+    maxHp: 180,
+    speed: 60,
     armor: 0.15,
-    meleeDamage: 13,
+    meleeDamage: 14,
     meleeRate: 0.9,
     bounty: 13,
     livesCost: 1,
@@ -172,10 +195,10 @@ export const ENEMY_DEFS: Record<EnemyType, EnemyDefinition> = {
   knight: {
     type: 'knight',
     name: 'Armored Knight',
-    maxHp: 240,
-    speed: 42,
+    maxHp: 295,
+    speed: 44,
     armor: 0.65,
-    meleeDamage: 18,
+    meleeDamage: 19,
     meleeRate: 0.85,
     bounty: 20,
     livesCost: 2,
@@ -184,17 +207,17 @@ export const ENEMY_DEFS: Record<EnemyType, EnemyDefinition> = {
   troll: {
     type: 'troll',
     name: 'Forest Troll',
-    maxHp: 2650,
-    speed: 32,
+    maxHp: 3250,
+    speed: 34,
     armor: 0.25,
-    meleeDamage: 56,
+    meleeDamage: 58,
     meleeRate: 0.62,
-    bounty: 150,
+    bounty: 160,
     livesCost: 20,
     radius: 25,
     isBoss: true,
-    regenPerSec: 8,
-    slamSplashRadius: 52,
+    regenPerSec: 10,
+    slamSplashRadius: 54,
   },
 };
 
@@ -202,82 +225,82 @@ export const WAVES: WaveDefinition[] = [
   {
     index: 1,
     title: 'Goblin Scouts',
-    preview: '9× Goblin (Fast)',
-    groups: [{ type: 'goblin', count: 9, spacing: 0.85 }],
+    preview: '10× Goblin (Fast)',
+    groups: [{ type: 'goblin', count: 10, spacing: 0.8 }],
     clearBonus: 22,
   },
   {
     index: 2,
     title: 'Raiding Party',
-    preview: '7× Goblin, 4× Orc Warrior',
+    preview: '8× Goblin, 5× Orc Warrior',
     groups: [
-      { type: 'goblin', count: 7, spacing: 0.72 },
-      { type: 'orc', count: 4, spacing: 1.35, delayBefore: 1.4 },
+      { type: 'goblin', count: 8, spacing: 0.68 },
+      { type: 'orc', count: 5, spacing: 1.25, delayBefore: 1.3 },
     ],
     clearBonus: 26,
   },
   {
     index: 3,
     title: 'Goblin Swarm',
-    preview: '15× Goblin, 6× Orc Warrior',
+    preview: '18× Goblin, 7× Orc Warrior',
     groups: [
-      { type: 'goblin', count: 15, spacing: 0.42 },
-      { type: 'orc', count: 6, spacing: 1.0, delayBefore: 1.5 },
+      { type: 'goblin', count: 18, spacing: 0.38 },
+      { type: 'orc', count: 7, spacing: 0.95, delayBefore: 1.4 },
     ],
     clearBonus: 32,
   },
   {
     index: 4,
     title: 'Iron Vanguard',
-    preview: '4× Armored Knight (High Armor!), 10× Goblin',
+    preview: '5× Armored Knight (High Armor!), 12× Goblin',
     groups: [
-      { type: 'knight', count: 4, spacing: 1.6 },
-      { type: 'goblin', count: 10, spacing: 0.52, delayBefore: 1.4 },
+      { type: 'knight', count: 5, spacing: 1.5 },
+      { type: 'goblin', count: 12, spacing: 0.48, delayBefore: 1.3 },
     ],
     clearBonus: 38,
   },
   {
     index: 5,
     title: 'Warband Charge',
-    preview: '11× Orc, 16× Goblin, 5× Armored Knight',
+    preview: '13× Orc, 18× Goblin, 6× Armored Knight',
     groups: [
-      { type: 'orc', count: 11, spacing: 0.9 },
-      { type: 'goblin', count: 16, spacing: 0.38, delayBefore: 1.1 },
-      { type: 'knight', count: 5, spacing: 1.35, delayBefore: 1.2 },
+      { type: 'orc', count: 13, spacing: 0.82 },
+      { type: 'goblin', count: 18, spacing: 0.34, delayBefore: 1.1 },
+      { type: 'knight', count: 6, spacing: 1.25, delayBefore: 1.2 },
     ],
     clearBonus: 44,
   },
   {
     index: 6,
     title: 'Steel Phalanx',
-    preview: '9× Armored Knight, 9× Orc, 14× Goblin',
+    preview: '10× Armored Knight, 11× Orc, 16× Goblin',
     groups: [
-      { type: 'knight', count: 9, spacing: 1.2 },
-      { type: 'orc', count: 9, spacing: 0.85, delayBefore: 1.0 },
-      { type: 'goblin', count: 14, spacing: 0.35, delayBefore: 1.0 },
+      { type: 'knight', count: 10, spacing: 1.1 },
+      { type: 'orc', count: 11, spacing: 0.78, delayBefore: 1.0 },
+      { type: 'goblin', count: 16, spacing: 0.32, delayBefore: 1.0 },
     ],
     clearBonus: 50,
   },
   {
     index: 7,
     title: 'Siege Prelude',
-    preview: '20× Goblin, 13× Orc, 10× Armored Knight',
+    preview: '24× Goblin, 15× Orc, 11× Armored Knight',
     groups: [
-      { type: 'goblin', count: 20, spacing: 0.32 },
-      { type: 'orc', count: 13, spacing: 0.72, delayBefore: 1.3 },
-      { type: 'knight', count: 10, spacing: 1.1, delayBefore: 1.2 },
+      { type: 'goblin', count: 24, spacing: 0.28 },
+      { type: 'orc', count: 15, spacing: 0.68, delayBefore: 1.2 },
+      { type: 'knight', count: 11, spacing: 1.0, delayBefore: 1.1 },
     ],
     clearBonus: 60,
   },
   {
     index: 8,
     title: 'Wrath of the Forest Troll',
-    preview: 'BOSS: Forest Troll + 10× Orc, 9× Knight, 20× Goblin',
+    preview: 'BOSS: Forest Troll + 12× Orc, 10× Knight, 24× Goblin',
     groups: [
-      { type: 'orc', count: 10, spacing: 0.75 },
+      { type: 'orc', count: 12, spacing: 0.7 },
       { type: 'troll', count: 1, spacing: 2.0, delayBefore: 1.6 },
-      { type: 'knight', count: 9, spacing: 1.1, delayBefore: 1.8 },
-      { type: 'goblin', count: 20, spacing: 0.3, delayBefore: 1.3 },
+      { type: 'knight', count: 10, spacing: 1.0, delayBefore: 1.8 },
+      { type: 'goblin', count: 24, spacing: 0.28, delayBefore: 1.2 },
     ],
     clearBonus: 100,
   },

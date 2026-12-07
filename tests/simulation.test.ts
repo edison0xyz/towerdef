@@ -5,9 +5,11 @@ import {
   callNextWave,
   castMeteorStrike,
   castReinforcements,
+  commandHeroMove,
   computeDamageAfterArmor,
   createGameState,
   getSellRefund,
+  isSoldierInspiredByHero,
   ROAD_PATH,
   selectFirstTarget,
   sellTower,
@@ -21,6 +23,8 @@ import { closestPointOnPath } from '../src/rules/path.ts';
 
 test('fast enemy (10x speed) keeps total travel time within 1 tick of path_length / speed', () => {
   const state = createGameState();
+  state.hero.alive = false; // Unobstructed path travel-time check
+  state.hero.respawnTimer = 999;
   const enemy = spawnEnemy(state, 'goblin');
   enemy.speed = ENEMY_DEFS.goblin.speed * 10; // 900 px/s
   const expectedTime = ROAD_PATH.totalLength / enemy.speed;
@@ -185,4 +189,40 @@ test('early wave call grants bonus gold and reduces active spell cooldowns', () 
     state.spells.meteor.cooldownRemaining < cdBefore - 10,
     'Early wave call should reduce active spell cooldowns by skipped time',
   );
+});
+
+test('longer winding path exceeds 2500px with 10 strategic build plots', () => {
+  assert.ok(ROAD_PATH.totalLength > 2500, `Expected path > 2500px, got ${ROAD_PATH.totalLength}`);
+  assert.equal(BUILD_PLOTS.length, 10);
+});
+
+test('hero moves on command, stalls enemies, unleashes Radiant Cleave, inspires soldiers, and levels up', () => {
+  const state = createGameState();
+  const roadTarget = ROAD_PATH.waypoints[3]; // (278, 472)
+
+  // Move hero to road spot
+  const moved = commandHeroMove(state, roadTarget.x, roadTarget.y);
+  assert.ok(moved);
+  for (let i = 0; i < 240; i++) stepSimulation(state, 0.05);
+  assert.ok(Math.hypot(state.hero.x - roadTarget.x, state.hero.y - roadTarget.y) < 10);
+
+  // Drop reinforcements right next to hero -> must be inspired by Valor Aura
+  castReinforcements(state, roadTarget.x, roadTarget.y);
+  assert.ok(state.soldiers.length === 2);
+  assert.equal(isSoldierInspiredByHero(state, state.soldiers[0]), true);
+
+  // Spawn an Armored Knight right next to hero; verify hero intercepts & cleaves with magic damage
+  const knight = spawnEnemy(state, 'knight');
+  const near = closestPointOnPath(ROAD_PATH, roadTarget.x, roadTarget.y);
+  knight.pathDistance = near.distance;
+  knight.x = roadTarget.x + 8;
+  knight.y = roadTarget.y;
+  state.hero.cleaveCooldown = 0;
+  state.hero.xp = state.hero.xpToNext - 10;
+
+  stepSimulation(state, 0.05);
+  stepSimulation(state, 0.05);
+  assert.equal(knight.engagedByHero, true, 'Hero should engage and stall the knight');
+  assert.ok(knight.hp < knight.maxHp, 'Hero Radiant Cleave should damage armored knight');
+  assert.ok(state.hero.level >= 2, 'Hero should level up upon reaching XP threshold');
 });

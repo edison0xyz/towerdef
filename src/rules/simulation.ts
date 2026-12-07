@@ -1,6 +1,17 @@
 import {
   BUILD_PLOTS,
   ENEMY_DEFS,
+  GAME_HEIGHT,
+  GAME_WIDTH,
+  HERO_AURA_DAMAGE_MULT,
+  HERO_AURA_RADIUS,
+  HERO_CLEAVE_COOLDOWN,
+  HERO_CLEAVE_RADIUS,
+  HERO_INTERCEPT_RADIUS,
+  HERO_LEVEL_STATS,
+  HERO_MOVE_SPEED,
+  HERO_RESPAWN_SECONDS,
+  HERO_SPAWN_POS,
   METEOR_COOLDOWN,
   METEOR_DAMAGE,
   METEOR_FALL_DURATION,
@@ -21,6 +32,7 @@ import type {
   EnemyEntity,
   EnemyType,
   GameState,
+  HeroEntity,
   SoldierEntity,
   TowerEntity,
   TowerType,
@@ -34,6 +46,43 @@ const SOLDIER_INTERCEPT_RADIUS = 58;
 const MELEE_ENGAGE_DISTANCE = 20;
 const SOLDIER_REGEN_DELAY = 3.5;
 const SOLDIER_REGEN_RATE = 0.14; // 14% max HP per sec out of combat
+
+function createInitialHero(id: number): HeroEntity {
+  const lv1 = HERO_LEVEL_STATS[0];
+  return {
+    id,
+    name: 'Sir Gerald',
+    x: HERO_SPAWN_POS.x,
+    y: HERO_SPAWN_POS.y,
+    rallyX: HERO_SPAWN_POS.x,
+    rallyY: HERO_SPAWN_POS.y,
+    hp: lv1.maxHp,
+    maxHp: lv1.maxHp,
+    damage: lv1.damage,
+    armor: lv1.armor,
+    attackRate: 1.25,
+    attackCooldown: 0,
+    cleaveCooldown: 1.5,
+    cleaveMaxCooldown: HERO_CLEAVE_COOLDOWN,
+    cleaveDamage: lv1.cleaveDamage,
+    cleaveRadius: HERO_CLEAVE_RADIUS,
+    auraRadius: HERO_AURA_RADIUS,
+    level: 1,
+    maxLevel: HERO_LEVEL_STATS.length,
+    xp: 0,
+    xpToNext: lv1.xpToNext,
+    alive: true,
+    respawnTimer: 0,
+    maxRespawn: HERO_RESPAWN_SECONDS,
+    engagedEnemyId: null,
+    facing: -1,
+    hurtFlash: 0,
+    attackAnim: 0,
+    cleaveAnim: 0,
+    walkPhase: 0,
+    regenDelay: 0,
+  };
+}
 
 export function createGameState(): GameState {
   return {
@@ -54,9 +103,10 @@ export function createGameState(): GameState {
     canCallNextWave: true,
     spawnQueue: [],
     elapsedTime: 0,
-    nextEntityId: 1,
+    nextEntityId: 2,
     towers: [],
     soldiers: [],
+    hero: createInitialHero(1),
     enemies: [],
     projectiles: [],
     pendingMeteors: [],
@@ -185,6 +235,8 @@ export function buildTower(state: GameState, plotId: string, type: TowerType): T
     y: plot.y,
     totalInvested: cost,
     cooldown: 0.15,
+    maxCooldown: def.levels[0].fireRate > 0 ? 1 / def.levels[0].fireRate : 1,
+    fireAnim: 0,
     aimAngle: 0,
     rallyPoint,
     soldierIds: [],
@@ -302,6 +354,24 @@ export function setBarracksRallyPoint(state: GameState, towerId: number, targetX
   updateBarracksFormation(state, tower);
   state.events.push({ type: 'rally_set', towerId: tower.id, x: clamped.x, y: clamped.y });
   return clamped;
+}
+
+export function commandHeroMove(state: GameState, targetX: number, targetY: number): Vec2 | null {
+  if (state.status !== 'playing' || !state.hero.alive) return null;
+  const clampedX = Math.max(76, Math.min(GAME_WIDTH - 92, targetX));
+  const clampedY = Math.max(80, Math.min(GAME_HEIGHT - 56, targetY));
+
+  releaseHeroEngagement(state);
+  state.hero.rallyX = clampedX;
+  state.hero.rallyY = clampedY;
+  state.events.push({ type: 'hero_moved', x: clampedX, y: clampedY });
+  return { x: clampedX, y: clampedY };
+}
+
+export function isSoldierInspiredByHero(state: GameState, soldier: SoldierEntity): boolean {
+  const h = state.hero;
+  if (!h.alive) return false;
+  return Math.hypot(soldier.x - h.x, soldier.y - h.y) <= h.auraRadius;
 }
 
 export function castReinforcements(state: GameState, clickX: number, clickY: number): boolean {
@@ -440,6 +510,7 @@ export function spawnEnemy(state: GameState, type: EnemyType): EnemyEntity {
     livesCost: def.livesCost,
     radius: def.radius,
     engagedBySoldierId: null,
+    engagedByHero: false,
     facing: start.dx >= 0 ? 1 : -1,
     hurtFlash: 0,
     attackAnim: 0,
@@ -460,6 +531,15 @@ function releaseSoldierEngagement(state: GameState, soldier: SoldierEntity): voi
   }
 }
 
+function releaseHeroEngagement(state: GameState): void {
+  const h = state.hero;
+  if (h.engagedEnemyId !== null) {
+    const enemy = state.enemies.find((e) => e.id === h.engagedEnemyId);
+    if (enemy) enemy.engagedByHero = false;
+    h.engagedEnemyId = null;
+  }
+}
+
 function releaseEnemyEngagement(state: GameState, enemy: EnemyEntity): void {
   if (enemy.engagedBySoldierId !== null) {
     const soldier = state.soldiers.find((s) => s.id === enemy.engagedBySoldierId);
@@ -467,6 +547,46 @@ function releaseEnemyEngagement(state: GameState, enemy: EnemyEntity): void {
       soldier.engagedEnemyId = null;
     }
     enemy.engagedBySoldierId = null;
+  }
+  if (enemy.engagedByHero) {
+    if (state.hero.engagedEnemyId === enemy.id) {
+      state.hero.engagedEnemyId = null;
+    }
+    enemy.engagedByHero = false;
+  }
+}
+
+function awardHeroXp(state: GameState, amount: number): void {
+  const h = state.hero;
+  if (!h.alive || h.level >= h.maxLevel) return;
+  h.xp += amount;
+  while (h.level < h.maxLevel && h.xp >= h.xpToNext) {
+    h.xp -= h.xpToNext;
+    h.level += 1;
+    const stats = HERO_LEVEL_STATS[h.level - 1];
+    h.maxHp = stats.maxHp;
+    h.hp = stats.maxHp;
+    h.damage = stats.damage;
+    h.armor = stats.armor;
+    h.cleaveDamage = stats.cleaveDamage;
+    h.xpToNext = stats.xpToNext;
+    state.events.push({ type: 'hero_leveled_up', level: h.level, x: h.x, y: h.y });
+  }
+}
+
+function damageHero(state: GameState, rawDamage: number): void {
+  const h = state.hero;
+  if (!h.alive) return;
+  const reduced = Math.max(1, Math.round(rawDamage * (1 - h.armor)));
+  h.hp -= reduced;
+  h.hurtFlash = 0.14;
+  h.regenDelay = 2.8;
+  if (h.hp <= 0) {
+    h.hp = 0;
+    h.alive = false;
+    h.respawnTimer = h.maxRespawn;
+    releaseHeroEngagement(state);
+    state.events.push({ type: 'hero_died', x: h.x, y: h.y });
   }
 }
 
@@ -628,12 +748,15 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
 
     tower.cooldown = Math.max(0, tower.cooldown - dt);
+    tower.fireAnim = Math.max(0, tower.fireAnim - dt * 3.0);
     if (tower.cooldown > 0) continue;
 
     const target = selectFirstTarget(state.enemies, tower.x, tower.y, stats.range);
     if (!target) continue;
 
-    tower.cooldown = 1 / stats.fireRate;
+    tower.maxCooldown = 1 / stats.fireRate;
+    tower.cooldown = tower.maxCooldown;
+    tower.fireAnim = 1.0;
     tower.aimAngle = Math.atan2(target.y - tower.y, target.x - tower.x);
 
     const kind = tower.type === 'archer' ? 'arrow' : tower.type === 'mage' ? 'magic' : 'shell';
@@ -645,7 +768,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     // Lead slightly for artillery shells against unengaged moving enemies
     let aimX = target.x;
     let aimY = target.y;
-    if (kind === 'shell' && target.engagedBySoldierId === null) {
+    if (kind === 'shell' && target.engagedBySoldierId === null && !target.engagedByHero) {
       const leadDist = Math.min(ROAD_PATH.totalLength, target.pathDistance + target.speed * flightDuration * 0.65);
       const leadPt = samplePath(ROAD_PATH, leadDist);
       aimX = leadPt.x;
@@ -757,7 +880,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       // Search for nearest unengaged enemy near rally point (prefer furthest along path)
       let candidate: EnemyEntity | undefined;
       for (const e of state.enemies) {
-        if (e.hp <= 0 || e.engagedBySoldierId !== null) continue;
+        if (e.hp <= 0 || e.engagedBySoldierId !== null || e.engagedByHero) continue;
         const dFromRally = Math.hypot(e.x - s.rallyX, e.y - s.rallyY);
         if (dFromRally <= SOLDIER_INTERCEPT_RADIUS) {
           if (!candidate || e.pathDistance > candidate.pathDistance) {
@@ -804,7 +927,8 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         if (s.attackCooldown <= 0) {
           s.attackCooldown = 1 / s.attackRate;
           s.attackAnim = 0.18;
-          damageEnemy(state, enemy, s.damage, 'physical');
+          const boostedDmg = isSoldierInspiredByHero(state, s) ? s.damage * HERO_AURA_DAMAGE_MULT : s.damage;
+          damageEnemy(state, enemy, boostedDmg, 'physical');
           state.events.push({ type: 'melee_clash', x: (s.x + enemy.x) * 0.5, y: (s.y + enemy.y) * 0.5 });
         }
       }
@@ -826,6 +950,9 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
   }
 
+  // 6b. Hero movement, interception, melee, Radiant Cleave AoE & respawn
+  stepHero(state, dt);
+
   // 7. Enemies movement, boss regen, melee retaliation & leaks
   for (let i = state.enemies.length - 1; i >= 0; i--) {
     const e = state.enemies[i];
@@ -845,24 +972,33 @@ export function stepSimulation(state: GameState, rawDt: number): void {
 
     const blocker =
       e.engagedBySoldierId !== null ? state.soldiers.find((s) => s.id === e.engagedBySoldierId && s.hp > 0) : undefined;
+    const heroBlocking = e.engagedByHero && state.hero.alive && state.hero.engagedEnemyId === e.id;
 
-    if (blocker) {
-      e.facing = blocker.x >= e.x ? 1 : -1;
-      const distToBlocker = Math.hypot(blocker.x - e.x, blocker.y - e.y);
-      if (distToBlocker <= e.radius + MELEE_ENGAGE_DISTANCE + 8) {
+    if (heroBlocking || blocker) {
+      const targetX = heroBlocking ? state.hero.x : blocker!.x;
+      const targetY = heroBlocking ? state.hero.y : blocker!.y;
+      e.facing = targetX >= e.x ? 1 : -1;
+      const distToBlocker = Math.hypot(targetX - e.x, targetY - e.y);
+      if (distToBlocker <= e.radius + MELEE_ENGAGE_DISTANCE + 10) {
         if (e.attackCooldown <= 0) {
           e.attackCooldown = 1 / e.meleeRate;
           e.attackAnim = 0.22;
           if (def.slamSplashRadius) {
-            // Forest Troll heavy slam hits all nearby soldiers!
+            // Forest Troll heavy slam hits all nearby soldiers AND the Hero!
             for (const s of state.soldiers) {
               if (s.hp <= 0) continue;
               if (Math.hypot(s.x - e.x, s.y - e.y) <= def.slamSplashRadius) {
                 damageSoldier(state, s, e.meleeDamage);
               }
             }
+            if (state.hero.alive && Math.hypot(state.hero.x - e.x, state.hero.y - e.y) <= def.slamSplashRadius) {
+              damageHero(state, e.meleeDamage);
+            }
             state.events.push({ type: 'melee_clash', x: e.x, y: e.y, heavy: true });
-          } else {
+          } else if (heroBlocking) {
+            damageHero(state, e.meleeDamage);
+            state.events.push({ type: 'melee_clash', x: (e.x + state.hero.x) * 0.5, y: (e.y + state.hero.y) * 0.5 });
+          } else if (blocker) {
             damageSoldier(state, blocker, e.meleeDamage);
             state.events.push({ type: 'melee_clash', x: (e.x + blocker.x) * 0.5, y: (e.y + blocker.y) * 0.5 });
           }
@@ -872,6 +1008,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       continue;
     } else {
       e.engagedBySoldierId = null;
+      e.engagedByHero = false;
     }
 
     // Advance along road with exact distance carryover around corners
@@ -928,6 +1065,137 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       const stars = computeStars(state.lives);
       state.score += state.lives * 120 + state.gold * 2;
       state.events.push({ type: 'game_ended', status: 'victory', score: state.score, stars });
+    }
+  }
+}
+
+function stepHero(state: GameState, dt: number): void {
+  const h = state.hero;
+
+  if (!h.alive) {
+    h.respawnTimer -= dt;
+    if (h.respawnTimer <= 0) {
+      h.alive = true;
+      h.respawnTimer = 0;
+      h.hp = h.maxHp;
+      h.x = HERO_SPAWN_POS.x;
+      h.y = HERO_SPAWN_POS.y;
+      h.rallyX = HERO_SPAWN_POS.x;
+      h.rallyY = HERO_SPAWN_POS.y;
+      h.engagedEnemyId = null;
+      state.events.push({ type: 'hero_respawned', x: h.x, y: h.y });
+    }
+    return;
+  }
+
+  h.hurtFlash = Math.max(0, h.hurtFlash - dt);
+  h.attackAnim = Math.max(0, h.attackAnim - dt);
+  h.cleaveAnim = Math.max(0, h.cleaveAnim - dt);
+  h.attackCooldown = Math.max(0, h.attackCooldown - dt);
+  h.cleaveCooldown = Math.max(0, h.cleaveCooldown - dt);
+
+  const distToRally = Math.hypot(h.rallyX - h.x, h.rallyY - h.y);
+  // If actively marching to a distant commanded position, sprint there first
+  if (distToRally > 32 && h.engagedEnemyId === null) {
+    const move = Math.min(distToRally, HERO_MOVE_SPEED * dt);
+    const dx = h.rallyX - h.x;
+    const dy = h.rallyY - h.y;
+    h.x += (dx / distToRally) * move;
+    h.y += (dy / distToRally) * move;
+    h.facing = dx >= 0 ? 1 : -1;
+    h.walkPhase += dt * 11;
+    h.regenDelay = Math.max(0, h.regenDelay - dt);
+    if (h.regenDelay <= 0 && h.hp < h.maxHp) {
+      h.hp = Math.min(h.maxHp, h.hp + h.maxHp * 0.16 * dt);
+    }
+    return;
+  }
+
+  // Verify or acquire melee engagement near Hero's rally position
+  let enemy = h.engagedEnemyId !== null ? state.enemies.find((e) => e.id === h.engagedEnemyId && e.hp > 0) : undefined;
+  if (!enemy) {
+    h.engagedEnemyId = null;
+    let candidate: EnemyEntity | undefined;
+    for (const e of state.enemies) {
+      if (e.hp <= 0 || e.engagedByHero) continue;
+      const d = Math.hypot(e.x - h.rallyX, e.y - h.rallyY);
+      if (d <= HERO_INTERCEPT_RADIUS) {
+        // Prioritize unengaged enemies or bosses, furthest along the road
+        const candUnengaged = candidate && candidate.engagedBySoldierId === null;
+        const thisUnengaged = e.engagedBySoldierId === null;
+        if (
+          !candidate ||
+          (thisUnengaged && !candUnengaged) ||
+          (thisUnengaged === candUnengaged && e.pathDistance > candidate.pathDistance)
+        ) {
+          candidate = e;
+        }
+      }
+    }
+    if (candidate) {
+      h.engagedEnemyId = candidate.id;
+      candidate.engagedByHero = true;
+      enemy = candidate;
+    }
+  }
+
+  if (enemy) {
+    const standOffsetX = h.x <= enemy.x ? -(enemy.radius + 12) : enemy.radius + 12;
+    const desiredX = enemy.x + standOffsetX;
+    const desiredY = enemy.y;
+    const dx = desiredX - h.x;
+    const dy = desiredY - h.y;
+    const dist = Math.hypot(dx, dy);
+    h.facing = enemy.x >= h.x ? 1 : -1;
+
+    if (dist > 6) {
+      const move = Math.min(dist, HERO_MOVE_SPEED * dt);
+      h.x += (dx / dist) * move;
+      h.y += (dy / dist) * move;
+      h.walkPhase += dt * 10;
+    }
+
+    if (Math.hypot(enemy.x - h.x, enemy.y - h.y) <= enemy.radius + MELEE_ENGAGE_DISTANCE + 4) {
+      // Automatic Radiant Cleave AoE (magic/holy damage ignoring armor!) when ready
+      if (h.cleaveCooldown <= 0) {
+        h.cleaveCooldown = h.cleaveMaxCooldown;
+        h.cleaveAnim = 0.35;
+        h.attackCooldown = 1 / h.attackRate;
+        state.events.push({ type: 'hero_cleave', x: h.x, y: h.y, radius: h.cleaveRadius });
+        let hits = 0;
+        for (const other of state.enemies) {
+          if (other.hp <= 0) continue;
+          if (Math.hypot(other.x - h.x, other.y - h.y) <= h.cleaveRadius + other.radius) {
+            const wasAlive = other.hp > 0;
+            damageEnemy(state, other, h.cleaveDamage, 'magic');
+            hits += 1;
+            if (wasAlive && other.hp <= 0) awardHeroXp(state, other.bounty * 3);
+          }
+        }
+        awardHeroXp(state, 12 + hits * 8);
+      } else if (h.attackCooldown <= 0) {
+        h.attackCooldown = 1 / h.attackRate;
+        h.attackAnim = 0.2;
+        const wasAlive = enemy.hp > 0;
+        damageEnemy(state, enemy, h.damage, 'physical');
+        awardHeroXp(state, wasAlive && enemy.hp <= 0 ? enemy.bounty * 3 + 10 : 8);
+        state.events.push({ type: 'melee_clash', x: (h.x + enemy.x) * 0.5, y: (h.y + enemy.y) * 0.5 });
+      }
+    }
+  } else {
+    // Settle back on rally point & regenerate
+    if (distToRally > 2) {
+      const dx = h.rallyX - h.x;
+      const dy = h.rallyY - h.y;
+      const move = Math.min(distToRally, HERO_MOVE_SPEED * dt);
+      h.x += (dx / distToRally) * move;
+      h.y += (dy / distToRally) * move;
+      h.facing = dx >= 0 ? 1 : -1;
+      h.walkPhase += dt * 10;
+    }
+    h.regenDelay = Math.max(0, h.regenDelay - dt);
+    if (h.regenDelay <= 0 && h.hp < h.maxHp) {
+      h.hp = Math.min(h.maxHp, h.hp + h.maxHp * 0.16 * dt);
     }
   }
 }

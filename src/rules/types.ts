@@ -81,11 +81,47 @@ export interface TowerEntity {
   y: number;
   totalInvested: number;
   cooldown: number;
+  maxCooldown: number;
+  fireAnim: number; // 0..1 recoil/release decay
   aimAngle: number;
   // Barracks-specific
   rallyPoint: Vec2 | null;
   soldierIds: number[];
   respawnTimers: number[];
+}
+
+export interface HeroEntity {
+  id: number;
+  name: string;
+  x: number;
+  y: number;
+  rallyX: number;
+  rallyY: number;
+  hp: number;
+  maxHp: number;
+  damage: number;
+  armor: number;
+  attackRate: number;
+  attackCooldown: number;
+  cleaveCooldown: number;
+  cleaveMaxCooldown: number;
+  cleaveDamage: number;
+  cleaveRadius: number;
+  auraRadius: number;
+  level: number;
+  maxLevel: number;
+  xp: number;
+  xpToNext: number;
+  alive: boolean;
+  respawnTimer: number;
+  maxRespawn: number;
+  engagedEnemyId: number | null;
+  facing: number;
+  hurtFlash: number;
+  attackAnim: number;
+  cleaveAnim: number;
+  walkPhase: number;
+  regenDelay: number;
 }
 
 export interface SoldierEntity {
@@ -130,6 +166,7 @@ export interface EnemyEntity {
   livesCost: number;
   radius: number;
   engagedBySoldierId: number | null;
+  engagedByHero: boolean;
   facing: number;
   hurtFlash: number;
   attackAnim: number;
@@ -192,6 +229,11 @@ export type GameEvent =
   | { type: 'enemy_leaked'; x: number; y: number; enemyType: EnemyType; livesLost: number }
   | { type: 'soldier_spawned'; x: number; y: number; isTemporary: boolean }
   | { type: 'soldier_died'; x: number; y: number }
+  | { type: 'hero_moved'; x: number; y: number }
+  | { type: 'hero_cleave'; x: number; y: number; radius: number }
+  | { type: 'hero_leveled_up'; level: number; x: number; y: number }
+  | { type: 'hero_died'; x: number; y: number }
+  | { type: 'hero_respawned'; x: number; y: number }
   | { type: 'wave_started'; wave: number; earlyBonusGold: number }
   | { type: 'wave_cleared'; wave: number; bonusGold: number }
   | { type: 'spell_cast'; spell: SpellType; x: number; y: number }
@@ -218,6 +260,7 @@ export interface GameState {
   nextEntityId: number;
   towers: TowerEntity[];
   soldiers: SoldierEntity[];
+  hero: HeroEntity;
   enemies: EnemyEntity[];
   projectiles: ProjectileEntity[];
   pendingMeteors: PendingMeteor[];
