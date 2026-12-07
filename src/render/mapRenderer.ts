@@ -3,6 +3,7 @@ import { GAME_HEIGHT, GAME_WIDTH, ROAD_WIDTH } from '../rules/config.ts';
 import { getMapDef, getMapLanes } from '../rules/maps.ts';
 import { closestPointOnAnyLane, samplePath, smoothCatmullRom, type RoadPath } from '../rules/path.ts';
 import type { BiomeType, MapId, Vec2 } from '../rules/types.ts';
+import { RENDER_DPR } from '../ui/typography.ts';
 
 function seededRandom(seed: number): () => number {
   let s = seed >>> 0;
@@ -159,9 +160,14 @@ function buildPainterlyTerrainCanvas(scene: Phaser.Scene, mapId: MapId): Phaser.
   if (scene.textures.exists(texKey)) {
     scene.textures.remove(texKey);
   }
-  const tex = scene.textures.createCanvas(texKey, GAME_WIDTH, GAME_HEIGHT);
+  const tex = scene.textures.createCanvas(
+    texKey,
+    Math.round(GAME_WIDTH * RENDER_DPR),
+    Math.round(GAME_HEIGHT * RENDER_DPR),
+  );
   if (!tex) throw new Error('Failed to create terrain canvas');
   const ctx = tex.getContext();
+  ctx.scale(RENDER_DPR, RENDER_DPR);
   const rand = seededRandom(mapDef.stageNumber * 31337 + 71);
 
   // 1. Biome gradient base
@@ -323,7 +329,11 @@ function buildPainterlyTerrainCanvas(scene: Phaser.Scene, mapId: MapId): Phaser.
   ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
 
   tex.refresh();
-  return scene.add.image(0, 0, texKey).setOrigin(0, 0).setDepth(0);
+  return scene.add
+    .image(0, 0, texKey)
+    .setOrigin(0, 0)
+    .setDisplaySize(GAME_WIDTH, GAME_HEIGHT)
+    .setDepth(0);
 }
 
 function drawRoadDetails(

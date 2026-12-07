@@ -33,6 +33,7 @@ import { preloadGameSprites, SpriteManager } from '../render/spriteManager.ts';
 import { EffectsManager } from '../render/effectsManager.ts';
 import { soundEngine } from '../audio/soundEngine.ts';
 import { loadProgress, recordRunResult, saveSelection } from '../rules/storage.ts';
+import { setupRetinaCamera } from '../ui/typography.ts';
 
 export type InteractionMode =
   | { kind: 'idle' }
@@ -77,6 +78,7 @@ export class BattleScene extends Phaser.Scene {
   }
 
   create(): void {
+    setupRetinaCamera(this);
     this.mapLayers = drawBattlefieldMap(this, this.state.mapId);
 
     this.rangeGraphics = this.add.graphics().setDepth(6);

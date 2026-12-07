@@ -13,6 +13,7 @@ import { getSellRefund, getUpgradeCost } from '../rules/simulation.ts';
 import { loadProgress } from '../rules/storage.ts';
 import type { DifficultyId, GameState, MapId, SpellType, TowerEntity, TowerType } from '../rules/types.ts';
 import type { BattleScene } from './BattleScene.ts';
+import { FONT_DISPLAY, FONT_UI, setupRetinaCamera, TEXT_RESOLUTION } from '../ui/typography.ts';
 
 export class HudScene extends Phaser.Scene {
   private battle!: BattleScene;
@@ -72,6 +73,7 @@ export class HudScene extends Phaser.Scene {
   }
 
   create(): void {
+    setupRetinaCamera(this);
     this.battle = this.scene.get('battle') as BattleScene;
     this.isMuted = loadProgress().muted;
     this.lastGold = -1;
@@ -191,7 +193,8 @@ export class HudScene extends Phaser.Scene {
     this.topBarGraphics.fillCircle(304.5, 26.5, 3);
 
     const labelStyle: Phaser.Types.GameObjects.Text.TextStyle = {
-      fontFamily: 'system-ui, -apple-system, sans-serif',
+      fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
       fontSize: '18px',
       fontStyle: 'bold',
       color: '#f5efe0',
@@ -255,7 +258,8 @@ export class HudScene extends Phaser.Scene {
 
     const txt = this.add
       .text(x, 27, label, {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
         fontSize: '15px',
         fontStyle: 'bold',
         color: '#f4efe1',
@@ -278,18 +282,20 @@ export class HudScene extends Phaser.Scene {
     this.bossBarContainer = this.add.container(GAME_WIDTH / 2, 76).setDepth(95).setVisible(false);
     this.bossBarGraphics = this.add.graphics();
     const title = this.add
-      .text(0, -14, '☠ FOREST TROLL BOSS ☠', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '13px',
-        fontStyle: 'bold',
+      .text(0, -14, 'FOREST TROLL BOSS', {
+        fontFamily: FONT_DISPLAY,
+        fontSize: '14px',
+        fontStyle: '800',
         color: '#ffdf78',
         stroke: '#161110',
-        strokeThickness: 3,
+        strokeThickness: 3.5,
+        resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
     this.bossHpText = this.add
       .text(0, 4, '', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
         fontSize: '12px',
         fontStyle: 'bold',
         color: '#ffffff',
@@ -328,7 +334,8 @@ export class HudScene extends Phaser.Scene {
     const makeSpellZone = (x: number, y: number, spell: SpellType, label: string, hotkey: string) => {
       this.add
         .text(x, y + 38, `${label} [${hotkey}]`, {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
           fontSize: '12px',
           fontStyle: 'bold',
           color: '#f5efe0',
@@ -340,7 +347,8 @@ export class HudScene extends Phaser.Scene {
 
       const cdText = this.add
         .text(x, y, '', {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
           fontSize: '20px',
           fontStyle: 'bold',
           color: '#ffffff',
@@ -369,7 +377,8 @@ export class HudScene extends Phaser.Scene {
     const hy = 654;
     this.add
       .text(hx, hy + 38, 'Sir Gerald [H]', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
         fontSize: '12px',
         fontStyle: 'bold',
         color: '#ffe478',
@@ -381,7 +390,8 @@ export class HudScene extends Phaser.Scene {
 
     this.heroLevelText = this.add
       .text(hx + 22, hy - 22, 'Lv1', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
         fontSize: '10px',
         fontStyle: 'bold',
         color: '#19140a',
@@ -393,7 +403,8 @@ export class HudScene extends Phaser.Scene {
 
     this.heroCdText = this.add
       .text(hx, hy, '', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
         fontSize: '20px',
         fontStyle: 'bold',
         color: '#ffffff',
@@ -417,7 +428,8 @@ export class HudScene extends Phaser.Scene {
 
     this.modeHintText = this.add
       .text(GAME_WIDTH / 2, GAME_HEIGHT - 22, '', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
         fontSize: '15px',
         fontStyle: 'bold',
         color: '#ffe478',
@@ -555,7 +567,8 @@ export class HudScene extends Phaser.Scene {
       const gfx = this.add.graphics();
       const label = this.add
         .text(0, -34, idx === 0 ? 'CALL WAVE 1' : 'LANE 2', {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
           fontSize: '12px',
           fontStyle: 'bold',
           color: '#ffe478',
@@ -588,7 +601,8 @@ export class HudScene extends Phaser.Scene {
     this.skullTooltipBg = this.add.graphics();
     this.skullTooltipText = this.add
       .text(0, 0, '', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
         fontSize: '13px',
         color: '#f5efe0',
         lineSpacing: 3,
@@ -679,7 +693,8 @@ export class HudScene extends Phaser.Scene {
     this.radialTooltipBg = this.add.graphics();
     this.radialTooltipText = this.add
       .text(0, 0, '', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
         fontSize: '13px',
         fontStyle: 'bold',
         color: '#f5efe0',
@@ -771,7 +786,8 @@ export class HudScene extends Phaser.Scene {
 
       const costTxt = this.add
         .text(bx, by + 23, `${cost}g`, {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
           fontSize: '11px',
           fontStyle: 'bold',
           color: affordable ? '#ffd84d' : '#ff7b7b',
@@ -780,7 +796,8 @@ export class HudScene extends Phaser.Scene {
 
       const nameTxt = this.add
         .text(bx, by - 36, def.shortName, {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
           fontSize: '11px',
           fontStyle: 'bold',
           color: '#f5efe0',
@@ -830,7 +847,8 @@ export class HudScene extends Phaser.Scene {
     // Header badge
     const header = this.add
       .text(cx, cy - 104, `${def.name} Lv.${tower.level}`, {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
         fontSize: '13px',
         fontStyle: 'bold',
         color: '#ffe478',
@@ -872,7 +890,8 @@ export class HudScene extends Phaser.Scene {
 
       const label = this.add
         .text(bx, by + 20, isMax ? 'MAX' : `${upgradeCost}g`, {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
           fontSize: '11px',
           fontStyle: 'bold',
           color: isMax ? '#ffd84d' : affordable ? '#8cf59a' : '#ff7b7b',
@@ -930,7 +949,8 @@ export class HudScene extends Phaser.Scene {
 
       const label = this.add
         .text(bx, by + 20, `Sell +${sellRefund}g`, {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
           fontSize: '11px',
           fontStyle: 'bold',
           color: '#ffd84d',
@@ -986,7 +1006,8 @@ export class HudScene extends Phaser.Scene {
 
       const label = this.add
         .text(bx, by + 20, modeNames[tower.targeting], {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
           fontSize: '11px',
           fontStyle: 'bold',
           color: '#bae6fd',
@@ -1029,15 +1050,17 @@ export class HudScene extends Phaser.Scene {
 
     const title = this.add
       .text(0, -14, 'PAUSED', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontFamily: FONT_DISPLAY,
         fontSize: '30px',
-        fontStyle: 'bold',
+        fontStyle: '800',
         color: '#ffe478',
+        resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
     const sub = this.add
       .text(0, 24, 'Press P or click Resume to continue', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
         fontSize: '14px',
         color: '#d2dbe3',
       })
@@ -1053,7 +1076,8 @@ export class HudScene extends Phaser.Scene {
         GAME_HEIGHT - 24,
         'Click stone plots to build  •  Press [H] or click Sir Gerald to command your Hero  •  Click the Skull (or Space) for Wave 1!',
         {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
           fontSize: '13px',
           fontStyle: 'bold',
           color: '#f7efd8',
@@ -1097,10 +1121,13 @@ export class HudScene extends Phaser.Scene {
 
     const title = this.add
       .text(0, -196, 'CAMPAIGN STAGE & DIFFICULTY', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '24px',
-        fontStyle: 'bold',
+        fontFamily: FONT_DISPLAY,
+        fontSize: '25px',
+        fontStyle: '800',
         color: '#ffe478',
+        stroke: '#120e08',
+        strokeThickness: 3,
+        resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
 
@@ -1133,27 +1160,30 @@ export class HudScene extends Phaser.Scene {
 
       const stageBadge = this.add
         .text(cx, cy - 58, `STAGE ${m.stageNumber}`, {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-          fontSize: '13px',
-          fontStyle: 'bold',
+          fontFamily: FONT_DISPLAY,
+          fontSize: '15px',
+          fontStyle: '800',
           color: '#ffffff',
           stroke: '#141414',
-          strokeThickness: 3,
+          strokeThickness: 3.5,
+          resolution: TEXT_RESOLUTION,
         })
         .setOrigin(0.5);
 
       const mapName = this.add
         .text(cx, cy - 10, m.name, {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontFamily: FONT_DISPLAY,
           fontSize: '17px',
-          fontStyle: 'bold',
-          color: '#f5efe0',
+          fontStyle: '700',
+          color: '#f7f1e1',
+          resolution: TEXT_RESOLUTION,
         })
         .setOrigin(0.5);
 
       const sub = this.add
         .text(cx, cy + 16, m.subtitle, {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
           fontSize: '12px',
           color: '#b8c4d0',
           align: 'center',
@@ -1165,7 +1195,8 @@ export class HudScene extends Phaser.Scene {
       const recStr = rec.bestScore > 0 ? `Best W${rec.bestWave} • ${rec.bestScore}` : 'Not cleared yet';
       const recTxt = this.add
         .text(cx, cy + 62, `${starsStr}\n${recStr}`, {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
           fontSize: '13px',
           fontStyle: 'bold',
           color: rec.bestStars > 0 ? '#ffd24c' : '#8d99a6',
@@ -1187,10 +1218,11 @@ export class HudScene extends Phaser.Scene {
     // Difficulty selector pills
     const diffHeader = this.add
       .text(0, 62, 'SELECT DIFFICULTY', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '13px',
-        fontStyle: 'bold',
-        color: '#b8c4d0',
+        fontFamily: FONT_DISPLAY,
+        fontSize: '14px',
+        fontStyle: '700',
+        color: '#d4c59e',
+        resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
     this.mapSelectOverlay.add(diffHeader);
@@ -1211,7 +1243,8 @@ export class HudScene extends Phaser.Scene {
 
       const dTitle = this.add
         .text(cx, cy - 10, d.name, {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
           fontSize: '16px',
           fontStyle: 'bold',
           color: d.color,
@@ -1219,7 +1252,8 @@ export class HudScene extends Phaser.Scene {
         .setOrigin(0.5);
       const dSub = this.add
         .text(cx, cy + 12, d.description, {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
           fontSize: '11px',
           color: '#c9d3de',
         })
@@ -1243,11 +1277,14 @@ export class HudScene extends Phaser.Scene {
     launchG.lineStyle(2, 0x8ef29e, 1);
     launchG.strokeRoundedRect(-125, 160, 210, 48, 10);
     const launchTxt = this.add
-      .text(-20, 184, '⚔  Launch Battle', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '18px',
-        fontStyle: 'bold',
+      .text(-20, 184, 'LAUNCH BATTLE', {
+        fontFamily: FONT_DISPLAY,
+        fontSize: '17px',
+        fontStyle: '800',
         color: '#ffffff',
+        stroke: '#15381d',
+        strokeThickness: 3,
+        resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
     const launchZone = this.add.zone(-20, 184, 210, 48).setInteractive({ useHandCursor: true });
@@ -1265,7 +1302,8 @@ export class HudScene extends Phaser.Scene {
     closeG.strokeRoundedRect(102, 160, 110, 48, 10);
     const closeTxt = this.add
       .text(157, 184, 'Close', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
         fontSize: '16px',
         fontStyle: 'bold',
         color: '#e2e8f0',
@@ -1309,12 +1347,13 @@ export class HudScene extends Phaser.Scene {
 
     const title = this.add
       .text(0, -132, won ? 'VICTORY!' : 'CASTLE FALLEN', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontFamily: FONT_DISPLAY,
         fontSize: '36px',
-        fontStyle: 'bold',
+        fontStyle: '800',
         color: won ? '#ffe169' : '#ff6b6b',
         stroke: '#121212',
         strokeThickness: 4,
+        resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
 
@@ -1323,7 +1362,8 @@ export class HudScene extends Phaser.Scene {
       : `Defeated on Wave ${data.waveReached} / 8`;
     const sub = this.add
       .text(0, -84, starLine, {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
         fontSize: won ? '30px' : '18px',
         fontStyle: 'bold',
         color: won ? '#ffd24c' : '#e0c7c7',
@@ -1340,7 +1380,8 @@ export class HudScene extends Phaser.Scene {
 
     const statsTxt = this.add
       .text(0, 0, statsBody, {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
         fontSize: '16px',
         color: '#eef2f6',
         align: 'center',
@@ -1361,17 +1402,21 @@ export class HudScene extends Phaser.Scene {
     btnG.strokeRoundedRect(10, btnY - 22, 185, 44, 10);
 
     const btnTxt = this.add
-      .text(-102, btnY, '⚔  Play Again', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '18px',
-        fontStyle: 'bold',
+      .text(-102, btnY, 'PLAY AGAIN', {
+        fontFamily: FONT_DISPLAY,
+        fontSize: '16px',
+        fontStyle: '800',
         color: '#ffffff',
+        stroke: '#15381d',
+        strokeThickness: 3,
+        resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
 
     const mapTxt = this.add
       .text(102, btnY, 'Stages / Mode', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
         fontSize: '17px',
         fontStyle: 'bold',
         color: '#e0f2fe',

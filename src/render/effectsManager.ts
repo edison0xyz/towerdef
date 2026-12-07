@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import type { DamageType, EnemyType } from '../rules/types.ts';
+import { getCameraBaseScroll, uiTextStyle } from '../ui/typography.ts';
 
 interface Particle {
   x: number;
@@ -126,14 +127,18 @@ export class EffectsManager {
 
   spawnFloatingText(x: number, y: number, content: string, color: string, fontSize = 15, riseSpeed = 34): void {
     const txt = this.scene.add
-      .text(x, y, content, {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: `${fontSize}px`,
-        fontStyle: 'bold',
-        color,
-        stroke: '#161310',
-        strokeThickness: 3,
-      })
+      .text(
+        Math.round(x),
+        Math.round(y),
+        content,
+        uiTextStyle({
+          fontSize: `${fontSize}px`,
+          fontStyle: '700',
+          color,
+          stroke: '#161310',
+          strokeThickness: 3.5,
+        }),
+      )
       .setOrigin(0.5)
       .setDepth(45);
 
@@ -415,17 +420,18 @@ export class EffectsManager {
       else this.towerPopTimers.set(id, next);
     }
 
-    // 2. Update camera trauma shake in real time
+    // 2. Update camera trauma shake in real time (relative to HiDPI base scroll!)
     const cam = this.scene.cameras.main;
+    const base = getCameraBaseScroll();
     if (this.trauma > 0) {
       this.trauma = Math.max(0, this.trauma - 1.55 * realDt);
       this.shakeTime += realDt * 34;
       const shake = this.trauma * this.trauma;
       const ox = 11 * shake * Math.sin(this.shakeTime * 1.7);
       const oy = 8 * shake * Math.sin(this.shakeTime * 2.3);
-      cam.setScroll(ox, oy);
+      cam.setScroll(base.x + ox, base.y + oy);
       if (this.trauma <= 0) {
-        cam.setScroll(0, 0);
+        cam.setScroll(base.x, base.y);
       }
     }
 
