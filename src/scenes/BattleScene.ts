@@ -11,10 +11,12 @@ import {
   callNextWave,
   castMeteorStrike,
   castReinforcements,
+  commandHeroMove,
   createGameState,
   drainEvents,
   getTowerByPlot,
   getTowerStats,
+  isSoldierInspiredByHero,
   ROAD_PATH,
   sellTower,
   setBarracksRallyPoint,
@@ -23,10 +25,15 @@ import {
 } from '../rules/simulation.ts';
 import { closestPointOnPath } from '../rules/path.ts';
 import type { GameState, SpellType, TowerEntity, TowerType } from '../rules/types.ts';
-import { drawAnimatedMapAccents, drawBattlefieldMap } from '../render/mapRenderer.ts';
+import {
+  drawAnimatedMapAccents,
+  drawBattlefieldMap,
+  type MapAnimatedLayers,
+} from '../render/mapRenderer.ts';
 import {
   drawBuildPlot,
   drawEnemy,
+  drawHero,
   drawPendingMeteor,
   drawProjectile,
   drawRallyFlag,
@@ -42,6 +49,7 @@ export type InteractionMode =
   | { kind: 'plot_menu'; plotId: string }
   | { kind: 'tower_menu'; towerId: number }
   | { kind: 'rally_pick'; towerId: number }
+  | { kind: 'hero_move' }
   | { kind: 'spell_target'; spell: SpellType };
 
 export class BattleScene extends Phaser.Scene {
@@ -50,8 +58,8 @@ export class BattleScene extends Phaser.Scene {
   public hoveredPlotId: string | null = null;
   public previewRange: { x: number; y: number; radius: number; color: number } | null = null;
 
-  private caveEyes!: Phaser.GameObjects.Graphics;
-  private castleBanners!: Phaser.GameObjects.Graphics;
+  private mapLayers!: MapAnimatedLayers;
+  private castleDamageFlash = 0;
   private plotGraphics!: Phaser.GameObjects.Graphics;
   private rangeGraphics!: Phaser.GameObjects.Graphics;
   private entityGraphics!: Phaser.GameObjects.Graphics;
@@ -70,12 +78,11 @@ export class BattleScene extends Phaser.Scene {
     this.interactionMode = { kind: 'idle' };
     this.hoveredPlotId = null;
     this.previewRange = null;
+    this.castleDamageFlash = 0;
   }
 
   create(): void {
-    const mapLayers = drawBattlefieldMap(this);
-    this.caveEyes = mapLayers.caveEyes;
-    this.castleBanners = mapLayers.castleBanners;
+    this.mapLayers = drawBattlefieldMap(this);
 
     this.rangeGraphics = this.add.graphics().setDepth(6);
     this.plotGraphics = this.add.graphics().setDepth(8);
@@ -127,9 +134,19 @@ export class BattleScene extends Phaser.Scene {
       const x = pointer.worldX;
       const y = pointer.worldY;
 
-      // Ignore clicks inside the top HUD bar or bottom-left spell dock
+      // Ignore clicks inside the top HUD bar or bottom-left spell/hero dock
       if (y < 58) return;
-      if (x < 200 && y > 605) return;
+      if (x < 292 && y > 600) return;
+
+      if (this.interactionMode.kind === 'hero_move') {
+        const dest = commandHeroMove(this.state, x, y);
+        if (dest) {
+          this.effects.spawnBuildDust(dest.x, dest.y, 0xffe46b);
+          this.clearInteraction();
+          this.events.emit('ui-changed');
+        }
+        return;
+      }
 
       if (this.interactionMode.kind === 'rally_pick') {
         const res = setBarracksRallyPoint(this.state, this.interactionMode.towerId, x, y);
@@ -153,6 +170,12 @@ export class BattleScene extends Phaser.Scene {
         } else {
           this.effects.spawnFloatingText(x, y - 12, 'Click on the road!', '#ff857a', 14, 24);
         }
+        return;
+      }
+
+      // Check if clicking the Hero directly on the map
+      if (this.state.hero.alive && Math.hypot(this.state.hero.x - x, this.state.hero.y - y) <= 28) {
+        this.beginHeroMove();
         return;
       }
 
@@ -183,6 +206,8 @@ export class BattleScene extends Phaser.Scene {
     this.input.keyboard?.on('keydown-M', () => this.toggleMute());
     this.input.keyboard?.on('keydown-ONE', () => this.beginSpellTargeting('reinforcements'));
     this.input.keyboard?.on('keydown-TWO', () => this.beginSpellTargeting('meteor'));
+    this.input.keyboard?.on('keydown-THREE', () => this.beginHeroMove());
+    this.input.keyboard?.on('keydown-H', () => this.beginHeroMove());
   }
 
   private findPlotAt(x: number, y: number) {
@@ -250,6 +275,17 @@ export class BattleScene extends Phaser.Scene {
     this.events.emit('ui-changed');
   }
 
+  public beginHeroMove(): void {
+    if (this.state.status !== 'playing' || !this.state.hero.alive) return;
+    if (this.interactionMode.kind === 'hero_move') {
+      this.clearInteraction();
+      return;
+    }
+    this.interactionMode = { kind: 'hero_move' };
+    this.previewRange = null;
+    this.events.emit('ui-changed');
+  }
+
   public beginSpellTargeting(spell: SpellType): void {
     if (this.state.status !== 'playing') return;
     if (this.state.spells[spell].cooldownRemaining > 0) return;
@@ -305,6 +341,7 @@ export class BattleScene extends Phaser.Scene {
       this.events.emit('game-events', events);
     }
 
+    this.castleDamageFlash = Math.max(0, this.castleDamageFlash - realDt);
     this.effects.update(realDt);
     this.renderFrame(timeSec);
     this.events.emit('hud-tick', this.state);
@@ -328,7 +365,8 @@ export class BattleScene extends Phaser.Scene {
         break;
       case 'enemy_killed':
         this.effects.spawnGoldPopup(ev.x, ev.y, ev.bounty);
-        this.effects.spawnSparks(ev.x, ev.y, ev.enemyType === 'troll' ? 0x62d450 : 0xffd56b, ev.enemyType === 'troll' ? 24 : 7);
+        this.effects.spawnEnemyDeath(ev.x, ev.y, ev.enemyType);
+        this.effects.spawnSparks(ev.x, ev.y, ev.enemyType === 'troll' ? 0x62d450 : 0xffd56b, ev.enemyType === 'troll' ? 24 : 5);
         soundEngine.playCoinChime();
         if (ev.enemyType === 'troll') this.effects.addTrauma(0.65);
         break;
@@ -347,9 +385,27 @@ export class BattleScene extends Phaser.Scene {
         soundEngine.playCoinChime();
         break;
       case 'enemy_leaked':
+        this.castleDamageFlash = 0.48;
         this.effects.spawnFloatingText(ev.x - 24, ev.y - 20, `-${ev.livesLost} ❤`, '#ff5c5c', 18, 34);
         this.effects.addTrauma(0.45);
         soundEngine.playLeakAlarm();
+        break;
+      case 'hero_cleave':
+        this.effects.spawnHeroCleave(ev.x, ev.y, ev.radius);
+        soundEngine.playHeroCleave();
+        break;
+      case 'hero_leveled_up':
+        this.effects.spawnHeroLevelUp(ev.x, ev.y, ev.level);
+        soundEngine.playHeroLevelUp();
+        break;
+      case 'hero_died':
+        this.effects.spawnFloatingText(ev.x, ev.y - 22, 'Sir Gerald Fallen!', '#ff857a', 16, 28);
+        this.effects.spawnSparks(ev.x, ev.y, 0xffe066, 14);
+        break;
+      case 'hero_respawned':
+        this.effects.spawnBuildDust(ev.x, ev.y, 0xffe478);
+        this.effects.spawnFloatingText(ev.x, ev.y - 28, 'Sir Gerald Returns!', '#ffe478', 16, 28);
+        soundEngine.playReinforcements();
         break;
       case 'wave_started':
         soundEngine.playWaveHorn();
@@ -392,7 +448,13 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private renderFrame(timeSec: number): void {
-    drawAnimatedMapAccents(this.caveEyes, this.castleBanners, timeSec);
+    drawAnimatedMapAccents(
+      this.mapLayers,
+      timeSec,
+      this.state.lives,
+      this.state.maxLives,
+      this.castleDamageFlash,
+    );
 
     // 1. Range circles (hovered preview, selected tower, or rally radius)
     this.rangeGraphics.clear();
@@ -442,9 +504,18 @@ export class BattleScene extends Phaser.Scene {
     }
 
     for (const soldier of this.state.soldiers) {
+      const inspired = isSoldierInspiredByHero(this.state, soldier);
       items.push({
         sortY: soldier.y,
-        draw: () => drawSoldier(this.entityGraphics, soldier),
+        draw: () => drawSoldier(this.entityGraphics, soldier, inspired),
+      });
+    }
+
+    if (this.state.hero.alive) {
+      const heroSelected = this.interactionMode.kind === 'hero_move';
+      items.push({
+        sortY: this.state.hero.y,
+        draw: () => drawHero(this.entityGraphics, this.state.hero, timeSec, heroSelected),
       });
     }
 
@@ -483,7 +554,20 @@ export class BattleScene extends Phaser.Scene {
     const px = this.pointerWorld.x;
     const py = this.pointerWorld.y;
 
-    if (this.interactionMode.kind === 'rally_pick') {
+    if (this.interactionMode.kind === 'hero_move') {
+      const pulse = 18 + Math.sin(timeSec * 8) * 2.5;
+      this.reticleGraphics.lineStyle(2.5, 0xffe46b, 0.92);
+      this.reticleGraphics.strokeCircle(px, py, pulse);
+      this.reticleGraphics.fillStyle(0xffe46b, 0.16);
+      this.reticleGraphics.fillCircle(px, py, 24);
+      this.reticleGraphics.lineStyle(2.2, 0xfff0b2, 1);
+      this.reticleGraphics.beginPath();
+      this.reticleGraphics.moveTo(px, py + 4);
+      this.reticleGraphics.lineTo(px, py - 18);
+      this.reticleGraphics.strokePath();
+      this.reticleGraphics.fillStyle(0xc82c32, 1);
+      this.reticleGraphics.fillTriangle(px, py - 18, px + 14, py - 13, px, py - 8);
+    } else if (this.interactionMode.kind === 'rally_pick') {
       const targetTowerId = this.interactionMode.towerId;
       const tower: TowerEntity | undefined = this.state.towers.find((t) => t.id === targetTowerId);
       if (!tower) return;

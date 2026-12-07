@@ -12,6 +12,8 @@ type SfxKey =
   | 'wave'
   | 'reinforce'
   | 'leak'
+  | 'hero_cleave'
+  | 'hero_level'
   | 'victory'
   | 'defeat';
 
@@ -390,6 +392,60 @@ export class SoundEngine {
     gain.connect(this.uiBus);
     osc.start(now);
     osc.stop(now + 0.3);
+  }
+
+  public playHeroCleave(): void {
+    if (!this.canTrigger('hero_cleave', 150)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus) return;
+    const now = ctx.currentTime;
+
+    // Radiant holy slash sweep + bright chime
+    const osc = ctx.createOscillator();
+    const chime = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(760, now + 0.14);
+    chime.type = 'triangle';
+    chime.frequency.setValueAtTime(880, now);
+    chime.frequency.exponentialRampToValueAtTime(1320, now + 0.22);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1100;
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    chime.connect(gain);
+    gain.connect(this.sfxBus);
+    osc.start(now);
+    chime.start(now);
+    osc.stop(now + 0.3);
+    chime.stop(now + 0.3);
+  }
+
+  public playHeroLevelUp(): void {
+    if (!this.canTrigger('hero_level', 300)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.uiBus) return;
+    const now = ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, idx) => {
+      const t = now + idx * 0.065;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.2, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+      osc.connect(gain);
+      gain.connect(this.uiBus!);
+      osc.start(t);
+      osc.stop(t + 0.28);
+    });
   }
 
   public playVictory(): void {

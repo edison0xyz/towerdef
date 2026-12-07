@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import type {
   EnemyEntity,
+  HeroEntity,
   PendingMeteor,
   ProjectileEntity,
   SoldierEntity,
@@ -145,16 +146,67 @@ export function drawTower(
     g.fillTriangle(x, y - (48 + lv * 3) * s, x - 21 * s, y - 32 * s, x + 21 * s, y - 32 * s);
     g.lineStyle(1.5, 0x1e401d, 1);
     g.strokeTriangle(x, y - (48 + lv * 3) * s, x - 21 * s, y - 32 * s, x + 21 * s, y - 32 * s);
-    // Archer hood + bow aiming toward target
+
+    // Animated Archer arrow-draw frames!
+    // drawT goes 0 (just released) -> 1 (full draw right before firing)
+    const chargeRatio = tower.maxCooldown > 0 ? 1 - Math.min(1, tower.cooldown / tower.maxCooldown) : 1;
+    const drawT = tower.fireAnim > 0.25 ? 0 : Math.min(1, Math.max(0, (chargeRatio - 0.15) / 0.85));
+    const snapVibe = tower.fireAnim > 0 ? Math.sin(tower.fireAnim * Math.PI * 6) * tower.fireAnim * 2.5 : 0;
+
+    const ax = x;
+    const ay = y - 23 * s;
+    const cos = Math.cos(tower.aimAngle);
+    const sin = Math.sin(tower.aimAngle);
+    const px = -sin;
+    const py = cos;
+
+    // Archer hood & shoulders leaning slightly with draw
+    g.fillStyle(0x3a7330, 1);
+    g.fillCircle(ax - cos * drawT * 1.8, ay + 2, 5.2 * s);
     g.fillStyle(0x62b850, 1);
-    g.fillCircle(x, y - 23 * s, 5.5 * s);
-    const bx = x + Math.cos(tower.aimAngle) * 11 * s;
-    const by = y - 22 * s + Math.sin(tower.aimAngle) * 8 * s;
-    g.lineStyle(2, 0xf2d18b, 1);
+    g.fillCircle(ax - cos * drawT * 1.4, ay - 2.5, 4.8 * s);
+
+    // Bow limbs curving forward along aimAngle
+    const bowCenterX = ax + cos * (8 - drawT * 1.2) * s;
+    const bowCenterY = ay + sin * (8 - drawT * 1.2) * s;
+    const limbSpan = (8.5 - drawT * 1.4) * s;
+    const tipBack = (2.5 + drawT * 2.4) * s;
+    const topX = bowCenterX - cos * tipBack + px * limbSpan;
+    const topY = bowCenterY - sin * tipBack + py * limbSpan;
+    const botX = bowCenterX - cos * tipBack - px * limbSpan;
+    const botY = bowCenterY - sin * tipBack - py * limbSpan;
+
+    // Draw curved wooden bow arc
+    g.lineStyle(2.3 * s, lv === 3 ? 0xf2c94c : 0xe0aa5c, 1);
     g.beginPath();
-    g.moveTo(x, y - 22 * s);
-    g.lineTo(bx, by);
+    g.moveTo(topX, topY);
+    g.lineTo(bowCenterX, bowCenterY);
+    g.lineTo(botX, botY);
     g.strokePath();
+
+    // Bowstring pulling back with drawT (or vibrating on release!)
+    const pullBack = (1.5 + drawT * 6.5) * s;
+    const nockX = bowCenterX - cos * (tipBack + pullBack) + px * snapVibe;
+    const nockY = bowCenterY - sin * (tipBack + pullBack) + py * snapVibe;
+    g.lineStyle(1.3, 0xf7f2e4, 0.92);
+    g.beginPath();
+    g.moveTo(topX, topY);
+    g.lineTo(nockX, nockY);
+    g.lineTo(botX, botY);
+    g.strokePath();
+
+    // Nocked arrow visible while drawing (vanishes right on release!)
+    if (tower.fireAnim <= 0.25) {
+      const tipX = nockX + cos * 14 * s;
+      const tipY = nockY + sin * 14 * s;
+      g.lineStyle(1.8 * s, 0xf5dfa8, 1);
+      g.beginPath();
+      g.moveTo(nockX, nockY);
+      g.lineTo(tipX, tipY);
+      g.strokePath();
+      g.fillStyle(0xe2ebf2, 1);
+      g.fillCircle(tipX, tipY, 1.8 * s);
+    }
   } else if (tower.type === 'barracks') {
     const wallColor = lv === 1 ? 0x9c7b58 : lv === 2 ? 0x8e969e : 0xa9b3bd;
     const roofColor = lv === 1 ? 0x3269b0 : lv === 2 ? 0x265496 : 0x1c4382;
@@ -178,6 +230,37 @@ export function drawTower(
     g.fillStyle(0x2d6cc0, 1);
     g.fillCircle(x, y - 31 * s, 3.5 * s);
   } else if (tower.type === 'mage') {
+    // Rotating arcane rune circle etched on the ground beneath the Mage Tower!
+    const flare = tower.fireAnim;
+    const runeRx = (32 + lv * 3.5 + flare * 6) * s;
+    const runeRy = runeRx * 0.62;
+    const runeAlpha = 0.42 + lv * 0.1 + flare * 0.4;
+    const runeColor = flare > 0.2 ? 0xf5d0fe : lv === 3 ? 0xe879f9 : 0xc084fc;
+    const rot = timeSec * (0.75 + lv * 0.22) + tower.id;
+
+    g.lineStyle(1.8 + flare * 1.4, runeColor, runeAlpha);
+    g.strokeEllipse(x, y + 3, runeRx * 2, runeRy * 2);
+    g.lineStyle(1.1, 0xa855f7, runeAlpha * 0.75);
+    g.strokeEllipse(x, y + 3, runeRx * 1.52, runeRy * 1.52);
+
+    // Rotating arcane star / runic vertices on ground plane
+    const spokes = lv === 1 ? 4 : lv === 2 ? 6 : 8;
+    g.lineStyle(1.2, runeColor, runeAlpha * 0.78);
+    for (let i = 0; i < spokes; i++) {
+      const a1 = rot + (i * Math.PI * 2) / spokes;
+      const a2 = rot + ((i + 2) * Math.PI * 2) / spokes;
+      const x1 = x + Math.cos(a1) * runeRx;
+      const y1 = y + 3 + Math.sin(a1) * runeRy;
+      const x2 = x + Math.cos(a2) * runeRx;
+      const y2 = y + 3 + Math.sin(a2) * runeRy;
+      g.beginPath();
+      g.moveTo(x1, y1);
+      g.lineTo(x2, y2);
+      g.strokePath();
+      g.fillStyle(0xf5d0fe, runeAlpha);
+      g.fillCircle(x1, y1, 2.1 + flare * 1.2);
+    }
+
     const stoneColor = lv === 1 ? 0x736c82 : lv === 2 ? 0x625a78 : 0x4f466b;
     // Tapered arcane spire
     g.fillStyle(stoneColor, 1);
@@ -188,30 +271,29 @@ export function drawTower(
     // Levitating glowing crystal orb
     const bob = Math.sin(timeSec * 4.2 + tower.id) * 3.5;
     const orbY = y - (42 + lv * 2) * s + bob;
-    g.fillStyle(0xc084fc, 0.35);
-    g.fillCircle(x, orbY, (11 + lv * 2) * s);
-    g.fillStyle(lv === 3 ? 0xf0abfc : 0xa855f7, 1);
+    g.fillStyle(0xc084fc, 0.35 + flare * 0.35);
+    g.fillCircle(x, orbY, (11 + lv * 2 + flare * 6) * s);
+    g.fillStyle(lv === 3 || flare > 0.3 ? 0xf5d0fe : 0xa855f7, 1);
     g.fillTriangle(x, orbY - 9 * s, x - 6 * s, orbY, x + 6 * s, orbY);
     g.fillStyle(0x6b21a8, 1);
     g.fillTriangle(x, orbY + 9 * s, x - 6 * s, orbY, x + 6 * s, orbY);
     if (lv >= 2) {
-      // Orbiting arcane motes
       const a = timeSec * 3.2 + tower.id;
       g.fillStyle(0xf5d0fe, 0.95);
       g.fillCircle(x + Math.cos(a) * 14 * s, orbY + Math.sin(a) * 5 * s, 2.5);
       g.fillCircle(x - Math.cos(a) * 14 * s, orbY - Math.sin(a) * 5 * s, 2.5);
     }
   } else {
-    // Artillery bunker & rotating cannon barrel
+    // Artillery bunker & rotating cannon barrel with firing recoil + muzzle flash
     g.fillStyle(lv === 1 ? 0x766c62 : lv === 2 ? 0x62676e : 0x52565e, 1);
     g.fillRoundedRect(x - 20 * s, y - 22 * s, 40 * s, 24 * s, 6);
     g.lineStyle(2, 0x323438, 1);
     g.strokeRoundedRect(x - 20 * s, y - 22 * s, 40 * s, 24 * s, 6);
-    // Top gun turret ring
     g.fillStyle(lv === 3 ? 0xd49b38 : 0x99794c, 1);
     g.fillCircle(x, y - 20 * s, 13 * s);
-    // Rotating heavy cannon barrel
-    const barrelLen = (18 + lv * 2.5) * s;
+
+    const recoil = tower.fireAnim * 5.5;
+    const barrelLen = (18 + lv * 2.5 - recoil) * s;
     const bx = x + Math.cos(tower.aimAngle) * barrelLen;
     const by = y - 20 * s + Math.sin(tower.aimAngle) * barrelLen * 0.72;
     g.lineStyle((9 + lv) * s, 0x2a2d33, 1);
@@ -221,6 +303,14 @@ export function drawTower(
     g.strokePath();
     g.lineStyle(2.5 * s, lv === 3 ? 0xf2c94c : 0xc97b36, 1);
     g.strokeCircle(bx, by, (4.5 + lv * 0.4) * s);
+
+    if (tower.fireAnim > 0.55) {
+      const f = (tower.fireAnim - 0.55) / 0.45;
+      g.fillStyle(0xffaa33, f * 0.85);
+      g.fillCircle(bx + Math.cos(tower.aimAngle) * 6, by + Math.sin(tower.aimAngle) * 4, 8 * f);
+      g.fillStyle(0xfff4a3, f);
+      g.fillCircle(bx + Math.cos(tower.aimAngle) * 5, by + Math.sin(tower.aimAngle) * 3, 4 * f);
+    }
   }
 
   // Gold level pips beneath the tower
@@ -251,7 +341,7 @@ export function drawRallyFlag(g: Phaser.GameObjects.Graphics, x: number, y: numb
   }
 }
 
-export function drawSoldier(g: Phaser.GameObjects.Graphics, s: SoldierEntity): void {
+export function drawSoldier(g: Phaser.GameObjects.Graphics, s: SoldierEntity, inspired = false): void {
   const x = s.x;
   const y = s.y;
   const flash = s.hurtFlash > 0;
@@ -259,6 +349,12 @@ export function drawSoldier(g: Phaser.GameObjects.Graphics, s: SoldierEntity): v
   // Ground shadow
   g.fillStyle(0x1e301a, 0.45);
   g.fillEllipse(x, y + 7, 16, 7);
+
+  if (inspired) {
+    // Subtle golden Valor Aura buff glow under inspired soldiers
+    g.lineStyle(1.6, 0xffe066, 0.55);
+    g.strokeEllipse(x, y + 6, 22, 11);
+  }
 
   // Temporary reinforcement glow ring + duration arc
   if (s.isTemporary && s.remainingLifetime !== null && s.maxLifetime) {
@@ -302,6 +398,106 @@ export function drawSoldier(g: Phaser.GameObjects.Graphics, s: SoldierEntity): v
   // Health bar (shown whenever damaged)
   if (s.hp < s.maxHp) {
     drawHealthBar(g, x, y - 22, 22, 4, s.hp / s.maxHp, 0x4be377);
+  }
+}
+
+export function drawHero(
+  g: Phaser.GameObjects.Graphics,
+  h: HeroEntity,
+  timeSec: number,
+  selected: boolean,
+): void {
+  if (!h.alive) return;
+  const x = h.x;
+  const bob = Math.abs(Math.sin(h.walkPhase)) * 2.2;
+  const y = h.y - bob;
+  const f = h.facing;
+  const flash = h.hurtFlash > 0;
+
+  // Subtle Valor Aura ring on the ground
+  const auraPulse = 0.2 + 0.08 * Math.sin(timeSec * 3.5);
+  g.lineStyle(1.6, 0xffe066, selected ? 0.55 : auraPulse);
+  g.strokeCircle(h.x, h.y + 4, h.auraRadius);
+
+  // Selection ring
+  if (selected) {
+    g.lineStyle(3, 0xffe46b, 0.95);
+    g.strokeEllipse(h.x, h.y + 7, 36, 18);
+  }
+
+  // Ground shadow
+  g.fillStyle(0x1b2b18, 0.52);
+  g.fillEllipse(h.x, h.y + 9, 24, 10);
+
+  // Radiant Cleave golden holy arc!
+  if (h.cleaveAnim > 0) {
+    const prog = 1 - h.cleaveAnim / 0.35;
+    const arcR = h.cleaveRadius * (0.45 + prog * 0.55);
+    g.lineStyle(6 * (1 - prog), 0xffe570, (1 - prog) * 0.95);
+    g.strokeCircle(h.x, h.y - 4, arcR);
+    g.fillStyle(0xfff2a6, (1 - prog) * 0.25);
+    g.fillCircle(h.x, h.y - 4, arcR * 0.85);
+  }
+
+  // Flowing royal crimson Paladin cape
+  const capeSway = Math.sin(timeSec * 6.5 + h.walkPhase) * 2.5;
+  g.fillStyle(flash ? 0xffffff : 0xb8252c, 1);
+  g.fillTriangle(x - f * 3, y - 12, x - f * 14, y + 6 + capeSway * 0.4, x + f * 2, y + 6);
+
+  // Gleaming steel & gold Paladin armor torso
+  g.fillStyle(flash ? 0xffffff : 0xcad4de, 1);
+  g.fillRoundedRect(x - 8, y - 12, 16, 16, 4);
+  g.lineStyle(1.8, 0xdba93b, 1);
+  g.strokeRoundedRect(x - 8, y - 12, 16, 16, 4);
+  // Royal blue tabard stripe
+  g.fillStyle(0x285ba8, 1);
+  g.fillRect(x - 3, y - 10, 6, 12);
+
+  // Golden pauldrons
+  g.fillStyle(0xf2c94c, 1);
+  g.fillCircle(x - 8, y - 9, 4.2);
+  g.fillCircle(x + 8, y - 9, 4.2);
+
+  // Winged Paladin helmet
+  g.fillStyle(flash ? 0xffffff : 0xe3ebf2, 1);
+  g.fillCircle(x, y - 16, 6.2);
+  g.fillStyle(0x1f262e, 1);
+  g.fillRect(x - 3 + f * 1.5, y - 17, 6, 2);
+  // Golden helm crest & wings
+  g.fillStyle(0xffd24c, 1);
+  g.fillTriangle(x, y - 26, x - 3, y - 20, x + 3, y - 20);
+  g.fillTriangle(x - 6, y - 17, x - 12, y - 23, x - 5, y - 13);
+  g.fillTriangle(x + 6, y - 17, x + 12, y - 23, x + 5, y - 13);
+
+  // Radiant Paladin shield
+  g.fillStyle(0xf2c94c, 1);
+  g.fillRoundedRect(x - f * 8 - 4.5, y - 8, 9, 13, 3);
+  g.fillStyle(0x2d6cc0, 1);
+  g.fillRoundedRect(x - f * 8 - 3, y - 6.5, 6, 10, 2);
+
+  // Gleaming greatsword (swings during attack or cleave)
+  const swing =
+    h.cleaveAnim > 0
+      ? Math.sin((h.cleaveAnim / 0.35) * Math.PI * 2) * 1.8
+      : h.attackAnim > 0
+        ? Math.sin((h.attackAnim / 0.2) * Math.PI) * 1.3
+        : 0;
+  const swordAngle = f > 0 ? -0.6 + swing : Math.PI + 0.6 - swing;
+  g.lineStyle(3, 0xf7fbff, 1);
+  g.beginPath();
+  g.moveTo(x + f * 7, y - 4);
+  g.lineTo(x + f * 7 + Math.cos(swordAngle) * 17, y - 4 + Math.sin(swordAngle) * 17);
+  g.strokePath();
+  // Golden crossguard
+  g.fillStyle(0xffd24c, 1);
+  g.fillCircle(x + f * 7, y - 4, 2.8);
+
+  // Hero HP bar + golden level pip strip
+  drawHealthBar(g, x, y - 32, 34, 5, h.hp / h.maxHp, 0x52f282);
+  for (let i = 0; i < h.level; i++) {
+    const px = x - ((h.level - 1) * 5.5) / 2 + i * 5.5;
+    g.fillStyle(0xffd24c, 1);
+    g.fillCircle(px, y - 37, 2.2);
   }
 }
 

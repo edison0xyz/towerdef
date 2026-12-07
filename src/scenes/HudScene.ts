@@ -32,10 +32,12 @@ export class HudScene extends Phaser.Scene {
   private bossBarGraphics!: Phaser.GameObjects.Graphics;
   private bossHpText!: Phaser.GameObjects.Text;
 
-  // Global spell buttons (bottom-left)
+  // Global spell buttons & Hero portrait (bottom-left)
   private spellGraphics!: Phaser.GameObjects.Graphics;
   private reinforceCdText!: Phaser.GameObjects.Text;
   private meteorCdText!: Phaser.GameObjects.Text;
+  private heroLevelText!: Phaser.GameObjects.Text;
+  private heroCdText!: Phaser.GameObjects.Text;
   private modeHintText!: Phaser.GameObjects.Text;
 
   // Next-wave skull at Goblin Cave entrance
@@ -334,7 +336,53 @@ export class HudScene extends Phaser.Scene {
     };
 
     this.reinforceCdText = makeSpellZone(58, 654, 'reinforcements', 'Reinforce', '1');
-    this.meteorCdText = makeSpellZone(152, 654, 'meteor', 'Meteor', '2');
+    this.meteorCdText = makeSpellZone(150, 654, 'meteor', 'Meteor', '2');
+
+    // Hero Portrait button (bottom-left dock, hotkey [H])
+    const hx = 244;
+    const hy = 654;
+    this.add
+      .text(hx, hy + 38, 'Sir Gerald [H]', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '12px',
+        fontStyle: 'bold',
+        color: '#ffe478',
+        stroke: '#141414',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5)
+      .setDepth(103);
+
+    this.heroLevelText = this.add
+      .text(hx + 22, hy - 22, 'Lv1', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '10px',
+        fontStyle: 'bold',
+        color: '#19140a',
+        backgroundColor: '#ffd24c',
+        padding: { x: 3, y: 1 },
+      })
+      .setOrigin(0.5)
+      .setDepth(105);
+
+    this.heroCdText = this.add
+      .text(hx, hy, '', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '20px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+        stroke: '#121212',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5)
+      .setDepth(105);
+
+    const heroZone = this.add.zone(hx, hy, 68, 68).setInteractive({ useHandCursor: true }).setDepth(106);
+    heroZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+      ev.stopPropagation();
+      this.battle.consumeUiClick();
+      this.battle.beginHeroMove();
+    });
 
     this.modeHintText = this.add
       .text(GAME_WIDTH / 2, GAME_HEIGHT - 22, '', {
@@ -415,11 +463,66 @@ export class HudScene extends Phaser.Scene {
     };
 
     drawSpellBtn(58, 654, 'reinforcements', this.reinforceCdText, 0xf2c94c);
-    drawSpellBtn(152, 654, 'meteor', this.meteorCdText, 0xff7724);
+    drawSpellBtn(150, 654, 'meteor', this.meteorCdText, 0xff7724);
+
+    // Draw Hero Portrait Card (Sir Gerald)
+    const hx = 244;
+    const hy = 654;
+    const h = state.hero;
+    const heroSelected = mode.kind === 'hero_move';
+
+    this.spellGraphics.fillStyle(0x121518, 0.75);
+    this.spellGraphics.fillRoundedRect(hx - 33, hy - 31, 66, 66, 12);
+    this.spellGraphics.fillStyle(heroSelected ? 0x45381b : h.alive ? 0x223045 : 0x1a1d22, 1);
+    this.spellGraphics.fillRoundedRect(hx - 32, hy - 32, 64, 64, 12);
+
+    // Mini Paladin helmet portrait
+    this.spellGraphics.fillStyle(h.alive ? 0xb8252c : 0x5c3638, 1);
+    this.spellGraphics.fillTriangle(hx - 15, hy + 14, hx + 15, hy + 14, hx, hy - 8);
+    this.spellGraphics.fillStyle(h.alive ? 0xd9e3ec : 0x6c737a, 1);
+    this.spellGraphics.fillCircle(hx, hy - 4, 13);
+    this.spellGraphics.fillStyle(0x1c2229, 1);
+    this.spellGraphics.fillRect(hx - 7, hy - 6, 14, 3.5);
+    // Golden wings & crest
+    this.spellGraphics.fillStyle(h.alive ? 0xffd24c : 0x7d714a, 1);
+    this.spellGraphics.fillTriangle(hx, hy - 22, hx - 4, hy - 14, hx + 4, hy - 14);
+    this.spellGraphics.fillTriangle(hx - 12, hy - 4, hx - 22, hy - 14, hx - 10, hy + 2);
+    this.spellGraphics.fillTriangle(hx + 12, hy - 4, hx + 22, hy - 14, hx + 10, hy + 2);
+
+    // Live Hero HP bar along bottom of portrait
+    const hpRatio = h.alive ? Math.max(0, h.hp / h.maxHp) : 0;
+    this.spellGraphics.fillStyle(0x14171c, 0.9);
+    this.spellGraphics.fillRect(hx - 24, hy + 18, 48, 6);
+    this.spellGraphics.fillStyle(0x4be377, 1);
+    this.spellGraphics.fillRect(hx - 24, hy + 18, 48 * hpRatio, 6);
+
+    // XP sliver beneath HP bar
+    const xpRatio = h.level >= h.maxLevel ? 1 : h.xpToNext > 0 ? Math.min(1, h.xp / h.xpToNext) : 0;
+    this.spellGraphics.fillStyle(0xffd24c, 0.9);
+    this.spellGraphics.fillRect(hx - 24, hy + 25, 48 * xpRatio, 2.5);
+
+    this.heroLevelText.setText(`Lv${h.level}`);
+
+    if (!h.alive) {
+      const frac = h.respawnTimer / h.maxRespawn;
+      const curH = 64 * frac;
+      this.spellGraphics.fillStyle(0x0b0d10, 0.75);
+      this.spellGraphics.fillRoundedRect(hx - 32, hy + 32 - curH, 64, curH, 8);
+      this.heroCdText.setText(`${Math.ceil(h.respawnTimer)}s`).setVisible(true);
+    } else {
+      this.heroCdText.setVisible(false);
+    }
+
+    this.spellGraphics.lineStyle(heroSelected ? 3.5 : 2, heroSelected ? 0xffe46b : h.alive ? 0x62b8ff : 0x525861, 1);
+    this.spellGraphics.strokeRoundedRect(hx - 32, hy - 32, 64, 64, 12);
 
     if (mode.kind === 'spell_target') {
       const name = mode.spell === 'reinforcements' ? 'Reinforcements (2 Soldiers)' : 'Meteor Strike (AoE Blast)';
       this.modeHintText.setText(`Click on the road to cast ${name}  •  Right-click or ESC to cancel`).setVisible(true);
+    } else if (mode.kind === 'hero_move') {
+      this.modeHintText
+        .setText('Click anywhere on the battlefield to move Sir Gerald (Hero)  •  Right-click or ESC to cancel')
+        .setVisible(true);
     } else if (mode.kind === 'rally_pick') {
       this.modeHintText
         .setText('Click on the road inside the blue circle to set Barracks Rally Point  •  ESC to cancel')
@@ -431,7 +534,7 @@ export class HudScene extends Phaser.Scene {
 
   private createNextWaveSkull(): void {
     const sx = 128;
-    const sy = 235;
+    const sy = 162;
     this.skullContainer = this.add.container(sx, sy).setDepth(90);
     this.skullGraphics = this.add.graphics();
     this.skullLabel = this.add
@@ -914,16 +1017,16 @@ export class HudScene extends Phaser.Scene {
   private createStartTip(): void {
     this.startTipBanner = this.add
       .text(
-        GAME_WIDTH / 2 + 40,
+        GAME_WIDTH / 2 + 120,
         GAME_HEIGHT - 24,
-        'Click any stone plot to build towers  •  Click the red Skull at the Goblin Cave (or Space) to start Wave 1!',
+        'Click stone plots to build  •  Press [H] or click Sir Gerald to command your Hero  •  Click the Skull (or Space) for Wave 1!',
         {
           fontFamily: 'system-ui, -apple-system, sans-serif',
-          fontSize: '14px',
+          fontSize: '13px',
           fontStyle: 'bold',
           color: '#f7efd8',
           backgroundColor: 'rgba(20, 25, 22, 0.86)',
-          padding: { x: 14, y: 6 },
+          padding: { x: 12, y: 6 },
         },
       )
       .setOrigin(0.5)

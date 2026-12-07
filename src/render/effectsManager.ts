@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import type { DamageType } from '../rules/types.ts';
+import type { DamageType, EnemyType } from '../rules/types.ts';
 
 interface Particle {
   x: number;
@@ -11,6 +11,32 @@ interface Particle {
   size: number;
   color: number;
   gravity: number;
+}
+
+interface DeathPuff {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  maxRadius: number;
+  life: number;
+  maxLife: number;
+  color: number;
+}
+
+interface DeathDebris {
+  x: number;
+  y: number;
+  groundY: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  vAngle: number;
+  kind: 'bone' | 'skull' | 'plate';
+  life: number;
+  maxLife: number;
+  scale: number;
 }
 
 interface Shockwave {
@@ -44,6 +70,8 @@ export class EffectsManager {
   private scorchGraphics: Phaser.GameObjects.Graphics;
   private fxGraphics: Phaser.GameObjects.Graphics;
   private particles: Particle[] = [];
+  private deathPuffs: DeathPuff[] = [];
+  private deathDebris: DeathDebris[] = [];
   private shockwaves: Shockwave[] = [];
   private scorches: ScorchMark[] = [];
   private labels: FloatingLabel[] = [];
@@ -191,6 +219,79 @@ export class EffectsManager {
     this.spawnSparks(x, y, color, 10);
   }
 
+  spawnEnemyDeath(x: number, y: number, enemyType: EnemyType): void {
+    const isBoss = enemyType === 'troll';
+    const puffCount = isBoss ? 12 : 5;
+    const puffColor = isBoss ? 0x6ea35a : enemyType === 'knight' ? 0xc2cbd4 : 0xd9d2be;
+
+    // Expanding cartoon dust/smoke "poof" clouds
+    for (let i = 0; i < puffCount; i++) {
+      const a = (Math.PI * 2 * i) / puffCount + (Math.random() - 0.5) * 0.5;
+      const spd = (isBoss ? 36 : 18) + Math.random() * (isBoss ? 40 : 22);
+      this.deathPuffs.push({
+        x: x + Math.cos(a) * 4,
+        y: y - 4 + Math.sin(a) * 3,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 14,
+        radius: isBoss ? 9 : 5,
+        maxRadius: (isBoss ? 24 : 13) + Math.random() * 5,
+        life: isBoss ? 0.65 : 0.42,
+        maxLife: isBoss ? 0.65 : 0.42,
+        color: puffColor,
+      });
+    }
+
+    // Tumbling bones / tiny skull / broken armor plate that bounce and settle on the road
+    const boneCount = isBoss ? 5 : 2;
+    for (let i = 0; i < boneCount; i++) {
+      const kind: DeathDebris['kind'] =
+        i === 0 ? (enemyType === 'knight' ? 'plate' : 'skull') : 'bone';
+      this.deathDebris.push({
+        x: x + (Math.random() - 0.5) * 8,
+        y: y - 8,
+        groundY: y + 5 + (Math.random() - 0.5) * 8,
+        vx: (Math.random() - 0.5) * (isBoss ? 115 : 70),
+        vy: -(55 + Math.random() * (isBoss ? 75 : 48)),
+        angle: Math.random() * Math.PI * 2,
+        vAngle: (Math.random() - 0.5) * 12,
+        kind,
+        life: isBoss ? 3.2 : 2.3,
+        maxLife: isBoss ? 3.2 : 2.3,
+        scale: isBoss ? 1.4 : 1.0,
+      });
+    }
+  }
+
+  spawnHeroCleave(x: number, y: number, radius: number): void {
+    this.shockwaves.push({
+      x,
+      y: y - 4,
+      radius: 14,
+      maxRadius: radius,
+      life: 0.34,
+      maxLife: 0.34,
+      color: 0xffe169,
+      lineWidth: 5,
+    });
+    this.spawnSparks(x, y - 4, 0xfff099, 14);
+    this.addTrauma(0.2);
+  }
+
+  spawnHeroLevelUp(x: number, y: number, level: number): void {
+    this.shockwaves.push({
+      x,
+      y: y - 6,
+      radius: 8,
+      maxRadius: 56,
+      life: 0.5,
+      maxLife: 0.5,
+      color: 0xffe478,
+      lineWidth: 4,
+    });
+    this.spawnSparks(x, y - 10, 0xffe478, 18);
+    this.spawnFloatingText(x, y - 34, `LEVEL UP! Lv.${level}`, '#ffe46b', 18, 30);
+  }
+
   update(realDt: number): void {
     // 1. Update tower pop timers
     for (const [id, rem] of this.towerPopTimers.entries()) {
@@ -226,7 +327,7 @@ export class EffectsManager {
       l.text.setAlpha(Math.min(1, (l.life / l.maxLife) * 1.6));
     }
 
-    // 4. Scorches
+    // 4. Scorches & settled bone/skull death debris on the road
     this.scorchGraphics.clear();
     for (let i = this.scorches.length - 1; i >= 0; i--) {
       const sc = this.scorches[i];
@@ -240,8 +341,52 @@ export class EffectsManager {
       this.scorchGraphics.fillEllipse(sc.x, sc.y + 3, sc.radius * 2, sc.radius * 1.15);
     }
 
-    // 5. Shockwaves & particles
+    for (let i = this.deathDebris.length - 1; i >= 0; i--) {
+      const d = this.deathDebris[i];
+      d.life -= realDt;
+      if (d.life <= 0) {
+        this.deathDebris.splice(i, 1);
+        continue;
+      }
+      if (d.y < d.groundY || d.vy < 0) {
+        d.vy += 260 * realDt;
+        d.x += d.vx * realDt;
+        d.y += d.vy * realDt;
+        d.angle += d.vAngle * realDt;
+        if (d.y >= d.groundY) {
+          d.y = d.groundY;
+          d.vy = -d.vy * 0.28;
+          d.vx *= 0.45;
+          d.vAngle *= 0.4;
+          if (Math.abs(d.vy) < 12) {
+            d.vy = 0;
+            d.vx = 0;
+            d.vAngle = 0;
+          }
+        }
+      }
+      const alpha = Math.min(1, d.life / 0.65);
+      this.drawDebrisItem(d, alpha);
+    }
+
+    // 5. Shockwaves, death poof clouds & particles
     this.fxGraphics.clear();
+    for (let i = this.deathPuffs.length - 1; i >= 0; i--) {
+      const pf = this.deathPuffs[i];
+      pf.life -= realDt;
+      if (pf.life <= 0) {
+        this.deathPuffs.splice(i, 1);
+        continue;
+      }
+      pf.x += pf.vx * realDt;
+      pf.y += pf.vy * realDt;
+      pf.vx *= 0.94;
+      pf.vy *= 0.94;
+      const t = 1 - pf.life / pf.maxLife;
+      const r = pf.radius + (pf.maxRadius - pf.radius) * t;
+      this.fxGraphics.fillStyle(pf.color, (1 - t) * 0.68);
+      this.fxGraphics.fillCircle(pf.x, pf.y, r);
+    }
     for (let i = this.shockwaves.length - 1; i >= 0; i--) {
       const sw = this.shockwaves[i];
       sw.life -= realDt;
@@ -276,10 +421,49 @@ export class EffectsManager {
     }
   }
 
+  private drawDebrisItem(d: DeathDebris, alpha: number): void {
+    const g = this.scorchGraphics;
+    const s = d.scale;
+    if (d.kind === 'skull') {
+      g.fillStyle(0xefe7d3, alpha);
+      g.fillCircle(d.x, d.y, 4.2 * s);
+      g.fillRect(d.x - 2.2 * s, d.y + 2 * s, 4.4 * s, 2.2 * s);
+      g.fillStyle(0x26211e, alpha);
+      g.fillCircle(d.x - 1.4 * s, d.y - 0.3 * s, 1 * s);
+      g.fillCircle(d.x + 1.4 * s, d.y - 0.3 * s, 1 * s);
+    } else if (d.kind === 'plate') {
+      const cos = Math.cos(d.angle);
+      const sin = Math.sin(d.angle);
+      g.lineStyle(3.2 * s, 0xa8b5c2, alpha);
+      g.beginPath();
+      g.moveTo(d.x - cos * 5 * s, d.y - sin * 5 * s);
+      g.lineTo(d.x + cos * 5 * s, d.y + sin * 5 * s);
+      g.strokePath();
+    } else {
+      // Classic cartoon bone with twin end knobs
+      const cos = Math.cos(d.angle);
+      const sin = Math.sin(d.angle);
+      const x1 = d.x - cos * 4.5 * s;
+      const y1 = d.y - sin * 4.5 * s;
+      const x2 = d.x + cos * 4.5 * s;
+      const y2 = d.y + sin * 4.5 * s;
+      g.lineStyle(2.2 * s, 0xf2ebd9, alpha);
+      g.beginPath();
+      g.moveTo(x1, y1);
+      g.lineTo(x2, y2);
+      g.strokePath();
+      g.fillStyle(0xf2ebd9, alpha);
+      g.fillCircle(x1, y1, 1.8 * s);
+      g.fillCircle(x2, y2, 1.8 * s);
+    }
+  }
+
   destroy(): void {
     for (const l of this.labels) l.text.destroy();
     this.labels = [];
     this.particles = [];
+    this.deathPuffs = [];
+    this.deathDebris = [];
     this.shockwaves = [];
     this.scorches = [];
   }
