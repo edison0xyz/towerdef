@@ -524,6 +524,62 @@
       },
       "license": "Project-owned generated game asset",
       "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-shaman",
+      "path": "assets/sprites/enemy-shaman.png",
+      "size": "128x128",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "monsters_light_1796615889829.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-shaman-2",
+      "path": "assets/sprites/enemy-shaman-2.png",
+      "size": "128x128",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "monsters_light_1796615889829.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-bat",
+      "path": "assets/sprites/enemy-bat.png",
+      "size": "144x144",
+      "pivot": "center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "monsters_light_1796615889829.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-bat-2",
+      "path": "assets/sprites/enemy-bat-2.png",
+      "size": "144x144",
+      "pivot": "center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "monsters_light_1796615889829.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
     }
   ]
 }
