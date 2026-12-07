@@ -7,6 +7,8 @@ export const SPRITE_KEYS = [
   'tower-archer-1',
   'tower-archer-2',
   'tower-archer-3',
+  'tower-archer-4-multishot',
+  'tower-archer-4-rapid',
   'tower-ice-1',
   'tower-ice-2',
   'tower-ice-3',
@@ -223,7 +225,10 @@ export class SpriteManager {
   }
 
   private syncTower(tower: TowerEntity, timeSec: number, selected: boolean, popScale: number): void {
-    const texKey = `tower-${tower.type}-${tower.level}`;
+    const texKey =
+      tower.type === 'archer' && tower.level === 4 && tower.specialization
+        ? `tower-archer-4-${tower.specialization}`
+        : `tower-${tower.type}-${Math.min(3, tower.level)}`;
     let spr = this.towerSprites.get(tower.id);
     if (!spr) {
       spr = this.scene.add.image(tower.x, tower.y + 12, texKey).setOrigin(0.5, 0.9);
@@ -232,7 +237,7 @@ export class SpriteManager {
       spr.setTexture(texKey);
     }
 
-    const baseScale = tower.level === 1 ? 0.54 : tower.level === 2 ? 0.58 : 0.62;
+    const baseScale = tower.level === 1 ? 0.54 : tower.level === 2 ? 0.58 : tower.level === 3 ? 0.62 : 0.66;
     const recoilSq = tower.type === 'artillery' ? tower.fireAnim * 0.11 : tower.fireAnim * 0.04;
     spr.setPosition(tower.x, tower.y + 12);
     spr.setScale(baseScale * popScale * (1 + recoilSq), baseScale * popScale * (1 - recoilSq));
@@ -241,9 +246,15 @@ export class SpriteManager {
     const gg = this.groundFxGraphics;
     gg.fillStyle(0x1b3016, 0.52);
     gg.fillEllipse(tower.x, tower.y + 9, 60 * popScale, 33 * popScale);
+    if (tower.level === 4 && tower.specialization) {
+      const auraCol = tower.specialization === 'multishot' ? 0x34d399 : 0xf97316;
+      const pulse = 0.35 + 0.15 * Math.sin(timeSec * 4 + tower.id);
+      gg.lineStyle(2.2, auraCol, pulse);
+      gg.strokeEllipse(tower.x, tower.y + 7, 68 * popScale, 39 * popScale);
+    }
     if (selected) {
       gg.lineStyle(3, 0xffe478, 0.95);
-      gg.strokeEllipse(tower.x, tower.y + 6, 68, 40);
+      gg.strokeEllipse(tower.x, tower.y + 6, 70, 42);
     }
 
     // Mage Tower rotating arcane rune circle on the ground!
@@ -296,7 +307,7 @@ export class SpriteManager {
       const snapVibe = tower.fireAnim > 0 ? Math.sin(tower.fireAnim * Math.PI * 6) * tower.fireAnim * 2.5 : 0;
 
       const ax = tower.x;
-      const ay = tower.y - (tower.level === 3 ? 44 : 40);
+      const ay = tower.y - (tower.level >= 3 ? 46 : 40);
       const cos = Math.cos(tower.aimAngle);
       const sin = Math.sin(tower.aimAngle);
       const px = -sin;
@@ -304,14 +315,22 @@ export class SpriteManager {
 
       const bowCenterX = ax + cos * (8 - drawT * 1.2);
       const bowCenterY = ay + sin * (8 - drawT * 1.2);
-      const limbSpan = 8.5 - drawT * 1.4;
+      const limbSpan = (tower.level === 4 ? 10 : 8.5) - drawT * 1.4;
       const tipBack = 2.5 + drawT * 2.4;
       const topX = bowCenterX - cos * tipBack + px * limbSpan;
       const topY = bowCenterY - sin * tipBack + py * limbSpan;
       const botX = bowCenterX - cos * tipBack - px * limbSpan;
       const botY = bowCenterY - sin * tipBack - py * limbSpan;
 
-      ug.lineStyle(2.4, tower.level === 3 ? 0xffd24c : 0xe5ae5c, 1);
+      const bowColor =
+        tower.specialization === 'multishot'
+          ? 0x4ade80
+          : tower.specialization === 'rapid'
+            ? 0xff922b
+            : tower.level === 3
+              ? 0xffd24c
+              : 0xe5ae5c;
+      ug.lineStyle(tower.level === 4 ? 2.8 : 2.4, bowColor, 1);
       ug.beginPath();
       ug.moveTo(topX, topY);
       ug.lineTo(bowCenterX, bowCenterY);
@@ -329,15 +348,21 @@ export class SpriteManager {
       ug.strokePath();
 
       if (tower.fireAnim <= 0.25) {
-        const tipX = nockX + cos * 14;
-        const tipY = nockY + sin * 14;
-        ug.lineStyle(1.8, 0xf5dfa8, 1);
-        ug.beginPath();
-        ug.moveTo(nockX, nockY);
-        ug.lineTo(tipX, tipY);
-        ug.strokePath();
-        ug.fillStyle(0xe2ebf2, 1);
-        ug.fillCircle(tipX, tipY, 1.9);
+        const arrowCount = tower.specialization === 'multishot' ? 3 : 1;
+        for (let aIdx = 0; aIdx < arrowCount; aIdx++) {
+          const spread = arrowCount > 1 ? (aIdx - 1) * 0.22 : 0;
+          const ac = Math.cos(tower.aimAngle + spread);
+          const as = Math.sin(tower.aimAngle + spread);
+          const tipX = nockX + ac * 14;
+          const tipY = nockY + as * 14;
+          ug.lineStyle(1.8, tower.specialization === 'rapid' ? 0xffe066 : 0xf5dfa8, 1);
+          ug.beginPath();
+          ug.moveTo(nockX, nockY);
+          ug.lineTo(tipX, tipY);
+          ug.strokePath();
+          ug.fillStyle(tower.specialization === 'multishot' ? 0x6ee7b7 : 0xe2ebf2, 1);
+          ug.fillCircle(tipX, tipY, 1.9);
+        }
       }
     } else if (tower.type === 'artillery' && tower.fireAnim > 0.45) {
       // Punchy fiery Artillery muzzle blast + smoke ring!
@@ -353,10 +378,16 @@ export class SpriteManager {
     const pipSpacing = 8.5;
     const startX = tower.x - ((tower.level - 1) * pipSpacing) / 2;
     for (let i = 0; i < tower.level; i++) {
+      const isLv4Pip = i === 3 && tower.specialization;
+      const pipCol = isLv4Pip
+        ? tower.specialization === 'multishot'
+          ? 0x34d399
+          : 0xf97316
+        : 0xffd24c;
       ug.fillStyle(0x21190e, 1);
-      ug.fillCircle(startX + i * pipSpacing, tower.y + 16, 4.2);
-      ug.fillStyle(0xffd24c, 1);
-      ug.fillCircle(startX + i * pipSpacing, tower.y + 16, 2.8);
+      ug.fillCircle(startX + i * pipSpacing, tower.y + 16, isLv4Pip ? 4.8 : 4.2);
+      ug.fillStyle(pipCol, 1);
+      ug.fillCircle(startX + i * pipSpacing, tower.y + 16, isLv4Pip ? 3.2 : 2.8);
     }
   }
 

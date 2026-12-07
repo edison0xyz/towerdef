@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import {
+  ARCHER_SPECIALIZATIONS,
   GAME_HEIGHT,
   GAME_WIDTH,
   METEOR_RADIUS,
@@ -18,11 +19,12 @@ import {
   getTowerByPlot,
   getTowerStats,
   sellTower,
+  specializeArcherTower,
   stepSimulation,
   upgradeTower,
 } from '../rules/simulation.ts';
 import { closestPointOnAnyLane } from '../rules/path.ts';
-import type { DifficultyId, GameState, MapId, SpellType, TowerType } from '../rules/types.ts';
+import type { ArcherSpecialization, DifficultyId, GameState, MapId, SpellType, TowerType } from '../rules/types.ts';
 import {
   drawAnimatedMapAccents,
   drawBattlefieldMap,
@@ -241,6 +243,19 @@ export class BattleScene extends Phaser.Scene {
       if (tower) {
         this.effects.triggerTowerPop(tower.id);
         this.effects.spawnBuildDust(tower.x, tower.y, 0xffe478);
+      }
+      this.clearInteraction();
+      return true;
+    }
+    return false;
+  }
+
+  public actionSpecializeArcher(towerId: number, spec: ArcherSpecialization): boolean {
+    const tower = this.state.towers.find((t) => t.id === towerId);
+    if (specializeArcherTower(this.state, towerId, spec)) {
+      if (tower) {
+        this.effects.triggerTowerPop(tower.id);
+        this.effects.spawnBuildDust(tower.x, tower.y, ARCHER_SPECIALIZATIONS[spec].accentColor);
       }
       this.clearInteraction();
       return true;
@@ -469,7 +484,11 @@ export class BattleScene extends Phaser.Scene {
       const tower = this.state.towers.find((t) => t.id === targetTowerId);
       if (tower) {
         const stats = getTowerStats(tower);
-        this.drawRangeCircle(tower.x, tower.y, stats.range, TOWER_DEFS[tower.type].accentColor);
+        const col =
+          tower.level === 4 && tower.specialization
+            ? ARCHER_SPECIALIZATIONS[tower.specialization].accentColor
+            : TOWER_DEFS[tower.type].accentColor;
+        this.drawRangeCircle(tower.x, tower.y, stats.range, col);
       }
     }
 

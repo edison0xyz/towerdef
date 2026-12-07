@@ -605,21 +605,27 @@ export function drawProjectile(g: Phaser.GameObjects.Graphics, p: ProjectileEnti
   const sin = Math.sin(p.angle);
 
   if (p.kind === 'arrow') {
+    const isVolley = p.variant === 'volley';
+    const isRapid = p.variant === 'rapid';
+    const streakCol = isVolley ? 0x6ee7b7 : isRapid ? 0xffa94d : 0xffffff;
+    const shaftCol = isRapid ? 0xffe066 : 0xf2d79b;
+    const fletchCol = isVolley ? 0x34d399 : isRapid ? 0xff7b29 : 0xffffff;
+
     // Crisp wind streak + feathered arrow
-    g.lineStyle(1.6, 0xffffff, 0.35);
+    g.lineStyle(isVolley || isRapid ? 2.2 : 1.6, streakCol, isVolley || isRapid ? 0.55 : 0.35);
     g.beginPath();
-    g.moveTo(p.x - cos * 22, p.y - sin * 22);
+    g.moveTo(p.x - cos * (isRapid ? 28 : 22), p.y - sin * (isRapid ? 28 : 22));
     g.lineTo(p.x - cos * 9, p.y - sin * 9);
     g.strokePath();
 
-    g.lineStyle(2.6, 0xf2d79b, 1);
+    g.lineStyle(2.6, shaftCol, 1);
     g.beginPath();
     g.moveTo(p.x - cos * 10, p.y - sin * 10);
     g.lineTo(p.x + cos * 9, p.y + sin * 9);
     g.strokePath();
-    g.fillStyle(0xe2ebf2, 1);
+    g.fillStyle(isRapid ? 0xfff3bf : 0xe2ebf2, 1);
     g.fillCircle(p.x + cos * 9, p.y + sin * 9, 2.5);
-    g.lineStyle(1.8, 0xffffff, 0.92);
+    g.lineStyle(2, fletchCol, 0.95);
     g.beginPath();
     g.moveTo(p.x - cos * 10, p.y - sin * 10);
     g.lineTo(p.x - cos * 14 - sin * 3.5, p.y - sin * 14 + cos * 3.5);
