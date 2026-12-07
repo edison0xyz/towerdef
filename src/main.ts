@@ -1,31 +1,18 @@
 import Phaser from 'phaser';
-
-class BootScene extends Phaser.Scene {
-  constructor() {
-    super('boot');
-  }
-
-  create(): void {
-    this.add
-      .text(640, 360, 'Bastion Rush — Initializing...', {
-        fontSize: '28px',
-        color: '#f4efe1',
-      })
-      .setOrigin(0.5);
-  }
-}
+import { GAME_HEIGHT, GAME_WIDTH } from './rules/config.ts';
+import { BattleScene } from './scenes/BattleScene.ts';
 
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
   parent: 'game-container',
-  width: 1280,
-  height: 720,
+  width: GAME_WIDTH,
+  height: GAME_HEIGHT,
   backgroundColor: '#2d4c2b',
   scale: {
     mode: Phaser.Scale.FIT,
     autoCenter: Phaser.Scale.CENTER_BOTH,
   },
-  scene: [BootScene],
+  scene: [BattleScene],
 };
 
 const game = new Phaser.Game(config);
