@@ -7,6 +7,7 @@ import {
   GAME_HEIGHT,
   GAME_WIDTH,
   getMapWaves,
+  getWaveHpMultiplier,
   HERO_AIR_RANGE,
   HERO_AURA_DAMAGE_MULT,
   HERO_AURA_RADIUS,
@@ -244,12 +245,18 @@ export function getSellRefund(tower: TowerEntity): number {
   return Math.floor(tower.totalInvested * SELL_REFUND_RATE);
 }
 
-export function computeDamageAfterArmor(rawDamage: number, damageType: DamageType, armor: number): {
+export function computeDamageAfterArmor(
+  rawDamage: number,
+  damageType: DamageType,
+  armor: number,
+  magicResist = 0,
+): {
   damage: number;
   resisted: boolean;
 } {
   if (damageType === 'magic' || damageType === 'frost') {
-    return { damage: Math.max(1, Math.round(rawDamage)), resisted: false };
+    const reduced = Math.max(1, Math.round(rawDamage * (1 - magicResist)));
+    return { damage: reduced, resisted: magicResist >= 0.35 };
   }
   const effectiveArmor = damageType === 'explosive' ? armor * 0.55 : armor;
   const reduced = Math.max(1, Math.round(rawDamage * (1 - effectiveArmor)));
@@ -487,7 +494,8 @@ export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): En
   const lanes = getMapLanes(state.mapId);
   const safeLane = laneIndex % lanes.length;
   const start = samplePath(lanes[safeLane], 0);
-  const scaledHp = Math.round(def.maxHp * mapDef.enemyHpMult * diff.hpMult);
+  const waveMult = def.isBoss ? 1.0 : getWaveHpMultiplier(state.currentWave);
+  const scaledHp = Math.round(def.maxHp * waveMult * mapDef.enemyHpMult * diff.hpMult);
   const scaledSpeed = def.speed * diff.speedMult;
 
   const enemy: EnemyEntity = {
@@ -501,7 +509,9 @@ export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): En
     maxHp: scaledHp,
     speed: scaledSpeed,
     armor: def.armor,
+    magicResist: def.magicResist ?? 0,
     slowResist: def.slowResist ?? 0,
+    enrageSpeedMult: def.enrageSpeedMult ?? 1,
     flying: Boolean(def.flying),
     healCooldown: def.healCooldown ? def.healCooldown * 0.7 : 0,
     castAnim: 0,
@@ -603,7 +613,7 @@ function damageEnemy(
   stackIndex?: number,
 ): void {
   if (enemy.hp <= 0) return;
-  const { damage: postArmor, resisted } = computeDamageAfterArmor(rawDamage, damageType, enemy.armor);
+  const { damage: postArmor, resisted } = computeDamageAfterArmor(rawDamage, damageType, enemy.armor, enemy.magicResist);
   const { damage, isCrit } = allowCrit ? rollCriticalDamage(postArmor) : { damage: postArmor, isCrit: false };
   enemy.hp -= damage;
   enemy.hurtFlash = 0.12;
@@ -635,6 +645,7 @@ function killEnemy(state: GameState, enemy: EnemyEntity): void {
     y: enemy.y,
     enemyType: enemy.type,
     bounty: enemy.bounty,
+    facing: enemy.facing,
   });
 }
 
@@ -1303,7 +1314,8 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
 
     const lane = lanes[e.laneIndex];
-    const effectiveSpeed = e.speed * (1 - e.slowFactor);
+    const enrageBoost = e.enrageSpeedMult > 1 && e.hp < e.maxHp * 0.5 ? e.enrageSpeedMult : 1;
+    const effectiveSpeed = e.speed * enrageBoost * (1 - e.slowFactor);
     e.pathDistance += effectiveSpeed * dt;
     e.walkPhase += dt * (effectiveSpeed * 0.14);
 

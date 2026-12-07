@@ -25,12 +25,18 @@ export const SPRITE_KEYS = [
   'enemy-goblin-2',
   'enemy-orc',
   'enemy-orc-2',
+  'enemy-berserker',
+  'enemy-berserker-2',
   'enemy-bat',
   'enemy-bat-2',
+  'enemy-gargoyle',
+  'enemy-gargoyle-2',
   'enemy-shaman',
   'enemy-shaman-2',
   'enemy-knight',
   'enemy-knight-2',
+  'enemy-deathknight',
+  'enemy-deathknight-2',
   'enemy-troll',
   'enemy-troll-2',
   'enemy-yeti',
@@ -669,13 +675,19 @@ export class SpriteManager {
         ? 0.37
         : e.type === 'bat'
           ? 0.44
-          : e.type === 'shaman'
-            ? 0.45
-            : e.type === 'orc'
-              ? 0.46
-              : e.type === 'knight'
-                ? 0.45
-                : 0.7;
+          : e.type === 'gargoyle'
+            ? 0.51
+            : e.type === 'shaman'
+              ? 0.45
+              : e.type === 'orc'
+                ? 0.46
+                : e.type === 'berserker'
+                  ? 0.5
+                  : e.type === 'knight'
+                    ? 0.46
+                    : e.type === 'deathknight'
+                      ? 0.54
+                      : 0.72;
 
     spr.setPosition(e.x + lunge, e.y + 7 - bob - flyLift);
     spr.setScale(baseScale);
@@ -684,10 +696,13 @@ export class SpriteManager {
     // Flying units draw cleanly above ground towers & units
     spr.setDepth(e.flying ? 22 + e.y * 0.005 : 10 + e.y * 0.01);
 
+    const enraged = e.enrageSpeedMult > 1 && e.hp < e.maxHp * 0.5;
     if (e.hurtFlash > 0) {
       spr.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
     } else if (e.slowTimer > 0) {
       spr.setTint(0x88e8ff).setTintMode(Phaser.TintModes.MULTIPLY);
+    } else if (enraged) {
+      spr.setTint(0xff9a9a).setTintMode(Phaser.TintModes.MULTIPLY);
     } else {
       spr.clearTint();
     }
@@ -695,6 +710,30 @@ export class SpriteManager {
     const gg = this.groundFxGraphics;
     gg.fillStyle(0x1b2b18, e.flying ? 0.3 : 0.48);
     gg.fillEllipse(e.x, e.y + 8, e.radius * (e.flying ? 1.7 : 2.1), e.radius * 0.8);
+
+    // Menacing threat auras for terrifying elites & bosses
+    if (enraged) {
+      const p = 0.55 + Math.sin(timeSec * 12 + e.id) * 0.25;
+      gg.lineStyle(2.2, 0xff2a2a, p);
+      gg.strokeEllipse(e.x, e.y + 7, e.radius * 2.7, e.radius * 1.25);
+    } else if (e.type === 'deathknight') {
+      const p = 0.45 + Math.sin(timeSec * 4.5 + e.id) * 0.18;
+      gg.fillStyle(0x450a0a, 0.28);
+      gg.fillEllipse(e.x, e.y + 7, e.radius * 2.6, e.radius * 1.2);
+      gg.lineStyle(2, 0xdc2626, p);
+      gg.strokeEllipse(e.x, e.y + 7, e.radius * 2.6, e.radius * 1.2);
+    } else if (e.type === 'gargoyle') {
+      const p = 0.38 + Math.sin(timeSec * 5 + e.id) * 0.15;
+      gg.lineStyle(1.8, 0xc026d3, p);
+      gg.strokeEllipse(e.x, e.y + 7, e.radius * 2.2, e.radius * 1.0);
+    } else if (e.isBoss) {
+      const bossAura = e.type === 'yeti' ? 0x38bdf8 : e.type === 'golem' ? 0xff5a1f : 0x991b1b;
+      const p = 0.5 + Math.sin(timeSec * 3.5) * 0.2;
+      gg.fillStyle(bossAura, 0.16);
+      gg.fillEllipse(e.x, e.y + 8, e.radius * 2.8, e.radius * 1.3);
+      gg.lineStyle(2.4, bossAura, p);
+      gg.strokeEllipse(e.x, e.y + 8, e.radius * 2.8, e.radius * 1.3);
+    }
 
     if (e.slowTimer > 0) {
       gg.lineStyle(1.8, 0x8beeff, 0.78);
@@ -706,20 +745,32 @@ export class SpriteManager {
     }
 
     if (e.hp < e.maxHp || e.isBoss) {
-      const barW = e.isBoss ? 58 : 28;
+      const barW = e.isBoss ? 60 : e.type === 'deathknight' ? 36 : 28;
       const barH = e.isBoss ? 6 : 4;
       const barOffset =
         e.isBoss
-          ? 100
-          : e.type === 'bat'
-            ? 64
-            : e.type === 'knight'
-              ? 64
-              : e.type === 'orc' || e.type === 'shaman'
-                ? 52
-                : 42;
+          ? 102
+          : e.type === 'deathknight'
+            ? 74
+            : e.type === 'gargoyle'
+              ? 72
+              : e.type === 'bat' || e.type === 'knight'
+                ? 64
+                : e.type === 'berserker'
+                  ? 58
+                  : e.type === 'orc' || e.type === 'shaman'
+                    ? 52
+                    : 42;
       const barCol =
-        e.type === 'yeti' ? 0x56d8ff : e.type === 'golem' ? 0xff7b29 : e.isBoss ? 0xff4d4f : 0xe84848;
+        e.type === 'yeti'
+          ? 0x56d8ff
+          : e.type === 'golem'
+            ? 0xff7b29
+            : e.type === 'deathknight'
+              ? 0xdc2626
+              : e.isBoss
+                ? 0xff4d4f
+                : 0xe84848;
       this.drawHealthBar(e.x, e.y - barOffset - bob, barW, barH, e.hp / e.maxHp, barCol);
     }
   }

@@ -416,7 +416,7 @@ export class BattleScene extends Phaser.Scene {
         const isBoss = Boolean(ENEMY_DEFS[ev.enemyType]?.isBoss);
         const bossSparkCol = ev.enemyType === 'yeti' ? 0x7ae7ff : ev.enemyType === 'golem' ? 0xff7b29 : 0x62d450;
         this.effects.spawnGoldPopup(ev.x, ev.y, ev.bounty);
-        this.effects.spawnEnemyDeath(ev.x, ev.y, ev.enemyType);
+        this.effects.spawnEnemyDeath(ev.x, ev.y, ev.enemyType, ev.facing);
         this.effects.spawnSparks(ev.x, ev.y, isBoss ? bossSparkCol : 0xffd56b, isBoss ? 24 : 5);
         soundEngine.playCoinChime();
         if (isBoss) this.effects.addTrauma(0.65);

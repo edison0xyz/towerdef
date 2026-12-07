@@ -88,6 +88,29 @@ interface ScorchMark {
   maxLife: number;
 }
 
+interface BloodPool {
+  x: number;
+  y: number;
+  rx: number;
+  ry: number;
+  colorDark: number;
+  colorBright: number;
+  droplets: { dx: number; dy: number; r: number }[];
+  life: number;
+  maxLife: number;
+}
+
+interface FallenCorpse {
+  sprite: Phaser.GameObjects.Image;
+  targetAngle: number;
+  fallElapsed: number;
+  fallDuration: number;
+  baseScaleX: number;
+  baseScaleY: number;
+  life: number;
+  maxLife: number;
+}
+
 interface BlastSpriteEffect {
   sprite: Phaser.GameObjects.Image;
   life: number;
@@ -135,6 +158,8 @@ interface DamageBadgeSlot {
 
 const MAX_POOLED_LABELS = 48;
 const MAX_POOLED_DAMAGE_BADGES = 56;
+const MAX_CORPSES = 48;
+const MAX_BLOOD_POOLS = 68;
 const BADGE_CANVAS_W = 164;
 const BADGE_CANVAS_H = 68;
 
@@ -153,6 +178,8 @@ export class EffectsManager {
   private lightningBolts: LightningBolt[] = [];
   private blastSprites: BlastSpriteEffect[] = [];
   private scorches: ScorchMark[] = [];
+  private bloodPools: BloodPool[] = [];
+  private corpses: FallenCorpse[] = [];
 
   // Pooled floating text labels & MapleStory HiDPI damage badges (zero GC churn!)
   private labelPool: FloatingLabel[] = [];
@@ -693,8 +720,9 @@ export class EffectsManager {
     this.spawnSparks(x, y, color, 10);
   }
 
-  spawnEnemyDeath(x: number, y: number, enemyType: EnemyType): void {
+  spawnEnemyDeath(x: number, y: number, enemyType: EnemyType, facing = 1): void {
     const isBoss = enemyType === 'troll' || enemyType === 'yeti' || enemyType === 'golem';
+    const isElite = enemyType === 'deathknight' || enemyType === 'berserker' || enemyType === 'gargoyle';
     const puffCount = isBoss ? 12 : 5;
     const puffColor =
       enemyType === 'yeti'
@@ -703,9 +731,119 @@ export class EffectsManager {
           ? 0xff7b29
           : enemyType === 'troll'
             ? 0x6ea35a
-            : enemyType === 'knight'
-              ? 0xc2cbd4
-              : 0xd9d2be;
+            : enemyType === 'deathknight'
+              ? 0x450a0a
+              : enemyType === 'knight'
+                ? 0xc2cbd4
+                : 0xd9d2be;
+
+    // 1. Long-lasting Blood / Ichor Splatter Pool on the road!
+    const colorDark =
+      enemyType === 'golem'
+        ? 0x7c2d12
+        : enemyType === 'gargoyle'
+          ? 0x4c1d6e
+          : enemyType === 'yeti'
+            ? 0x5c182a
+            : 0x690d12;
+    const colorBright =
+      enemyType === 'golem'
+        ? 0xea580c
+        : enemyType === 'gargoyle'
+          ? 0x9f1239
+          : enemyType === 'troll'
+            ? 0x8f1d1d
+            : 0xb91c1c;
+
+    const poolRadius = isBoss ? 34 : isElite ? 22 : 16;
+    const droplets: { dx: number; dy: number; r: number }[] = [];
+    const dropCount = isBoss ? 9 : 5;
+    for (let i = 0; i < dropCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const d = poolRadius * (0.65 + Math.random() * 0.9);
+      droplets.push({
+        dx: Math.cos(a) * d,
+        dy: Math.sin(a) * d * 0.55,
+        r: (isBoss ? 4.2 : 2.2) + Math.random() * (isBoss ? 3.5 : 2.3),
+      });
+    }
+    if (this.bloodPools.length >= MAX_BLOOD_POOLS) {
+      this.bloodPools.shift();
+    }
+    this.bloodPools.push({
+      x,
+      y: y + 5,
+      rx: poolRadius * (0.95 + Math.random() * 0.25),
+      ry: poolRadius * 0.52,
+      colorDark,
+      colorBright,
+      droplets,
+      life: isBoss ? 26 : 16,
+      maxLife: isBoss ? 26 : 16,
+    });
+
+    // Flying blood droplets spraying out on death!
+    const sprayCount = isBoss ? 18 : isElite ? 11 : 7;
+    for (let i = 0; i < sprayCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 45 + Math.random() * (isBoss ? 120 : 78);
+      this.particles.push({
+        x,
+        y: y - 8,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 42,
+        life: 0.28 + Math.random() * 0.25,
+        maxLife: 0.53,
+        size: (isBoss ? 3.8 : 2.4) + Math.random() * 2.2,
+        color: i % 2 === 0 ? colorBright : colorDark,
+        gravity: 260,
+      });
+    }
+
+    // 2. Persistent Fallen Corpse sprite toppling onto the road!
+    const texKey = `enemy-${enemyType}`;
+    if (this.scene.textures.exists(texKey)) {
+      if (this.corpses.length >= MAX_CORPSES) {
+        const old = this.corpses.shift();
+        old?.sprite.destroy();
+      }
+      const scale =
+        enemyType === 'goblin'
+          ? 0.35
+          : enemyType === 'bat'
+            ? 0.4
+            : enemyType === 'gargoyle'
+              ? 0.47
+              : enemyType === 'shaman'
+                ? 0.42
+                : enemyType === 'orc'
+                  ? 0.43
+                  : enemyType === 'berserker'
+                    ? 0.47
+                    : enemyType === 'knight'
+                      ? 0.44
+                      : enemyType === 'deathknight'
+                        ? 0.51
+                        : 0.66;
+      const spr = this.scene.add
+        .image(x, y + 6, texKey)
+        .setOrigin(0.5, 0.78)
+        .setScale(scale, scale)
+        .setFlipX(facing < 0)
+        .setTint(enemyType === 'golem' ? 0x5c4742 : 0x705454)
+        .setDepth(5);
+      const corpseLife = isBoss ? 24 : 14;
+      this.corpses.push({
+        sprite: spr,
+        targetAngle: (facing >= 0 ? -84 : 84) + (Math.random() - 0.5) * 18,
+        fallElapsed: 0,
+        fallDuration: 0.18,
+        baseScaleX: scale,
+        baseScaleY: scale * 0.78,
+        life: corpseLife,
+        maxLife: corpseLife,
+      });
+    }
 
     for (let i = 0; i < puffCount; i++) {
       const a = (Math.PI * 2 * i) / puffCount + (Math.random() - 0.5) * 0.5;
@@ -723,10 +861,12 @@ export class EffectsManager {
       });
     }
 
-    const boneCount = isBoss ? 5 : 2;
+    // Longer-lasting tumbling skulls, bones & broken armor plates
+    const boneCount = isBoss ? 6 : isElite ? 4 : 2;
     for (let i = 0; i < boneCount; i++) {
       const kind: DeathDebris['kind'] =
-        i === 0 ? (enemyType === 'knight' || enemyType === 'golem' ? 'plate' : 'skull') : 'bone';
+        i === 0 ? (enemyType === 'knight' || enemyType === 'deathknight' || enemyType === 'golem' ? 'plate' : 'skull') : 'bone';
+      const debrisLife = isBoss ? 18 : 11;
       this.deathDebris.push({
         x: x + (Math.random() - 0.5) * 8,
         y: y - 8,
@@ -736,8 +876,8 @@ export class EffectsManager {
         angle: Math.random() * Math.PI * 2,
         vAngle: (Math.random() - 0.5) * 12,
         kind,
-        life: isBoss ? 3.2 : 2.3,
-        maxLife: isBoss ? 3.2 : 2.3,
+        life: debrisLife,
+        maxLife: debrisLife,
         scale: isBoss ? 1.4 : 1.0,
       });
     }
@@ -850,6 +990,44 @@ export class EffectsManager {
     }
 
     this.scorchGraphics.clear();
+    // Persistent blood splatter pools on the road!
+    for (let i = this.bloodPools.length - 1; i >= 0; i--) {
+      const bp = this.bloodPools[i];
+      bp.life -= realDt;
+      if (bp.life <= 0) {
+        this.bloodPools.splice(i, 1);
+        continue;
+      }
+      const fade = Math.min(1, bp.life / 3.2);
+      this.scorchGraphics.fillStyle(bp.colorDark, 0.72 * fade);
+      this.scorchGraphics.fillEllipse(bp.x, bp.y, bp.rx * 2, bp.ry * 2);
+      this.scorchGraphics.fillStyle(bp.colorBright, 0.52 * fade);
+      this.scorchGraphics.fillEllipse(bp.x + 2, bp.y - 1, bp.rx * 1.25, bp.ry * 1.2);
+      for (const dr of bp.droplets) {
+        this.scorchGraphics.fillStyle(bp.colorDark, 0.68 * fade);
+        this.scorchGraphics.fillEllipse(bp.x + dr.dx, bp.y + dr.dy, dr.r * 2.1, dr.r * 1.35);
+      }
+    }
+
+    // Persistent fallen monster corpses toppling & resting on the road!
+    for (let i = this.corpses.length - 1; i >= 0; i--) {
+      const c = this.corpses[i];
+      c.life -= realDt;
+      if (c.life <= 0) {
+        c.sprite.destroy();
+        this.corpses.splice(i, 1);
+        continue;
+      }
+      if (c.fallElapsed < c.fallDuration) {
+        c.fallElapsed = Math.min(c.fallDuration, c.fallElapsed + realDt);
+        const p = 1 - Math.pow(1 - c.fallElapsed / c.fallDuration, 2);
+        c.sprite.setAngle(c.targetAngle * p);
+        c.sprite.setScale(c.baseScaleX, c.baseScaleX + (c.baseScaleY - c.baseScaleX) * p);
+      }
+      const fade = Math.min(0.86, (c.life / 3.2) * 0.86);
+      c.sprite.setAlpha(fade);
+    }
+
     for (let i = this.scorches.length - 1; i >= 0; i--) {
       const sc = this.scorches[i];
       sc.life -= realDt;
@@ -1155,9 +1333,12 @@ export class EffectsManager {
       }
     }
     for (const b of this.blastSprites) b.sprite.destroy();
+    for (const c of this.corpses) c.sprite.destroy();
     this.labelPool = [];
     this.damagePool = [];
     this.blastSprites = [];
+    this.corpses = [];
+    this.bloodPools = [];
     this.particles = [];
     this.deathPuffs = [];
     this.deathDebris = [];

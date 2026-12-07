@@ -8,7 +8,8 @@ A streamlined, immediately playable 2D browser tower defense game built with **T
   - **Stage 1 — Emerald Highlands**: Lush meadow valley with sweeping S-curves, blue brooks, and the **Forest Troll** boss.
   - **Stage 2 — Frostpeak Pass**: Snow-dusted alpine pass with aerial assaults and the **Frost Yeti** boss (78% slow resistance).
   - **Stage 3 — Ashen Caldera**: Volcanic basalt gauntlet with **2 converging Goblin Cave entrances**, pincer wave formations, and the **Magma Golem** boss (52% physical armor).
-- **3 Difficulty Modes**: **Normal** (20 lives), **Veteran** (15 lives, +28% HP, +10% speed, 1.3× score), and **Heroic** (10 lives, +52% HP, +16% speed, 1.7× score), with per-stage stars and best scores saved in `localStorage`.
+- **3 Difficulty Modes & Steep Late-Wave Scaling**: **Normal** (20 lives), **Veteran** (15 lives, +28% HP, +10% speed, 1.3× score), and **Heroic** (10 lives, +52% HP, +16% speed, 1.7× score), with gentler Waves 1–2 and steeply scaling hardy late-game waves (`0.84× → 3.45×` HP).
+- **11 Monster Archetypes & Persistent Battlefield Carnage**: Goblin, Orc Warrior, **Orc Berserker** (enrages below 50% HP), Goblin Bat Rider, **Dread Gargoyle** (45% magic-resistant flyer), Orc Shaman (AoE healer), Armored Knight, **Death Knight** (72% armor + 25% magic resist), plus **Forest Troll**, **Frost Yeti**, and **Magma Golem** biome bosses. Slain enemies leave lingering blood splatters, bones, and fallen corpses on the road.
 - **4 Tower Archetypes with Level 4 Upgrades (+ 70% Sell Refund)**:
   - **Archer Tower (70g)**: Fast physical arrows (ground & flying). Branches at **Lv.4** into **Volley Marksman** (3-target multishot) or **Repeater Bastion** (blistering rapid fire).
   - **Ice Tower (70g)**: Extended-range **Frost Nova** AoE slow + homing **Icicle Spears** that chill targets. Upgrades at **Lv.4** to **Glacial Sovereign** (268 range + twin Icicle Spears).

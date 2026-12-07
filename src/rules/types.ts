@@ -6,7 +6,18 @@ export interface Vec2 {
 export type TowerType = 'archer' | 'ice' | 'mage' | 'artillery';
 export type ArcherSpecialization = 'multishot' | 'rapid';
 export type HeroWeaponSpec = 'dual_swords' | 'polearm';
-export type EnemyType = 'goblin' | 'orc' | 'bat' | 'shaman' | 'knight' | 'troll' | 'yeti' | 'golem';
+export type EnemyType =
+  | 'goblin'
+  | 'orc'
+  | 'berserker'
+  | 'bat'
+  | 'gargoyle'
+  | 'shaman'
+  | 'knight'
+  | 'deathknight'
+  | 'troll'
+  | 'yeti'
+  | 'golem';
 export type DamageType = 'physical' | 'magic' | 'explosive' | 'frost';
 export type TargetingMode = 'first' | 'strongest' | 'closest';
 export type SpellType = 'reinforcements' | 'meteor';
@@ -75,7 +86,9 @@ export interface EnemyDefinition {
   maxHp: number;
   speed: number;
   armor: number;
+  magicResist?: number; // 0..0.8 reduction to magic & frost damage
   slowResist?: number; // 0..0.9 reduction to incoming slow factor
+  enrageSpeedMult?: number; // speed multiplier when below 50% HP
   flying?: boolean;
   healAmount?: number;
   healRadius?: number;
@@ -223,7 +236,9 @@ export interface EnemyEntity {
   maxHp: number;
   speed: number;
   armor: number;
+  magicResist: number;
   slowResist: number;
+  enrageSpeedMult: number;
   flying: boolean;
   healCooldown: number;
   castAnim: number;
@@ -323,7 +338,7 @@ export type GameEvent =
     }
   | { type: 'melee_clash'; x: number; y: number; heavy?: boolean }
   | { type: 'explosion'; x: number; y: number; radius: number; isMeteor: boolean }
-  | { type: 'enemy_killed'; x: number; y: number; enemyType: EnemyType; bounty: number }
+  | { type: 'enemy_killed'; x: number; y: number; enemyType: EnemyType; bounty: number; facing: number }
   | { type: 'enemy_leaked'; x: number; y: number; enemyType: EnemyType; livesLost: number }
   | { type: 'soldier_spawned'; x: number; y: number; isTemporary: boolean }
   | { type: 'soldier_died'; x: number; y: number }

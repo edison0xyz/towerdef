@@ -650,6 +650,78 @@
       },
       "license": "Project-owned generated game asset",
       "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-berserker",
+      "path": "assets/sprites/enemy-berserker.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_asset",
+        "tool": "Pillow deterministic elite variant (Orc Berserker elite frame 1)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-berserker-2",
+      "path": "assets/sprites/enemy-berserker-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_asset",
+        "tool": "Pillow deterministic elite variant (Orc Berserker elite frame 2)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-gargoyle",
+      "path": "assets/sprites/enemy-gargoyle.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_asset",
+        "tool": "Pillow deterministic elite variant (Dread Gargoyle flying magic-resistant elite frame 1)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-gargoyle-2",
+      "path": "assets/sprites/enemy-gargoyle-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_asset",
+        "tool": "Pillow deterministic elite variant (Dread Gargoyle flying magic-resistant elite frame 2)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-deathknight",
+      "path": "assets/sprites/enemy-deathknight.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_asset",
+        "tool": "Pillow deterministic elite variant (Death Knight dark obsidian dreadlord elite frame 1)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-deathknight-2",
+      "path": "assets/sprites/enemy-deathknight-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_asset",
+        "tool": "Pillow deterministic elite variant (Death Knight dark obsidian dreadlord elite frame 2)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
     }
   ]
 }
