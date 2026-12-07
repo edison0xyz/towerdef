@@ -580,6 +580,32 @@
       },
       "license": "Project-owned generated game asset",
       "technical_checks_passed": true
+    },
+    {
+      "id": "tower-archer-4-multishot",
+      "path": "assets/sprites/tower-archer-4-multishot.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_edit",
+        "base": "tower-archer-3.png",
+        "post_processing": "Emerald sylvan Lv4 Volley Marksman palette variant derived from tower-archer-3.png"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-archer-4-rapid",
+      "path": "assets/sprites/tower-archer-4-rapid.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_edit",
+        "base": "tower-archer-3.png",
+        "post_processing": "Crimson-slate Lv4 Repeater Bastion palette variant derived from tower-archer-3.png"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
     }
   ]
 }
