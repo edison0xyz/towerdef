@@ -10,7 +10,6 @@ import {
 import { getSellRefund, getTowerStats, getUpgradeCost } from '../rules/simulation.ts';
 import { loadProgress } from '../rules/storage.ts';
 import type { GameState, SpellType, TowerEntity, TowerType } from '../rules/types.ts';
-import { drawTowerIcon } from '../render/entityRenderer.ts';
 import type { BattleScene } from './BattleScene.ts';
 
 export class HudScene extends Phaser.Scene {
@@ -38,6 +37,7 @@ export class HudScene extends Phaser.Scene {
   private meteorCdText!: Phaser.GameObjects.Text;
   private heroLevelText!: Phaser.GameObjects.Text;
   private heroCdText!: Phaser.GameObjects.Text;
+  private heroPortraitImg!: Phaser.GameObjects.Image;
   private modeHintText!: Phaser.GameObjects.Text;
 
   // Next-wave skull at Goblin Cave entrance
@@ -377,6 +377,11 @@ export class HudScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(105);
 
+    this.heroPortraitImg = this.add
+      .image(hx, hy - 3, 'ally-hero')
+      .setScale(0.36)
+      .setDepth(102);
+
     const heroZone = this.add.zone(hx, hy, 68, 68).setInteractive({ useHandCursor: true }).setDepth(106);
     heroZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
       ev.stopPropagation();
@@ -476,18 +481,7 @@ export class HudScene extends Phaser.Scene {
     this.spellGraphics.fillStyle(heroSelected ? 0x45381b : h.alive ? 0x223045 : 0x1a1d22, 1);
     this.spellGraphics.fillRoundedRect(hx - 32, hy - 32, 64, 64, 12);
 
-    // Mini Paladin helmet portrait
-    this.spellGraphics.fillStyle(h.alive ? 0xb8252c : 0x5c3638, 1);
-    this.spellGraphics.fillTriangle(hx - 15, hy + 14, hx + 15, hy + 14, hx, hy - 8);
-    this.spellGraphics.fillStyle(h.alive ? 0xd9e3ec : 0x6c737a, 1);
-    this.spellGraphics.fillCircle(hx, hy - 4, 13);
-    this.spellGraphics.fillStyle(0x1c2229, 1);
-    this.spellGraphics.fillRect(hx - 7, hy - 6, 14, 3.5);
-    // Golden wings & crest
-    this.spellGraphics.fillStyle(h.alive ? 0xffd24c : 0x7d714a, 1);
-    this.spellGraphics.fillTriangle(hx, hy - 22, hx - 4, hy - 14, hx + 4, hy - 14);
-    this.spellGraphics.fillTriangle(hx - 12, hy - 4, hx - 22, hy - 14, hx - 10, hy + 2);
-    this.spellGraphics.fillTriangle(hx + 12, hy - 4, hx + 22, hy - 14, hx + 10, hy + 2);
+    this.heroPortraitImg.setAlpha(h.alive ? 1 : 0.35);
 
     // Live Hero HP bar along bottom of portrait
     const hpRatio = h.alive ? Math.max(0, h.hp / h.maxHp) : 0;
@@ -730,24 +724,28 @@ export class HudScene extends Phaser.Scene {
       const btnG = this.add.graphics();
       const drawBtn = (hover: boolean) => {
         btnG.clear();
-        btnG.fillStyle(0x121518, 0.75);
-        btnG.fillCircle(bx, by + 2, 27);
+        btnG.fillStyle(0x121518, 0.78);
+        btnG.fillCircle(bx, by + 2, 29);
         btnG.fillStyle(hover && affordable ? 0x3b4452 : affordable ? 0x242b33 : 0x1e2024, 1);
-        btnG.fillCircle(bx, by, 26);
+        btnG.fillCircle(bx, by, 28);
         btnG.lineStyle(hover ? 3 : 2, affordable ? (hover ? 0xffe478 : def.accentColor) : 0x5c4444, 1);
-        btnG.strokeCircle(bx, by, 26);
-        drawTowerIcon(btnG, item.type, bx, by - 3, 0.92);
+        btnG.strokeCircle(bx, by, 28);
 
         // Cost pill at bottom of circle
         btnG.fillStyle(affordable ? 0x2d2412 : 0x3a1c1c, 0.96);
-        btnG.fillRoundedRect(bx - 21, by + 13, 42, 16, 6);
+        btnG.fillRoundedRect(bx - 21, by + 15, 42, 16, 6);
         btnG.lineStyle(1, affordable ? 0xe5b94c : 0xa34343, 1);
-        btnG.strokeRoundedRect(bx - 21, by + 13, 42, 16, 6);
+        btnG.strokeRoundedRect(bx - 21, by + 15, 42, 16, 6);
       };
       drawBtn(false);
 
+      const iconImg = this.add
+        .image(bx, by - 4, `tower-${item.type}-1`)
+        .setScale(0.27)
+        .setAlpha(affordable ? 1 : 0.45);
+
       const costTxt = this.add
-        .text(bx, by + 21, `${cost}g`, {
+        .text(bx, by + 23, `${cost}g`, {
           fontFamily: 'system-ui, -apple-system, sans-serif',
           fontSize: '11px',
           fontStyle: 'bold',
@@ -756,7 +754,7 @@ export class HudScene extends Phaser.Scene {
         .setOrigin(0.5);
 
       const nameTxt = this.add
-        .text(bx, by - 34, def.shortName, {
+        .text(bx, by - 36, def.shortName, {
           fontFamily: 'system-ui, -apple-system, sans-serif',
           fontSize: '11px',
           fontStyle: 'bold',
@@ -766,14 +764,16 @@ export class HudScene extends Phaser.Scene {
         })
         .setOrigin(0.5);
 
-      const zone = this.add.zone(bx, by, 56, 56).setInteractive({ useHandCursor: affordable });
+      const zone = this.add.zone(bx, by, 60, 60).setInteractive({ useHandCursor: affordable });
       zone.on('pointerover', () => {
         drawBtn(true);
+        iconImg.setScale(0.3);
         this.battle.setPreviewRange(cx, cy, def.levels[0].range, def.accentColor);
         this.showRadialTooltip(cx, cy - 114, `${def.name} (${cost}g) — ${def.description}`);
       });
       zone.on('pointerout', () => {
         drawBtn(false);
+        iconImg.setScale(0.27);
         this.battle.clearPreviewRange();
         this.radialTooltip.setVisible(false);
       });
@@ -785,7 +785,7 @@ export class HudScene extends Phaser.Scene {
         }
       });
 
-      this.radialContainer.add([btnG, costTxt, nameTxt, zone]);
+      this.radialContainer.add([btnG, iconImg, costTxt, nameTxt, zone]);
     }
   }
 

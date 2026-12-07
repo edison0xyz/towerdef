@@ -16,7 +16,6 @@ import {
   drainEvents,
   getTowerByPlot,
   getTowerStats,
-  isSoldierInspiredByHero,
   ROAD_PATH,
   sellTower,
   setBarracksRallyPoint,
@@ -32,14 +31,11 @@ import {
 } from '../render/mapRenderer.ts';
 import {
   drawBuildPlot,
-  drawEnemy,
-  drawHero,
   drawPendingMeteor,
   drawProjectile,
   drawRallyFlag,
-  drawSoldier,
-  drawTower,
 } from '../render/entityRenderer.ts';
+import { preloadGameSprites, SpriteManager } from '../render/spriteManager.ts';
 import { EffectsManager } from '../render/effectsManager.ts';
 import { soundEngine } from '../audio/soundEngine.ts';
 import { recordRunResult } from '../rules/storage.ts';
@@ -59,10 +55,11 @@ export class BattleScene extends Phaser.Scene {
   public previewRange: { x: number; y: number; radius: number; color: number } | null = null;
 
   private mapLayers!: MapAnimatedLayers;
+  private spriteManager!: SpriteManager;
   private castleDamageFlash = 0;
   private plotGraphics!: Phaser.GameObjects.Graphics;
   private rangeGraphics!: Phaser.GameObjects.Graphics;
-  private entityGraphics!: Phaser.GameObjects.Graphics;
+  private flagGraphics!: Phaser.GameObjects.Graphics;
   private projectileGraphics!: Phaser.GameObjects.Graphics;
   private reticleGraphics!: Phaser.GameObjects.Graphics;
   private effects!: EffectsManager;
@@ -81,13 +78,18 @@ export class BattleScene extends Phaser.Scene {
     this.castleDamageFlash = 0;
   }
 
+  preload(): void {
+    preloadGameSprites(this);
+  }
+
   create(): void {
     this.mapLayers = drawBattlefieldMap(this);
 
     this.rangeGraphics = this.add.graphics().setDepth(6);
     this.plotGraphics = this.add.graphics().setDepth(8);
-    this.entityGraphics = this.add.graphics().setDepth(14);
-    this.projectileGraphics = this.add.graphics().setDepth(22);
+    this.flagGraphics = this.add.graphics().setDepth(17);
+    this.spriteManager = new SpriteManager(this);
+    this.projectileGraphics = this.add.graphics().setDepth(26);
     this.reticleGraphics = this.add.graphics().setDepth(30);
     this.effects = new EffectsManager(this);
 
@@ -100,6 +102,7 @@ export class BattleScene extends Phaser.Scene {
     this.events.emit('state-synced', this.state);
 
     this.events.once('shutdown', () => {
+      this.spriteManager.destroy();
       this.effects.destroy();
     });
   }
@@ -480,54 +483,26 @@ export class BattleScene extends Phaser.Scene {
       drawBuildPlot(this.plotGraphics, plot.x, plot.y, isHovered, isSelected);
     }
 
-    // 3. Y-sorted entities (towers, rally flags, soldiers, enemies)
-    this.entityGraphics.clear();
-    type DrawItem = { sortY: number; draw: () => void };
-    const items: DrawItem[] = [];
+    // 3. Hand-painted Y-sorted sprites (towers, soldiers, hero, enemies, landmarks) + rally flags
+    const selectedTowerId =
+      this.interactionMode.kind === 'tower_menu' || this.interactionMode.kind === 'rally_pick'
+        ? this.interactionMode.towerId
+        : null;
+    this.spriteManager.sync(
+      this.state,
+      timeSec,
+      selectedTowerId,
+      this.interactionMode.kind === 'hero_move',
+      (id) => this.effects.getTowerPopScale(id),
+      this.castleDamageFlash,
+    );
 
+    this.flagGraphics.clear();
     for (const tower of this.state.towers) {
-      const selected =
-        (this.interactionMode.kind === 'tower_menu' || this.interactionMode.kind === 'rally_pick') &&
-        this.interactionMode.towerId === tower.id;
-      const popScale = this.effects.getTowerPopScale(tower.id);
-      items.push({
-        sortY: tower.y,
-        draw: () => drawTower(this.entityGraphics, tower, timeSec, popScale, selected),
-      });
       if (tower.type === 'barracks' && tower.rallyPoint) {
-        const rp = tower.rallyPoint;
-        items.push({
-          sortY: rp.y - 4,
-          draw: () => drawRallyFlag(this.entityGraphics, rp.x, rp.y, timeSec, selected),
-        });
+        drawRallyFlag(this.flagGraphics, tower.rallyPoint.x, tower.rallyPoint.y, timeSec, tower.id === selectedTowerId);
       }
     }
-
-    for (const soldier of this.state.soldiers) {
-      const inspired = isSoldierInspiredByHero(this.state, soldier);
-      items.push({
-        sortY: soldier.y,
-        draw: () => drawSoldier(this.entityGraphics, soldier, inspired),
-      });
-    }
-
-    if (this.state.hero.alive) {
-      const heroSelected = this.interactionMode.kind === 'hero_move';
-      items.push({
-        sortY: this.state.hero.y,
-        draw: () => drawHero(this.entityGraphics, this.state.hero, timeSec, heroSelected),
-      });
-    }
-
-    for (const enemy of this.state.enemies) {
-      items.push({
-        sortY: enemy.y,
-        draw: () => drawEnemy(this.entityGraphics, enemy),
-      });
-    }
-
-    items.sort((a, b) => a.sortY - b.sortY);
-    for (const item of items) item.draw();
 
     // 4. Projectiles & falling meteors
     this.projectileGraphics.clear();

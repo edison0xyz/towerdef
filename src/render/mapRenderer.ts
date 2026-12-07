@@ -178,13 +178,10 @@ export function drawBattlefieldMap(scene: Phaser.Scene): MapAnimatedLayers {
     drawPineTree(g, t.x, t.y, t.s);
   }
 
-  // 4. GOBLIN CAVE ENTRANCE (upper-left around x=60, y=162)
-  drawGoblinCave(g, 60, 162);
-  const caveAccents = scene.add.graphics().setDepth(4);
-
-  // 5. CASTLE GATE (right side around x=1196, y=392)
-  drawCastleGate(g, 1196, 392);
-  const castleOverlay = scene.add.graphics().setDepth(18);
+  // 4. Landmarks (hand-painted Goblin Cave & Castle Gate rendered by SpriteManager;
+  // draw animated cave eyes/torches & castle damage/warning overlay on top!)
+  const caveAccents = scene.add.graphics().setDepth(16);
+  const castleOverlay = scene.add.graphics().setDepth(19);
 
   return { bgGraphics: g, streamRipples, caveAccents, castleOverlay };
 }
@@ -285,99 +282,6 @@ function drawPineTree(g: Phaser.GameObjects.Graphics, x: number, y: number, s: n
   }
 }
 
-function drawGoblinCave(g: Phaser.GameObjects.Graphics, x: number, y: number): void {
-  g.fillStyle(0x22381c, 0.5);
-  g.fillEllipse(x - 6, y + 26, 125, 58);
-
-  g.fillStyle(0x4c4e52, 1);
-  g.fillEllipse(x - 16, y - 8, 118, 108);
-  g.fillStyle(0x63666b, 1);
-  g.fillEllipse(x - 26, y - 22, 86, 68);
-  g.fillStyle(0x3f6d32, 1);
-  g.fillEllipse(x - 18, y - 48, 86, 30);
-
-  g.fillStyle(0x161215, 1);
-  g.fillEllipse(x + 8, y + 2, 50, 56);
-  g.fillRect(x - 17, y + 2, 50, 26);
-
-  g.fillStyle(0x5c3a1f, 1);
-  g.fillRect(x - 14, y - 28, 7, 56);
-  g.fillRect(x + 22, y - 28, 7, 56);
-  g.fillStyle(0x6d4728, 1);
-  g.fillRect(x - 18, y - 32, 52, 9);
-
-  g.fillStyle(0xe8e0cb, 1);
-  g.fillCircle(x + 8, y - 34, 7);
-  g.fillRect(x + 4, y - 30, 8, 4);
-  g.fillStyle(0x1a1516, 1);
-  g.fillCircle(x + 5.5, y - 34.5, 1.7);
-  g.fillCircle(x + 10.5, y - 34.5, 1.7);
-
-  // Torch handles (animated flames drawn in caveAccents)
-  for (const ty of [y - 16, y + 18]) {
-    g.fillStyle(0x4a2f18, 1);
-    g.fillRect(x + 28, ty, 4, 12);
-  }
-}
-
-function drawCastleGate(g: Phaser.GameObjects.Graphics, x: number, y: number): void {
-  g.fillStyle(0x1f361a, 0.5);
-  g.fillEllipse(x + 4, y + 48, 130, 44);
-
-  g.fillStyle(0x888f96, 1);
-  g.fillRect(x - 36, y - 58, 92, 112);
-  g.lineStyle(2, 0x50565c, 1);
-  g.strokeRect(x - 36, y - 58, 92, 112);
-
-  g.lineStyle(1, 0x676e75, 0.65);
-  for (let by = y - 44; by < y + 48; by += 14) {
-    g.beginPath();
-    g.moveTo(x - 35, by);
-    g.lineTo(x + 54, by);
-    g.strokePath();
-  }
-
-  g.fillStyle(0x211d24, 1);
-  g.fillRect(x - 36, y - 16, 36, 46);
-  g.fillCircle(x - 18, y - 16, 18);
-  g.lineStyle(4, 0xb2b9c0, 1);
-  g.strokeCircle(x - 18, y - 16, 19);
-
-  g.lineStyle(2, 0x454952, 1);
-  for (let gx = x - 30; gx <= x - 6; gx += 6) {
-    g.beginPath();
-    g.moveTo(gx, y - 32);
-    g.lineTo(gx, y + 28);
-    g.strokePath();
-  }
-  for (let gy = y - 20; gy <= y + 18; gy += 12) {
-    g.beginPath();
-    g.moveTo(x - 35, gy);
-    g.lineTo(x - 1, gy);
-    g.strokePath();
-  }
-
-  for (const ty of [y - 68, y + 36]) {
-    g.fillStyle(0x9ca4ac, 1);
-    g.fillRect(x - 42, ty, 44, 42);
-    g.lineStyle(2, 0x52585e, 1);
-    g.strokeRect(x - 42, ty, 44, 42);
-    g.fillStyle(0xb6bec6, 1);
-    for (let cx = x - 44; cx <= x - 8; cx += 12) {
-      g.fillRect(cx, ty - 7, 8, 9);
-    }
-    g.fillStyle(0x2b5a9e, 1);
-    g.fillTriangle(x - 20, ty - 28, x - 46, ty - 5, x + 6, ty - 5);
-    g.lineStyle(1.5, 0x1a3864, 1);
-    g.strokeTriangle(x - 20, ty - 28, x - 46, ty - 5, x + 6, ty - 5);
-  }
-
-  g.fillStyle(0xd9a734, 1);
-  g.fillCircle(x - 18, y - 42, 9);
-  g.fillStyle(0xb8292f, 1);
-  g.fillCircle(x - 18, y - 42, 6);
-}
-
 export function drawAnimatedMapAccents(
   layers: MapAnimatedLayers,
   timeSec: number,
@@ -390,85 +294,42 @@ export function drawAnimatedMapAccents(
   drawStreamRippleTrack(layers.streamRipples, UPPER_STREAM, timeSec, 0.0);
   drawStreamRippleTrack(layers.streamRipples, LOWER_STREAM, timeSec, 0.45);
 
-  // 2. Goblin Cave blinking eyes & flickering torches
+  // 2. Subtle blinking red eyes & torch glow over the hand-painted Goblin Cave
   const cave = layers.caveAccents;
   cave.clear();
-  const caveX = 60;
-  const caveY = 162;
   const blink = Math.sin(timeSec * 2.2) > -0.85;
   if (blink) {
     const pulse = 0.65 + 0.35 * Math.sin(timeSec * 5);
     cave.fillStyle(0xff3838, pulse);
-    cave.fillCircle(caveX + 2, caveY - 3, 2.5);
-    cave.fillCircle(caveX + 10, caveY - 3, 2.5);
+    cave.fillCircle(67, 166, 2.2);
+    cave.fillCircle(74, 166, 2.2);
   }
-  for (let i = 0; i < 2; i++) {
-    const ty = i === 0 ? caveY - 16 : caveY + 18;
-    const flick = Math.sin(timeSec * 14 + i * 2.4) * 1.3;
-    cave.fillStyle(0xff771f, 0.32);
-    cave.fillCircle(caveX + 30, ty - 3, 9 + flick * 0.6);
-    cave.fillStyle(0xff9224, 0.92);
-    cave.fillCircle(caveX + 30 + flick * 0.3, ty - 2, 5 + flick * 0.3);
-    cave.fillStyle(0xffe678, 1);
-    cave.fillCircle(caveX + 30, ty - 3, 2.4);
-  }
+  const flick = Math.sin(timeSec * 14) * 1.4;
+  cave.fillStyle(0xff8424, 0.24);
+  cave.fillCircle(61, 168, 9 + flick * 0.5);
+  cave.fillCircle(104, 146, 9 - flick * 0.5);
 
-  // 3. Castle fluttering banners + progressive wall damage + subtle damage flash on leak
+  // 3. Castle subtle warning pulse & damage flash when lives drop
   const castle = layers.castleOverlay;
   castle.clear();
   const cx = 1196;
-  const cy = 392;
-  const wave = Math.sin(timeSec * 5.2) * 3.5;
-
-  for (const ty of [cy - 96, cy + 8]) {
-    const bx = cx - 20;
-    castle.lineStyle(2, 0xead494, 1);
-    castle.beginPath();
-    castle.moveTo(bx, ty);
-    castle.lineTo(bx, ty - 18);
-    castle.strokePath();
-
-    castle.fillStyle(0xc82c32, 1);
-    castle.fillTriangle(bx, ty - 18, bx + 18, ty - 14 + wave, bx, ty - 8);
-    castle.fillStyle(0xf2c94c, 1);
-    castle.fillCircle(bx + 5, ty - 13 + wave * 0.35, 2);
-  }
-
-  // Progressive battle scars on the castle masonry as lives drop
+  const cy = 386;
   const lifeRatio = maxLives > 0 ? lives / maxLives : 0;
-  if (lifeRatio <= 0.75) {
-    castle.lineStyle(1.8, 0x26292e, 0.8);
-    castle.beginPath();
-    castle.moveTo(cx + 8, cy - 44);
-    castle.lineTo(cx + 15, cy - 30);
-    castle.lineTo(cx + 11, cy - 18);
-    castle.strokePath();
-  }
+
   if (lifeRatio <= 0.5) {
-    castle.lineStyle(2, 0x222429, 0.9);
-    castle.beginPath();
-    castle.moveTo(cx + 28, cy + 4);
-    castle.lineTo(cx + 19, cy + 18);
-    castle.lineTo(cx + 26, cy + 31);
-    castle.strokePath();
-    // Subtle smoldering ember near gate
-    const emberY = cy - 18 - ((timeSec * 18) % 24);
-    castle.fillStyle(0xff7733, 0.55);
-    castle.fillCircle(cx - 8 + Math.sin(timeSec * 5) * 4, emberY, 2);
+    const emberY = cy - 10 - ((timeSec * 18) % 26);
+    castle.fillStyle(0xff7733, 0.6);
+    castle.fillCircle(cx - 12 + Math.sin(timeSec * 5) * 5, emberY, 2.2);
   }
   if (lifeRatio <= 0.25) {
-    // Subtle urgent crimson pulse around the portcullis when critical
-    const warnAlpha = 0.14 + 0.12 * Math.sin(timeSec * 7);
+    const warnAlpha = 0.16 + 0.12 * Math.sin(timeSec * 7);
     castle.fillStyle(0xff3838, warnAlpha);
-    castle.fillCircle(cx - 18, cy + 2, 34);
+    castle.fillCircle(cx - 8, cy + 4, 42);
   }
 
-  // Subtle immediate Castle Gate damage flash whenever an enemy leaks!
   if (castleDamageFlash > 0) {
     const f = Math.min(1, castleDamageFlash / 0.45);
-    castle.fillStyle(0xff4238, f * 0.42);
-    castle.fillRoundedRect(cx - 42, cy - 66, 98, 134, 8);
-    castle.lineStyle(3.5, 0xff9d5c, f * 0.9);
-    castle.strokeCircle(cx - 18, cy + 4, 24 + (1 - f) * 28);
+    castle.lineStyle(3.5, 0xff8d4d, f * 0.9);
+    castle.strokeCircle(cx - 10, cy + 6, 30 + (1 - f) * 34);
   }
 }
