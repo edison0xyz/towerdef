@@ -57,6 +57,7 @@ export class BattleScene extends Phaser.Scene {
   private reticleGraphics!: Phaser.GameObjects.Graphics;
   private effects!: EffectsManager;
   private pointerWorld = { x: GAME_WIDTH / 2, y: GAME_HEIGHT / 2 };
+  private uiClickConsumedAt = -1;
 
   constructor() {
     super('battle');
@@ -82,11 +83,24 @@ export class BattleScene extends Phaser.Scene {
     this.effects = new EffectsManager(this);
 
     this.setupWorldInput();
+    if (!this.scene.isActive('hud')) {
+      this.scene.launch('hud');
+    } else {
+      this.scene.bringToTop('hud');
+    }
     this.events.emit('state-synced', this.state);
 
     this.events.once('shutdown', () => {
       this.effects.destroy();
     });
+  }
+
+  public consumeUiClick(): void {
+    this.uiClickConsumedAt = this.time.now;
+  }
+
+  public toggleMute(): void {
+    this.events.emit('toggle-mute-request');
   }
 
   private setupWorldInput(): void {
@@ -97,6 +111,9 @@ export class BattleScene extends Phaser.Scene {
     });
 
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      // Skip if HUD scene already consumed this click on the same frame
+      if (Math.abs(this.time.now - this.uiClickConsumedAt) < 25) return;
+
       // Right-click cancels targeting or closes menu
       if (pointer.rightButtonDown()) {
         this.clearInteraction();
@@ -106,8 +123,9 @@ export class BattleScene extends Phaser.Scene {
       const x = pointer.worldX;
       const y = pointer.worldY;
 
-      // Ignore clicks inside the top HUD bar
+      // Ignore clicks inside the top HUD bar or bottom-left spell dock
       if (y < 58) return;
+      if (x < 200 && y > 605) return;
 
       if (this.interactionMode.kind === 'rally_pick') {
         const res = setBarracksRallyPoint(this.state, this.interactionMode.towerId, x, y);
@@ -261,6 +279,9 @@ export class BattleScene extends Phaser.Scene {
   }
 
   public restartGame(): void {
+    if (this.scene.isActive('hud')) {
+      this.scene.stop('hud');
+    }
     this.scene.restart();
   }
 
