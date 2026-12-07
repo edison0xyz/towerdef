@@ -24,6 +24,8 @@ export class HudScene extends Phaser.Scene {
   private pauseBtnText!: Phaser.GameObjects.Text;
   private muteBtnText!: Phaser.GameObjects.Text;
   private pausedOverlay!: Phaser.GameObjects.Container;
+  private endOverlay!: Phaser.GameObjects.Container;
+  private startTipBanner!: Phaser.GameObjects.Text;
 
   // Boss health bar
   private bossBarContainer!: Phaser.GameObjects.Container;
@@ -76,6 +78,8 @@ export class HudScene extends Phaser.Scene {
     this.createNextWaveSkull();
     this.createRadialMenuLayer();
     this.createPausedOverlay();
+    this.createStartTip();
+    this.endOverlay = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(135).setVisible(false);
 
     const onUiChanged = () => {
       this.rebuildRadialMenu();
@@ -86,20 +90,39 @@ export class HudScene extends Phaser.Scene {
       this.renderSpells(state);
       this.renderSkull(state);
       this.renderBossBar(state);
+      this.startTipBanner.setVisible(state.currentWave === 0 && this.battle.interactionMode.kind === 'idle');
     };
     const onMuteSync = (muted: boolean) => {
       this.isMuted = muted;
       this.muteBtnText.setText(muted ? '🔇 Muted' : '🔊 Sound');
     };
+    const onProgressUpdated = () => this.refreshBestBadge();
+    const onEndScreen = (payload: {
+      status: 'victory' | 'defeat';
+      score: number;
+      stars: number;
+      waveReached: number;
+      enemiesKilled: number;
+      livesLeft: number;
+      bestScore: number;
+      bestWave: number;
+      isNewBestScore: boolean;
+    }) => {
+      this.showEndScreen(payload);
+    };
 
     this.battle.events.on('ui-changed', onUiChanged);
     this.battle.events.on('hud-tick', onHudTick);
     this.battle.events.on('mute-changed', onMuteSync);
+    this.battle.events.on('progress-updated', onProgressUpdated);
+    this.battle.events.on('show-end-screen', onEndScreen);
 
     this.events.once('shutdown', () => {
       this.battle.events.off('ui-changed', onUiChanged);
       this.battle.events.off('hud-tick', onHudTick);
       this.battle.events.off('mute-changed', onMuteSync);
+      this.battle.events.off('progress-updated', onProgressUpdated);
+      this.battle.events.off('show-end-screen', onEndScreen);
     });
 
     this.syncTopHud(this.battle.state);
@@ -862,6 +885,125 @@ export class HudScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     this.pausedOverlay.add([bg, title, sub]);
+  }
+
+  private createStartTip(): void {
+    this.startTipBanner = this.add
+      .text(
+        GAME_WIDTH / 2 + 40,
+        GAME_HEIGHT - 24,
+        'Click any stone plot to build towers  •  Click the red Skull at the Goblin Cave (or Space) to start Wave 1!',
+        {
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontSize: '14px',
+          fontStyle: 'bold',
+          color: '#f7efd8',
+          backgroundColor: 'rgba(20, 25, 22, 0.86)',
+          padding: { x: 14, y: 6 },
+        },
+      )
+      .setOrigin(0.5)
+      .setDepth(104);
+  }
+
+  private showEndScreen(data: {
+    status: 'victory' | 'defeat';
+    score: number;
+    stars: number;
+    waveReached: number;
+    enemiesKilled: number;
+    livesLeft: number;
+    bestScore: number;
+    bestWave: number;
+    isNewBestScore: boolean;
+  }): void {
+    this.endOverlay.removeAll(true);
+    const won = data.status === 'victory';
+
+    const bg = this.add.graphics();
+    bg.fillStyle(0x0b0e12, 0.72);
+    bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT);
+
+    const cardW = 430;
+    const cardH = 330;
+    bg.fillStyle(0x1b2028, 0.98);
+    bg.fillRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 16);
+    bg.lineStyle(3, won ? 0xf2c94c : 0xd94848, 1);
+    bg.strokeRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 16);
+
+    const title = this.add
+      .text(0, -124, won ? 'VICTORY!' : 'CASTLE FALLEN', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '36px',
+        fontStyle: 'bold',
+        color: won ? '#ffe169' : '#ff6b6b',
+        stroke: '#121212',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5);
+
+    const starLine = won
+      ? '★'.repeat(data.stars) + '☆'.repeat(3 - data.stars)
+      : `Defeated on Wave ${data.waveReached} / 8`;
+    const sub = this.add
+      .text(0, -78, starLine, {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: won ? '30px' : '18px',
+        fontStyle: 'bold',
+        color: won ? '#ffd24c' : '#e0c7c7',
+      })
+      .setOrigin(0.5);
+
+    const statsBody = [
+      `Score:  ${data.score.toLocaleString()}${data.isNewBestScore ? '  ✨ NEW RECORD!' : ''}`,
+      `Wave Reached:  ${data.waveReached} / 8`,
+      `Enemies Slain:  ${data.enemiesKilled}`,
+      `Lives Remaining:  ${data.livesLeft} / 20`,
+      `All-Time Best:  Wave ${data.bestWave}  •  ${data.bestScore.toLocaleString()} pts`,
+    ].join('\n');
+
+    const statsTxt = this.add
+      .text(0, 6, statsBody, {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '16px',
+        color: '#eef2f6',
+        align: 'center',
+        lineSpacing: 7,
+      })
+      .setOrigin(0.5);
+
+    // Play Again button
+    const btnY = 114;
+    const btnG = this.add.graphics();
+    const drawPlayBtn = (hover: boolean) => {
+      btnG.clear();
+      btnG.fillStyle(hover ? 0x3b8f4c : 0x2d733c, 1);
+      btnG.fillRoundedRect(-110, btnY - 24, 220, 48, 10);
+      btnG.lineStyle(2, hover ? 0xffe478 : 0x8ef29e, 1);
+      btnG.strokeRoundedRect(-110, btnY - 24, 220, 48, 10);
+    };
+    drawPlayBtn(false);
+
+    const btnTxt = this.add
+      .text(0, btnY, '⚔  Play Again', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '20px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+      })
+      .setOrigin(0.5);
+
+    const btnZone = this.add.zone(0, btnY, 220, 48).setInteractive({ useHandCursor: true });
+    btnZone.on('pointerover', () => drawPlayBtn(true));
+    btnZone.on('pointerout', () => drawPlayBtn(false));
+    btnZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+      ev.stopPropagation();
+      this.battle.consumeUiClick();
+      this.battle.restartGame();
+    });
+
+    this.endOverlay.add([bg, title, sub, statsTxt, btnG, btnTxt, btnZone]);
+    this.endOverlay.setVisible(true);
   }
 
   private syncTopHud(state: GameState): void {

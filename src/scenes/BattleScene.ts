@@ -34,6 +34,8 @@ import {
   drawTower,
 } from '../render/entityRenderer.ts';
 import { EffectsManager } from '../render/effectsManager.ts';
+import { soundEngine } from '../audio/soundEngine.ts';
+import { recordRunResult } from '../rules/storage.ts';
 
 export type InteractionMode =
   | { kind: 'idle' }
@@ -100,7 +102,8 @@ export class BattleScene extends Phaser.Scene {
   }
 
   public toggleMute(): void {
-    this.events.emit('toggle-mute-request');
+    const muted = soundEngine.toggleMute();
+    this.events.emit('mute-changed', muted);
   }
 
   private setupWorldInput(): void {
@@ -111,6 +114,7 @@ export class BattleScene extends Phaser.Scene {
     });
 
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      soundEngine.unlock();
       // Skip if HUD scene already consumed this click on the same frame
       if (Math.abs(this.time.now - this.uiClickConsumedAt) < 25) return;
 
@@ -176,6 +180,7 @@ export class BattleScene extends Phaser.Scene {
     this.input.keyboard?.on('keydown-SPACE', () => this.triggerNextWave());
     this.input.keyboard?.on('keydown-P', () => this.togglePause());
     this.input.keyboard?.on('keydown-F', () => this.toggleSpeed());
+    this.input.keyboard?.on('keydown-M', () => this.toggleMute());
     this.input.keyboard?.on('keydown-ONE', () => this.beginSpellTargeting('reinforcements'));
     this.input.keyboard?.on('keydown-TWO', () => this.beginSpellTargeting('meteor'));
   }
@@ -307,32 +312,78 @@ export class BattleScene extends Phaser.Scene {
 
   private handleGameEvent(ev: GameState['events'][number]): void {
     switch (ev.type) {
+      case 'tower_built':
+        soundEngine.playBuildThud();
+        break;
+      case 'tower_upgraded':
+        soundEngine.playUpgradeFanfare();
+        break;
+      case 'projectile_fired':
+        if (ev.kind === 'arrow') soundEngine.playArrowTwang();
+        else if (ev.kind === 'magic') soundEngine.playMagicBolt();
+        else soundEngine.playCannonFire();
+        break;
       case 'damage_dealt':
         this.effects.spawnDamageNumber(ev.x, ev.y, ev.amount, ev.damageType, ev.resisted);
         break;
       case 'enemy_killed':
         this.effects.spawnGoldPopup(ev.x, ev.y, ev.bounty);
         this.effects.spawnSparks(ev.x, ev.y, ev.enemyType === 'troll' ? 0x62d450 : 0xffd56b, ev.enemyType === 'troll' ? 24 : 7);
+        soundEngine.playCoinChime();
         if (ev.enemyType === 'troll') this.effects.addTrauma(0.65);
         break;
       case 'explosion':
         this.effects.spawnExplosion(ev.x, ev.y, ev.radius, ev.isMeteor);
+        soundEngine.playExplosion(ev.isMeteor);
         break;
       case 'melee_clash':
         this.effects.spawnSparks(ev.x, ev.y, ev.heavy ? 0xffa64d : 0xe8eff5, ev.heavy ? 12 : 4);
+        soundEngine.playSwordClash(Boolean(ev.heavy));
         if (ev.heavy) this.effects.addTrauma(0.32);
         break;
       case 'tower_sold':
         this.effects.spawnGoldPopup(ev.x, ev.y, ev.refund);
         this.effects.spawnBuildDust(ev.x, ev.y, 0xffd24c);
+        soundEngine.playCoinChime();
         break;
       case 'enemy_leaked':
         this.effects.spawnFloatingText(ev.x - 24, ev.y - 20, `-${ev.livesLost} ❤`, '#ff5c5c', 18, 34);
         this.effects.addTrauma(0.45);
+        soundEngine.playLeakAlarm();
         break;
-      case 'wave_cleared':
+      case 'wave_started':
+        soundEngine.playWaveHorn();
+        break;
+      case 'wave_cleared': {
         this.effects.spawnFloatingText(GAME_WIDTH / 2, 115, `Wave ${ev.wave} Cleared! +${ev.bonusGold}g`, '#ffe478', 22, 22);
+        soundEngine.playCoinChime();
+        // Save incremental best wave & score immediately after clearing a wave
+        recordRunResult(this.state.score, this.state.currentWave, 0, false);
+        this.events.emit('progress-updated');
         break;
+      }
+      case 'spell_cast':
+        if (ev.spell === 'reinforcements') soundEngine.playReinforcements();
+        break;
+      case 'game_ended': {
+        const won = ev.status === 'victory';
+        if (won) soundEngine.playVictory();
+        else soundEngine.playDefeat();
+        const result = recordRunResult(ev.score, this.state.currentWave, ev.stars, won);
+        this.events.emit('progress-updated');
+        this.events.emit('show-end-screen', {
+          status: ev.status,
+          score: ev.score,
+          stars: ev.stars,
+          waveReached: this.state.currentWave,
+          enemiesKilled: this.state.enemiesKilled,
+          livesLeft: this.state.lives,
+          bestScore: result.progress.bestScore,
+          bestWave: result.progress.bestWave,
+          isNewBestScore: result.isNewBestScore,
+        });
+        break;
+      }
       default:
         break;
     }
