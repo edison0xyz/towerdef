@@ -409,15 +409,22 @@ export class BattleScene extends Phaser.Scene {
         const tower = this.state.towers.find((t) => t.id === ev.towerId);
         const def = TOWER_DEFS[ev.towerType];
         const accent =
-          tower?.level === 4 && tower.specialization
+          tower && tower.level >= 4 && tower.specialization
             ? TOWER_SPECIALIZATIONS[tower.specialization].accentColor
             : def.accentColor;
-        const label =
-          ev.level >= 4
-            ? tower?.specialization
-              ? `MAX! ${TOWER_SPECIALIZATIONS[tower.specialization].name}`
-              : `MAX! ${def.lv4Name ?? def.name}`
-            : `UPGRADE! Lv.${ev.level}`;
+        let label = `UPGRADE! Lv.${ev.level}`;
+        if (ev.towerType === 'barracks') {
+          if (ev.level >= 6) label = `MAX! ${def.lv6Name ?? 'Imperial Vanguard'}`;
+          else if (ev.level === 5) label = 'Royal Citadel Lv.5!';
+        } else if (ev.level >= 5) {
+          label = tower?.specialization
+            ? `MAX! ${TOWER_SPECIALIZATIONS[tower.specialization].lv5Name}`
+            : `MAX! ${def.lv5Name ?? def.lv4Name ?? def.name}`;
+        } else if (ev.level === 4) {
+          label = tower?.specialization
+            ? `${TOWER_SPECIALIZATIONS[tower.specialization].name} Lv.4!`
+            : `${def.lv4Name ?? def.name} Lv.4!`;
+        }
         this.effects.spawnTowerUpgrade(ev.x, ev.y, ev.level, label, accent);
         soundEngine.playUpgradeFanfare();
         break;
@@ -449,6 +456,26 @@ export class BattleScene extends Phaser.Scene {
       case 'frost_nova':
         this.effects.spawnFrostNova(ev.x, ev.y, ev.radius, ev.level);
         soundEngine.playFrostNova();
+        break;
+      case 'archer_windblast':
+        this.effects.spawnWindblast(ev.fromX, ev.fromY, ev.angle, ev.range, ev.pushedTargets);
+        soundEngine.playWindblast();
+        break;
+      case 'mage_tempest':
+        this.effects.spawnMageTempest(ev.fromX, ev.fromY, ev.strikes);
+        soundEngine.playChainLightning(5);
+        break;
+      case 'hydra_inferno_nova':
+        this.effects.spawnInfernoNova(ev.x, ev.y, ev.radius);
+        soundEngine.playFireblastImpact(true);
+        break;
+      case 'artillery_barrage':
+        this.effects.spawnArtilleryBarrage(ev.fromX, ev.fromY, ev.targets);
+        soundEngine.playCannonFire(true);
+        break;
+      case 'barracks_warhorn':
+        this.effects.spawnBarracksWarhorn(ev.x, ev.y, ev.radius, ev.healedPositions);
+        soundEngine.playReinforcements();
         break;
       case 'enemy_healed':
         this.effects.spawnHealPulse(ev.x, ev.y, ev.radius, ev.amount);
@@ -589,7 +616,7 @@ export class BattleScene extends Phaser.Scene {
       if (tower) {
         const stats = getTowerStats(tower);
         const col =
-          tower.level === 4 && tower.specialization
+          tower.level >= 4 && tower.specialization
             ? TOWER_SPECIALIZATIONS[tower.specialization].accentColor
             : TOWER_DEFS[tower.type].accentColor;
         this.drawRangeCircle(tower.x, tower.y, stats.range, col);

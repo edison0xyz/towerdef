@@ -50,6 +50,7 @@ export interface TowerLevelStats {
   damage: number;
   fireRate: number;
   range: number;
+  critChance?: number;
   splashRadius?: number;
   projectileSpeed?: number;
   multiTargetCount?: number;
@@ -68,10 +69,23 @@ export interface TowerLevelStats {
   burnDuration?: number;
   canHitFlying?: boolean;
   independentHeads?: number;
+  knockbackCooldown?: number;
+  knockbackMaxTargets?: number;
+  knockbackDistance?: number;
+  // Unified Lv.4+ signature active spell stats (5-8s CD)
+  spellName?: string;
+  spellCooldown?: number;
+  spellDamage?: number;
+  spellRadius?: number;
+  spellMaxTargets?: number;
+  spellStunDuration?: number;
+  spellHealFraction?: number;
+  spellBuffDuration?: number;
   soldierCount?: number;
   soldierHp?: number;
   soldierDamage?: number;
   soldierArmor?: number;
+  soldierAttackRate?: number;
   respawnTime?: number;
 }
 
@@ -82,6 +96,9 @@ export interface TowerSpecializationDef<T extends TowerSpecialization = TowerSpe
   description: string;
   accentColor: number;
   stats: TowerLevelStats;
+  lv5Name: string;
+  lv5Description: string;
+  lv5Stats: TowerLevelStats;
 }
 
 export interface TowerDefinition {
@@ -91,6 +108,10 @@ export interface TowerDefinition {
   description: string;
   lv4Name?: string;
   lv4Description?: string;
+  lv5Name?: string;
+  lv5Description?: string;
+  lv6Name?: string;
+  lv6Description?: string;
   damageType: DamageType;
   accentColor: number;
   canHitFlying: boolean;
@@ -170,7 +191,7 @@ export interface TowerEntity {
   id: number;
   plotId: string;
   type: TowerType;
-  level: 1 | 2 | 3 | 4 | 5;
+  level: 1 | 2 | 3 | 4 | 5 | 6;
   specialization?: TowerSpecialization;
   targeting: TargetingMode;
   x: number;
@@ -252,7 +273,9 @@ export interface SoldierEntity {
   hurtFlash: number;
   attackAnim: number;
   regenDelay: number;
-  level: 1 | 2 | 3 | 4 | 5;
+  level: 1 | 2 | 3 | 4 | 5 | 6;
+  critChance: number;
+  buffTimer?: number;
 }
 
 export interface EnemyEntity {
@@ -306,6 +329,7 @@ export interface ProjectileEntity {
   targetEnemyId: number | null;
   damage: number;
   damageType: DamageType;
+  critChance?: number;
   splashRadius: number;
   slowFactor?: number;
   slowDuration?: number;
@@ -369,6 +393,39 @@ export type GameEvent =
   | { type: 'enemy_frozen'; x: number; y: number; duration: number }
   | { type: 'dragon_breath'; fromX: number; fromY: number; toX: number; toY: number; radius: number; isVoid: boolean }
   | { type: 'enemy_ranged_attack'; fromX: number; fromY: number; toX: number; toY: number; color: number }
+  | {
+      type: 'archer_windblast';
+      fromX: number;
+      fromY: number;
+      angle: number;
+      range: number;
+      pushedTargets: { fromX: number; fromY: number; toX: number; toY: number }[];
+    }
+  | {
+      type: 'mage_tempest';
+      fromX: number;
+      fromY: number;
+      strikes: Vec2[];
+    }
+  | {
+      type: 'hydra_inferno_nova';
+      x: number;
+      y: number;
+      radius: number;
+    }
+  | {
+      type: 'artillery_barrage';
+      fromX: number;
+      fromY: number;
+      targets: Vec2[];
+    }
+  | {
+      type: 'barracks_warhorn';
+      x: number;
+      y: number;
+      radius: number;
+      healedPositions: Vec2[];
+    }
   | { type: 'barracks_rally_moved'; towerId: number; x: number; y: number }
   | { type: 'enemy_healed'; x: number; y: number; radius: number; amount: number }
   | {

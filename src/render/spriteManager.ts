@@ -275,10 +275,12 @@ export class SpriteManager {
   }
 
   private syncTower(tower: TowerEntity, timeSec: number, selected: boolean, popScale: number): void {
+    const maxSpriteTier = tower.type === 'barracks' ? 5 : 4;
+    const spriteTier = Math.min(maxSpriteTier, tower.level);
     const texKey =
-      (tower.type === 'archer' || tower.type === 'hydra') && tower.level === 4 && tower.specialization
+      (tower.type === 'archer' || tower.type === 'hydra') && tower.level >= 4 && tower.specialization
         ? `tower-${tower.type}-4-${tower.specialization}`
-        : `tower-${tower.type}-${tower.level}`;
+        : `tower-${tower.type}-${spriteTier}`;
     let spr = this.towerSprites.get(tower.id);
     if (!spr) {
       spr = this.scene.add.image(tower.x, tower.y + 12, texKey).setOrigin(0.5, 0.9);
@@ -296,7 +298,9 @@ export class SpriteManager {
             ? 0.62
             : tower.level === 4
               ? 0.66
-              : 0.69;
+              : tower.level === 5
+                ? 0.7
+                : 0.73;
     const recoilSq = tower.type === 'artillery' ? tower.fireAnim * 0.11 : tower.fireAnim * 0.04;
     spr.setPosition(tower.x, tower.y + 12);
     spr.setScale(baseScale * popScale * (1 + recoilSq), baseScale * popScale * (1 - recoilSq));
@@ -306,8 +310,9 @@ export class SpriteManager {
     gg.fillStyle(0x1b3016, 0.52);
     gg.fillEllipse(tower.x, tower.y + 9, 60 * popScale, 33 * popScale);
     const isMaxAura = tower.type === 'barracks' ? tower.level >= 5 : tower.level >= 4;
+    const isUltimateTier = tower.type === 'barracks' ? tower.level >= 6 : tower.level >= 5;
     if (isMaxAura) {
-      // Every max-upgraded tower gets a rich rotating geometric rune aura (like Mage Tower!)
+      // High-tier towers get a rich rotating geometric rune aura; ultimate Lv.5/Lv.6 adds a golden sovereign outer ring!
       const flare = tower.fireAnim;
       const isVolley = tower.type === 'archer' && tower.specialization === 'multishot';
       const isRapid = tower.type === 'archer' && tower.specialization === 'rapid';
@@ -346,18 +351,24 @@ export class SpriteManager {
                       ? 0xe0f2fe
                       : 0xffe478;
       const spokes = tower.type === 'mage' || tower.type === 'artillery' || tower.type === 'hydra' ? 8 : 6;
-      const speed = isRapid || isTriHydra ? 1.85 : 1.15;
-      const runeRx = (46 + flare * 7) * popScale;
+      const speed = (isRapid || isTriHydra ? 1.85 : 1.15) * (isUltimateTier ? 1.25 : 1);
+      const runeRx = ((isUltimateTier ? 51 : 46) + flare * 7) * popScale;
       const runeRy = runeRx * 0.62;
-      const runeAlpha = 0.62 + 0.14 * Math.sin(timeSec * 3.8 + tower.id) + flare * 0.25;
+      const runeAlpha = (isUltimateTier ? 0.72 : 0.62) + 0.14 * Math.sin(timeSec * 3.8 + tower.id) + flare * 0.25;
       const rot = timeSec * speed + tower.id;
 
-      gg.fillStyle(primaryCol, 0.12 + flare * 0.12);
+      gg.fillStyle(primaryCol, (isUltimateTier ? 0.16 : 0.12) + flare * 0.12);
       gg.fillEllipse(tower.x, tower.y + 7, runeRx * 2, runeRy * 2);
-      gg.lineStyle(2.4 + flare * 1.4, primaryCol, runeAlpha);
+      gg.lineStyle((isUltimateTier ? 2.8 : 2.4) + flare * 1.4, primaryCol, runeAlpha);
       gg.strokeEllipse(tower.x, tower.y + 7, runeRx * 2, runeRy * 2);
       gg.lineStyle(1.4, nodeCol, runeAlpha * 0.78);
       gg.strokeEllipse(tower.x, tower.y + 7, runeRx * 1.52, runeRy * 1.52);
+
+      if (isUltimateTier) {
+        const goldPulse = 0.65 + 0.22 * Math.sin(timeSec * 5 + tower.id);
+        gg.lineStyle(2.0, 0xffe478, goldPulse);
+        gg.strokeEllipse(tower.x, tower.y + 7, runeRx * 2.22, runeRy * 2.22);
+      }
 
       gg.lineStyle(1.4, primaryCol, runeAlpha * 0.85);
       for (let i = 0; i < spokes; i++) {
@@ -371,8 +382,8 @@ export class SpriteManager {
         gg.moveTo(x1, y1);
         gg.lineTo(x2, y2);
         gg.strokePath();
-        gg.fillStyle(nodeCol, runeAlpha);
-        gg.fillCircle(x1, y1, 2.5 + flare * 1.1);
+        gg.fillStyle(isUltimateTier && i % 2 === 0 ? 0xffe478 : nodeCol, runeAlpha);
+        gg.fillCircle(x1, y1, (isUltimateTier ? 3.1 : 2.5) + flare * 1.1);
       }
     }
     if (selected) {
@@ -464,7 +475,7 @@ export class SpriteManager {
 
       const bowCenterX = ax + cos * (8 - drawT * 1.2);
       const bowCenterY = ay + sin * (8 - drawT * 1.2);
-      const limbSpan = (tower.level === 4 ? 10 : 8.5) - drawT * 1.4;
+      const limbSpan = (tower.level >= 4 ? 10 : 8.5) - drawT * 1.4;
       const tipBack = 2.5 + drawT * 2.4;
       const topX = bowCenterX - cos * tipBack + px * limbSpan;
       const topY = bowCenterY - sin * tipBack + py * limbSpan;
@@ -479,7 +490,7 @@ export class SpriteManager {
             : tower.level === 3
               ? 0xffd24c
               : 0xe5ae5c;
-      ug.lineStyle(tower.level === 4 ? 2.8 : 2.4, bowColor, 1);
+      ug.lineStyle(tower.level >= 4 ? 2.8 : 2.4, bowColor, 1);
       ug.beginPath();
       ug.moveTo(topX, topY);
       ug.lineTo(bowCenterX, bowCenterY);
@@ -514,9 +525,9 @@ export class SpriteManager {
         }
       }
     } else if (tower.type === 'artillery' && tower.fireAnim > 0.45) {
-      // Punchy fiery Artillery / Lv.4 Siege Cannon muzzle blast + cannon smoke ring!
+      // Punchy fiery Artillery / Lv.4-5 Siege Cannon muzzle blast + cannon smoke ring!
       const f = (tower.fireAnim - 0.45) / 0.55;
-      const isCannon = tower.level === 4;
+      const isCannon = tower.level >= 4;
       const mx = tower.x + (isCannon ? 24 : Math.cos(tower.aimAngle) * 18);
       const my = tower.y - (isCannon ? 56 : 44) + (isCannon ? -6 : Math.sin(tower.aimAngle) * 10);
       if (isCannon) {
@@ -558,26 +569,35 @@ export class SpriteManager {
       }
     }
 
-    const pipSpacing = tower.level >= 5 ? 7.6 : 8.5;
+    const pipSpacing = tower.level >= 6 ? 6.8 : tower.level >= 5 ? 7.6 : 8.5;
     const startX = tower.x - ((tower.level - 1) * pipSpacing) / 2;
     for (let i = 0; i < tower.level; i++) {
-      const isLv4Pip = i === 3 && tower.specialization;
-      const isLv5Pip = i === 4;
-      const pipCol = isLv5Pip
-        ? 0x60a5fa
-        : isLv4Pip
-          ? tower.specialization === 'multishot'
-            ? 0x34d399
-            : tower.specialization === 'rapid'
-              ? 0xf97316
-              : tower.specialization === 'fireblast'
-                ? 0xff4500
-                : 0xffb703
-          : 0xffd24c;
+      const isLv4Pip = i === 3 && Boolean(tower.specialization);
+      const isMaxPip = (tower.type === 'barracks' && i === 5) || (tower.type !== 'barracks' && i === 4);
+      const isBarracksLv5 = tower.type === 'barracks' && i === 4;
+      const pipCol = isMaxPip
+        ? 0xfff08a
+        : isBarracksLv5
+          ? 0x60a5fa
+          : isLv4Pip
+            ? tower.specialization === 'multishot'
+              ? 0x34d399
+              : tower.specialization === 'rapid'
+                ? 0xf97316
+                : tower.specialization === 'fireblast'
+                  ? 0xff4500
+                  : 0xffb703
+            : 0xffd24c;
+      const px = startX + i * pipSpacing;
+      const py = tower.y + 16;
       ug.fillStyle(0x21190e, 1);
-      ug.fillCircle(startX + i * pipSpacing, tower.y + 16, isLv4Pip || isLv5Pip ? 4.8 : 4.2);
+      ug.fillCircle(px, py, isMaxPip ? 5.2 : isLv4Pip || isBarracksLv5 ? 4.7 : 4.2);
       ug.fillStyle(pipCol, 1);
-      ug.fillCircle(startX + i * pipSpacing, tower.y + 16, isLv4Pip || isLv5Pip ? 3.2 : 2.8);
+      ug.fillCircle(px, py, isMaxPip ? 3.6 : isLv4Pip || isBarracksLv5 ? 3.1 : 2.8);
+      if (isMaxPip) {
+        ug.fillStyle(0xffffff, 0.95);
+        ug.fillCircle(px - 0.8, py - 0.8, 1.3);
+      }
     }
   }
 
@@ -624,6 +644,13 @@ export class SpriteManager {
     if (inspired) {
       gg.lineStyle(1.8, 0xffe066, 0.65);
       gg.strokeEllipse(s.x, s.y + 7, 30, 14);
+    }
+    if (s.buffTimer && s.buffTimer > 0) {
+      // Warhorn Rally golden-fury ring around empowered Barracks infantry!
+      gg.lineStyle(2.4, 0xffae34, 0.9);
+      gg.strokeEllipse(s.x, s.y + 7, 34, 16);
+      this.unitHudGraphics.fillStyle(0xffe478, 0.9);
+      this.unitHudGraphics.fillCircle(s.x, s.y - 34, 2.5);
     }
 
     if (s.isTemporary && s.remainingLifetime !== null && s.maxLifetime) {
@@ -874,22 +901,91 @@ export class SpriteManager {
     }
 
     if (e.freezeTimer > 0) {
-      // Encased in a translucent crystalline ice block (1.5s Frost Nova freeze)!
-      const iceW = e.radius * 2.15;
-      const iceH = e.radius * 2.3;
-      const cy = e.y - flyLift - iceH * 0.35;
-      gg.fillStyle(0x7be8ff, 0.36);
-      gg.fillEllipse(e.x, e.y + 7, e.radius * 2.6, e.radius * 1.25);
-      this.unitHudGraphics.fillStyle(0x6be8ff, 0.32);
-      this.unitHudGraphics.fillRoundedRect(e.x - iceW * 0.5, cy - iceH * 0.45, iceW, iceH, 5);
-      this.unitHudGraphics.lineStyle(2.2, 0xe0fbff, 0.92);
-      this.unitHudGraphics.strokeRoundedRect(e.x - iceW * 0.5, cy - iceH * 0.45, iceW, iceH, 5);
-      // Diagonal ice specular reflection glint
-      this.unitHudGraphics.lineStyle(1.6, 0xffffff, 0.85);
-      this.unitHudGraphics.beginPath();
-      this.unitHudGraphics.moveTo(e.x - iceW * 0.32, cy - iceH * 0.25);
-      this.unitHudGraphics.lineTo(e.x + iceW * 0.12, cy + iceH * 0.18);
-      this.unitHudGraphics.strokePath();
+      // Sculpted multifaceted crystalline ice-shard cluster encasing the frozen enemy!
+      const ug = this.unitHudGraphics;
+      const baseY = e.y + 6 - flyLift;
+      const r = Math.max(12, e.radius);
+      const thawShimmer = e.freezeTimer < 0.35 ? Math.sin(timeSec * 42 + e.id) * 0.12 : 0;
+      const alphaScale = Math.min(1, 0.88 + thawShimmer);
+
+      // 1. Radiating frozen frost-star patch on the ground
+      gg.fillStyle(0x38bdf8, 0.34 * alphaScale);
+      gg.fillEllipse(e.x, e.y + 7, r * 2.85, r * 1.32);
+      gg.lineStyle(1.6, 0xe0fbff, 0.8 * alphaScale);
+      for (let sp = 0; sp < 6; sp++) {
+        const a = (Math.PI * 2 * sp) / 6 + 0.28;
+        const innerR = r * 0.6;
+        const outerR = r * 1.55;
+        gg.beginPath();
+        gg.moveTo(e.x + Math.cos(a) * innerR, e.y + 7 + Math.sin(a) * innerR * 0.48);
+        gg.lineTo(e.x + Math.cos(a) * outerR, e.y + 7 + Math.sin(a) * outerR * 0.48);
+        gg.strokePath();
+      }
+
+      // 2. Five angled jagged glacial ice spires jutting up around the monster
+      const shards: { ox: number; leanX: number; h: number; w: number; litRight: boolean }[] = [
+        { ox: -r * 0.72, leanX: -r * 0.42, h: r * 1.42, w: r * 0.42, litRight: true },
+        { ox: r * 0.72, leanX: r * 0.42, h: r * 1.38, w: r * 0.42, litRight: false },
+        { ox: -r * 0.32, leanX: -r * 0.14, h: r * 2.05, w: r * 0.52, litRight: true },
+        { ox: r * 0.34, leanX: r * 0.16, h: r * 1.92, w: r * 0.5, litRight: false },
+        { ox: 0, leanX: r * 0.04, h: r * 2.38, w: r * 0.58, litRight: true },
+      ];
+
+      for (let si = 0; si < shards.length; si++) {
+        const sh = shards[si];
+        const bx = e.x + sh.ox;
+        const by = baseY + (si === 4 ? 2 : si >= 2 ? 0 : 1);
+        const tipX = bx + sh.leanX;
+        const tipY = by - sh.h;
+        const leftX = bx - sh.w;
+        const rightX = bx + sh.w;
+        const midX = bx + sh.leanX * 0.38;
+        const midY = by - sh.h * 0.34;
+
+        // Shadowed glacial cyan facet
+        ug.fillStyle(sh.litRight ? 0x0ea5e9 : 0x38bdf8, 0.46 * alphaScale);
+        ug.fillTriangle(leftX, by, tipX, tipY, midX, midY);
+        ug.fillStyle(sh.litRight ? 0x0284c7 : 0x22d3ee, 0.4 * alphaScale);
+        ug.fillTriangle(leftX, by, midX, midY, bx, by + 3);
+
+        // Bright sunlit frost-white facet
+        ug.fillStyle(sh.litRight ? 0xa5f3fc : 0x67e8f9, 0.54 * alphaScale);
+        ug.fillTriangle(rightX, by, tipX, tipY, midX, midY);
+        ug.fillStyle(sh.litRight ? 0xe0fbff : 0x7dd3fc, 0.42 * alphaScale);
+        ug.fillTriangle(rightX, by, midX, midY, bx, by + 3);
+
+        // Crisp beveled crystal edges & central ridge
+        ug.lineStyle(1.6, 0xe0fbff, 0.92 * alphaScale);
+        ug.beginPath();
+        ug.moveTo(leftX, by);
+        ug.lineTo(tipX, tipY);
+        ug.lineTo(rightX, by);
+        ug.strokePath();
+
+        ug.lineStyle(1.3, 0xffffff, 0.85 * alphaScale);
+        ug.beginPath();
+        ug.moveTo(tipX, tipY);
+        ug.lineTo(midX, midY);
+        ug.lineTo(bx, by + 2);
+        ug.strokePath();
+      }
+
+      // 3. Twinkling 4-point frost star glints around the crystal tips
+      for (let g = 0; g < 3; g++) {
+        const phase = timeSec * 5.2 + e.id * 1.7 + g * 2.1;
+        const glintAlpha = Math.max(0, Math.sin(phase));
+        if (glintAlpha < 0.25) continue;
+        const gx = e.x + (g - 1) * r * 0.65;
+        const gy = baseY - r * (g === 1 ? 2.25 : 1.45) + Math.cos(phase) * 2;
+        const gs = 3.2 + glintAlpha * 3.0;
+        ug.lineStyle(1.5, 0xffffff, glintAlpha * 0.95);
+        ug.beginPath();
+        ug.moveTo(gx - gs, gy);
+        ug.lineTo(gx + gs, gy);
+        ug.moveTo(gx, gy - gs);
+        ug.lineTo(gx, gy + gs);
+        ug.strokePath();
+      }
     } else if (e.slowTimer > 0) {
       gg.lineStyle(1.8, 0x8beeff, 0.78);
       gg.strokeEllipse(e.x, e.y + 7, e.radius * 2.4, e.radius * 1.1);

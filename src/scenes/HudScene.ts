@@ -15,7 +15,7 @@ import {
   TOWER_SPECIALIZATIONS,
 } from '../rules/config.ts';
 import { getMapDef, MAP_ORDER, MAPS } from '../rules/maps.ts';
-import { canChooseHeroWeapon, canSpecializeTower, getSellRefund, getUpgradeCost } from '../rules/simulation.ts';
+import { canChooseHeroWeapon, canSpecializeTower, getNextTowerStats, getSellRefund, getUpgradeCost } from '../rules/simulation.ts';
 import { loadProgress } from '../rules/storage.ts';
 import type {
   DifficultyId,
@@ -375,7 +375,7 @@ export class HudScene extends Phaser.Scene {
     this.bossBarGraphics.fillRoundedRect(-w / 2, 0, w, h, 4);
     this.bossBarGraphics.fillStyle(barFill, 1);
     this.bossBarGraphics.fillRoundedRect(-w / 2, 0, w * ratio, h, 4);
-    this.bossHpText.setText(`${Math.ceil(boss.hp)} / ${boss.maxHp}`);
+    this.bossHpText.setText(`${Math.ceil(boss.hp).toLocaleString()} / ${boss.maxHp.toLocaleString()}`);
   }
 
   private createSpellButtons(): void {
@@ -490,7 +490,7 @@ export class HudScene extends Phaser.Scene {
       this.showRadialTooltip(
         hx + 90,
         hy - 62,
-        `Sir Gerald Lv.${h.level}${specLabel}  |  HP ${Math.ceil(h.hp)}/${h.maxHp}  •  DMG ${h.damage}  •  XP ${Math.floor(h.xp)}/${h.xpToNext}`,
+        `Sir Gerald Lv.${h.level}${specLabel}  |  HP ${Math.ceil(h.hp).toLocaleString()}/${h.maxHp.toLocaleString()}  •  DMG ${h.damage.toLocaleString()}  •  XP ${Math.floor(h.xp)}/${h.xpToNext}`,
       );
     });
     heroZone.on('pointerout', () => {
@@ -936,7 +936,9 @@ export class HudScene extends Phaser.Scene {
     }
   }
 
-  private buildEmptyPlotRing(cx: number, cy: number, plotId: string, gold: number): void {
+  private buildEmptyPlotRing(plotX: number, plotY: number, plotId: string, gold: number): void {
+    const cx = Math.max(110, Math.min(GAME_WIDTH - 110, plotX));
+    const cy = Math.max(152, Math.min(GAME_HEIGHT - 122, plotY));
     const ringRadius = 78;
     const g = this.add.graphics();
     g.lineStyle(4, 0xdcb45c, 0.78);
@@ -1008,7 +1010,7 @@ export class HudScene extends Phaser.Scene {
       zone.on('pointerover', () => {
         drawBtn(true);
         iconImg.setScale(0.3);
-        this.battle.setPreviewRange(cx, cy, def.levels[0].range, def.accentColor);
+        this.battle.setPreviewRange(plotX, plotY, def.levels[0].range, def.accentColor);
         this.showRadialTooltip(cx, cy - 114, `${def.name} (${cost}g) — ${def.description}`);
       });
       zone.on('pointerout', () => {
@@ -1029,16 +1031,41 @@ export class HudScene extends Phaser.Scene {
     }
   }
 
+  private getTowerDisplayName(tower: TowerEntity): string {
+    const def = TOWER_DEFS[tower.type];
+    if (tower.type === 'barracks') {
+      if (tower.level >= 6) return `${def.lv6Name ?? 'Imperial Vanguard'} Lv.6`;
+      if (tower.level === 5) return 'Royal Citadel Lv.5';
+      return `${def.name} Lv.${tower.level}`;
+    }
+    if (tower.specialization) {
+      const spec = TOWER_SPECIALIZATIONS[tower.specialization];
+      if (tower.level >= 5) return `${spec.lv5Name} Lv.5`;
+      if (tower.level === 4) return `${spec.name} Lv.4`;
+    }
+    if (tower.level >= 5 && def.lv5Name) return `${def.lv5Name} Lv.5`;
+    if (tower.level === 4 && def.lv4Name) return `${def.lv4Name} Lv.4`;
+    return `${def.name} Lv.${tower.level}`;
+  }
+
+  private getTowerTexKey(tower: TowerEntity): string {
+    const maxSpriteTier = tower.type === 'barracks' ? 5 : 4;
+    const spriteTier = Math.min(maxSpriteTier, tower.level);
+    return (tower.type === 'archer' || tower.type === 'hydra') && tower.level >= 4 && tower.specialization
+      ? `tower-${tower.type}-4-${tower.specialization}`
+      : `tower-${tower.type}-${spriteTier}`;
+  }
+
   private buildTowerManageRing(tower: TowerEntity, gold: number): void {
-    const cx = tower.x;
-    const cy = tower.y;
+    const cx = Math.max(104, Math.min(GAME_WIDTH - 104, tower.x));
+    const cy = Math.max(146, Math.min(GAME_HEIGHT - 118, tower.y));
     const ringRadius = 64;
     const def = TOWER_DEFS[tower.type];
     const upgradeCost = getUpgradeCost(tower);
     const sellRefund = getSellRefund(tower);
     const canSpec = canSpecializeTower(tower);
     const accent =
-      tower.level === 4 && tower.specialization
+      tower.level >= 4 && tower.specialization
         ? TOWER_SPECIALIZATIONS[tower.specialization].accentColor
         : def.accentColor;
 
@@ -1047,14 +1074,7 @@ export class HudScene extends Phaser.Scene {
     g.strokeCircle(cx, cy, ringRadius);
     this.radialContainer.add(g);
 
-    const displayName =
-      tower.type === 'barracks' && tower.level === 5
-        ? 'Royal Citadel Lv.5'
-        : tower.level === 4 && tower.specialization
-          ? `${TOWER_SPECIALIZATIONS[tower.specialization].name} Lv.4`
-          : tower.level === 4 && def.lv4Name
-            ? `${def.lv4Name} Lv.4`
-            : `${def.name} Lv.${tower.level}`;
+    const displayName = this.getTowerDisplayName(tower);
 
     // Header badge
     const header = this.add
@@ -1130,7 +1150,7 @@ export class HudScene extends Phaser.Scene {
         zone.on('pointerover', () => {
           drawBtn(true);
           iconImg.setScale(0.3);
-          this.battle.setPreviewRange(cx, cy, specDef.stats.range, specDef.accentColor);
+          this.battle.setPreviewRange(tower.x, tower.y, specDef.stats.range, specDef.accentColor);
           this.showRadialTooltip(cx, cy + 108, `${specDef.name} (${cost}g) — ${specDef.description}`);
         });
         zone.on('pointerout', () => {
@@ -1195,30 +1215,55 @@ export class HudScene extends Phaser.Scene {
         drawBtn(true);
         if (!isMax) {
           const nextLevel = tower.level + 1;
-          const nextStats = def.levels[tower.level];
-          this.battle.setPreviewRange(cx, cy, nextStats.range, 0x7ef28d);
-          let statDesc = `Dmg ${nextStats.damage} • Range ${nextStats.range}`;
+          const nextStats = getNextTowerStats(tower);
+          if (!nextStats) return;
+          this.battle.setPreviewRange(tower.x, tower.y, nextStats.range, 0x7ef28d);
+          const critPct = Math.round((nextStats.critChance ?? 0.1) * 100);
+          const spdStr = `${nextStats.fireRate.toFixed(2)}/s`;
+          let statDesc = `Dmg ${nextStats.damage.toLocaleString()} • Spd ${spdStr} • Crit ${critPct}% • Range ${nextStats.range}`;
           if (tower.type === 'barracks') {
-            statDesc = `${nextStats.soldierCount ?? nextLevel} Infantry • ${nextStats.soldierHp ?? 120} HP • ${nextStats.soldierDamage ?? 10} DMG • ${Math.round((nextStats.soldierArmor ?? 0.15) * 100)}% Armor • ${nextStats.respawnTime ?? 9}s Respawn`;
+            const sSpd = (nextStats.soldierAttackRate ?? 1.25).toFixed(2);
+            const spellNote = nextStats.spellName
+              ? ` • Spell: ${nextStats.spellName} (${nextStats.spellCooldown}s CD)`
+              : '';
+            statDesc = `${nextStats.soldierCount ?? Math.min(5, nextLevel)} Infantry • ${(nextStats.soldierHp ?? 12000).toLocaleString()} HP • ${(nextStats.soldierDamage ?? 1000).toLocaleString()} DMG • Spd ${sSpd}/s • Crit ${critPct}%${spellNote}`;
+          } else if (tower.type === 'archer' && nextLevel >= 4 && tower.specialization) {
+            const kbTargets = nextStats.knockbackMaxTargets ?? 5;
+            const kbCd = nextStats.knockbackCooldown ?? 8;
+            statDesc = `Dmg ${nextStats.damage.toLocaleString()} • Spd ${spdStr} • Crit ${critPct}% • Range ${nextStats.range} • Spell: Windblast (${kbCd}s CD, pushes ${kbTargets} foes)`;
           } else if (tower.type === 'ice') {
             const spears = nextStats.icicleTargetCount ?? 0;
-            const boltNote = spears > 0 ? ` + ${spears}× Frost Bolt ${nextStats.icicleDamage ?? 0}` : '';
-            statDesc = `Nova ${nextStats.damage} (5s CD, 1.5s Freeze -> ${Math.round((nextStats.slowFactor ?? 0.4) * 100)}% Slow)${boltNote} • Range ${nextStats.range}`;
+            const boltNote = spears > 0 ? `Basic: ${spears}× Bolt ${(nextStats.icicleDamage ?? 0).toLocaleString()} • ` : '';
+            statDesc = `${boltNote}Spell: Frost Nova ${nextStats.damage.toLocaleString()} (5s CD, 1.5s Freeze -> ${Math.round((nextStats.slowFactor ?? 0.4) * 100)}% Slow) • Crit ${critPct}%`;
           } else if (tower.type === 'mage') {
-            statDesc = `Chain Lightning (${nextStats.chainCount ?? 1} targets, 10% Stun) • Dmg ${nextStats.damage} • Range ${nextStats.range}`;
+            const spellNote = nextStats.spellName
+              ? ` • Spell: ${nextStats.spellName} (${nextStats.spellCooldown}s CD, ${nextStats.spellMaxTargets} bolts + Stun)`
+              : '';
+            statDesc = `Chain (${nextStats.chainCount ?? 1} foes, 10% Stun) • Dmg ${nextStats.damage.toLocaleString()} • Spd ${spdStr} • Crit ${critPct}%${spellNote}`;
           } else if (tower.type === 'artillery') {
-            statDesc = nextStats.burnDps
-              ? `Siege Cannon Dmg ${nextStats.damage} • Splash ${nextStats.splashRadius} • Burn ${nextStats.burnDps}/s • Air & Ground • Range ${nextStats.range}`
-              : `Dmg ${nextStats.damage} • Splash ${nextStats.splashRadius} • Range ${nextStats.range}`;
+            statDesc = nextStats.spellName
+              ? `Cannon ${nextStats.damage.toLocaleString()} • Range ${nextStats.range} • Crit ${critPct}% • Spell: ${nextStats.spellName} (${nextStats.spellCooldown}s CD, 3× Shells)`
+              : `Dmg ${nextStats.damage.toLocaleString()} • Spd ${spdStr} • Crit ${critPct}% • Range ${nextStats.range}`;
           } else if (tower.type === 'hydra') {
-            statDesc = `Fireball ${nextStats.damage} • Splash ${nextStats.splashRadius ?? 36} • Burn ${nextStats.burnDps ?? 0}/s • Range ${nextStats.range}`;
+            const spellNote = nextStats.spellName
+              ? ` • Spell: ${nextStats.spellName} (${nextStats.spellCooldown}s CD)`
+              : '';
+            statDesc = nextStats.independentHeads && nextStats.independentHeads > 1
+              ? `${nextStats.independentHeads}× Fireballs ${nextStats.damage.toLocaleString()} • Spd ${spdStr} • Crit ${critPct}%${spellNote}`
+              : `Fireball ${nextStats.damage.toLocaleString()} • Spd ${spdStr} • Crit ${critPct}% • Burn ${(nextStats.burnDps ?? 0).toLocaleString()}/s${spellNote}`;
           }
-          const upgradeTitle =
-            tower.type === 'barracks' && nextLevel === 5
-              ? `Upgrade to Royal Citadel Lv.5 (${upgradeCost}g)`
-              : nextLevel === 4 && def.lv4Name
-                ? `Upgrade to ${def.lv4Name} Lv.4 (${upgradeCost}g)`
-                : `Upgrade to Lv.${nextLevel} (${upgradeCost}g)`;
+          let upgradeTitle = `Upgrade to Lv.${nextLevel} (${upgradeCost}g)`;
+          if (tower.type === 'barracks' && nextLevel === 6) {
+            upgradeTitle = `MAX: ${def.lv6Name ?? 'Imperial Vanguard'} Lv.6 (${upgradeCost}g)`;
+          } else if (tower.type === 'barracks' && nextLevel === 5) {
+            upgradeTitle = `Upgrade to Royal Citadel Lv.5 (${upgradeCost}g)`;
+          } else if (nextLevel === 5 && tower.specialization) {
+            upgradeTitle = `MAX: ${TOWER_SPECIALIZATIONS[tower.specialization].lv5Name} Lv.5 (${upgradeCost}g)`;
+          } else if (nextLevel === 5 && def.lv5Name) {
+            upgradeTitle = `MAX: ${def.lv5Name} Lv.5 (${upgradeCost}g)`;
+          } else if (nextLevel === 4 && def.lv4Name) {
+            upgradeTitle = `Upgrade to ${def.lv4Name} Lv.4 (${upgradeCost}g)`;
+          }
           this.showRadialTooltip(cx, cy + 104, `${upgradeTitle} — ${statDesc}`);
         }
       });
@@ -1399,20 +1444,9 @@ export class HudScene extends Phaser.Scene {
 
   private openSellConfirmModal(tower: TowerEntity): void {
     this.sellConfirmOverlay.removeAll(true);
-    const def = TOWER_DEFS[tower.type];
     const refund = getSellRefund(tower);
-    const towerLabel =
-      tower.type === 'barracks' && tower.level === 5
-        ? 'Royal Citadel Lv.5'
-        : tower.level === 4 && tower.specialization
-          ? `${TOWER_SPECIALIZATIONS[tower.specialization].name} Lv.4`
-          : tower.level === 4 && def.lv4Name
-            ? `${def.lv4Name} Lv.4`
-            : `${def.name} Lv.${tower.level}`;
-    const texKey =
-      (tower.type === 'archer' || tower.type === 'hydra') && tower.level === 4 && tower.specialization
-        ? `tower-${tower.type}-4-${tower.specialization}`
-        : `tower-${tower.type}-${tower.level}`;
+    const towerLabel = this.getTowerDisplayName(tower);
+    const texKey = this.getTowerTexKey(tower);
 
     const bg = this.add.graphics();
     bg.fillStyle(0x090c10, 0.72);

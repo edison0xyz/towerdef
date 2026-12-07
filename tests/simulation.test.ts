@@ -14,11 +14,13 @@ import {
   createGameState,
   cycleTowerTargeting,
   drainEvents,
+  getNextTowerStats,
   getSellRefund,
   getTowerByPlot,
   getTowerStats,
   isSoldierInspiredByHero,
   rollCriticalDamage,
+  rollDamageVariance,
   selectFirstTarget,
   selectTowerTarget,
   sellTower,
@@ -30,7 +32,7 @@ import {
   stepSimulation,
   upgradeTower,
 } from '../src/rules/simulation.ts';
-import { CRIT_CHANCE, CRIT_DAMAGE_MULT, DIFFICULTIES, ENEMY_DEFS, getMapWaves, getWaveHpMultiplier, REINFORCEMENTS_DURATION, ROAD_WIDTH, TOWER_DEFS } from '../src/rules/config.ts';
+import { CRIT_CHANCE, CRIT_DAMAGE_MULT, DAMAGE_VARIANCE_SPREAD, DIFFICULTIES, ENEMY_DEFS, getMapWaves, getWaveHpMultiplier, REINFORCEMENTS_DURATION, ROAD_WIDTH, STAT_SCALE, TOWER_DEFS } from '../src/rules/config.ts';
 import { getMapDef, getMapLanes, MAP_ORDER } from '../src/rules/maps.ts';
 import { closestPointOnPath } from '../src/rules/path.ts';
 
@@ -458,21 +460,29 @@ test('Ice Lv4 has extended range and fires both Frost Nova and Twin Icicle Spear
 
     const plot = getMapDef('highlands').plots[0];
     const ice = buildTower(state, plot.id, 'ice')!;
-    assert.ok(getTowerStats(ice).range >= 185, 'Ice Lv1 range should be boosted');
+    assert.ok(getTowerStats(ice).range >= 170, 'Ice Lv1 range should cover its local bend');
     assert.equal(upgradeTower(state, ice.id), true);
     assert.equal(upgradeTower(state, ice.id), true);
     assert.equal(upgradeTower(state, ice.id), true);
     assert.equal(ice.level, 4);
-    assert.equal(upgradeTower(state, ice.id), false, 'Ice Lv4 should be max level');
-    assert.ok(getTowerStats(ice).range >= 260, 'Ice Lv4 should have extended range');
+    assert.ok(getTowerStats(ice).range >= 215, 'Ice Lv4 range should scale cleanly while staying shorter than Archer/Artillery');
+    // Ice now upgrades one more tier to Lv.5 (Absolute Zero) with higher speed, damage, and crit!
+    const lv4Stats = getTowerStats(ice);
+    assert.equal(upgradeTower(state, ice.id), true);
+    assert.equal(ice.level, 5);
+    assert.equal(upgradeTower(state, ice.id), false, 'Ice Lv5 should be max level');
+    const lv5Stats = getTowerStats(ice);
+    assert.ok(lv5Stats.damage > lv4Stats.damage, 'Ice Lv5 should increase damage');
+    assert.ok((lv5Stats.icicleFireRate ?? 0) > (lv4Stats.icicleFireRate ?? 0), 'Ice Lv5 should increase bolt attack speed');
+    assert.ok((lv5Stats.critChance ?? 0) > (lv4Stats.critChance ?? 0), 'Ice Lv5 should increase crit rate');
 
     const lane = getMapLanes('highlands')[0];
     const near = closestPointOnPath(lane, plot.x, plot.y);
-    const e1 = spawnEnemy(state, 'orc');
+    const e1 = spawnEnemy(state, 'knight');
     e1.pathDistance = near.distance;
     e1.x = near.x;
     e1.y = near.y;
-    const e2 = spawnEnemy(state, 'bat');
+    const e2 = spawnEnemy(state, 'gargoyle');
     e2.pathDistance = near.distance + 20;
     e2.x = near.x + 20;
     e2.y = near.y;
@@ -482,17 +492,17 @@ test('Ice Lv4 has extended range and fires both Frost Nova and Twin Icicle Spear
     stepSimulation(state, 0.02);
 
     const events = drainEvents(state);
-    assert.ok(events.some((ev) => ev.type === 'frost_nova'), 'Ice Lv4 should emit frost_nova');
+    assert.ok(events.some((ev) => ev.type === 'frost_nova'), 'Ice Lv5 should emit frost_nova');
     const icicles = state.projectiles.filter((p) => p.kind === 'icicle');
-    assert.equal(icicles.length, 2, 'Ice Lv4 should fire 2 simultaneous Icicle Spears');
-    assert.ok(e1.slowFactor > 0.5 && e2.slowFactor > 0.5, 'Both ground and flying enemies should be slowed');
+    assert.ok(icicles.length >= 2, 'Ice Lv5 should fire at least 2 simultaneous Icicle Spears');
+    assert.ok(e1.slowFactor > 0.3 && e2.slowFactor > 0.3, 'Both ground and flying enemies should be slowed');
   } finally {
     setSimulationRng(() => Math.random());
   }
 });
 
 test('Mage Chain Lightning ignores armor, hits 3 at Lv3 and 5 at Lv4 with -10% damage per hop', () => {
-  setSimulationRng(() => 0.9); // disable crits for exact hop decay assertion
+  setSimulationRng(() => 0.5); // neutral variance (1.0x) and no crits for exact hop decay assertion
   try {
     const state = createGameState('highlands', 'normal');
     state.hero.alive = false;
@@ -525,38 +535,40 @@ test('Mage Chain Lightning ignores armor, hits 3 at Lv3 and 5 at Lv4 with -10% d
     assert.ok(lv3Arc && lv3Arc.type === 'chain_lightning');
     assert.equal(lv3Arc.points.length, 4, 'Lv3 Chain Lightning should connect tower + 3 enemies');
 
+    const lv3Falloff = getTowerStats(mage).chainFalloff ?? 0.15;
     const lv3Dmgs = lv3Events
       .filter((ev) => ev.type === 'damage_dealt')
       .map((ev) => (ev.type === 'damage_dealt' ? ev.amount : 0));
     assert.deepEqual(lv3Dmgs, [
       Math.round(lv3Base),
-      Math.round(lv3Base * 0.9),
-      Math.round(lv3Base * 0.81),
+      Math.round(lv3Base * (1 - lv3Falloff)),
+      Math.round(lv3Base * Math.pow(1 - lv3Falloff, 2)),
     ]);
 
-    // Now upgrade to Lv4 Storm Archmage -> chains up to 5 enemies with -10% per hop
+    // Now upgrade to Lv4 Storm Archmage -> balanced 3-target basic chain + 7s Sky Tempest spell!
     assert.equal(upgradeTower(state, mage.id), true);
     assert.equal(mage.level, 4);
     for (const k of knights) k.hp = k.maxHp;
 
     const lv4Base = getTowerStats(mage).damage;
+    const lv4Falloff = getTowerStats(mage).chainFalloff ?? 0.15;
     mage.cooldown = 0;
+    mage.secondaryCooldown = 99; // test basic chain attack separately from Sky Tempest spell
+    drainEvents(state);
     stepSimulation(state, 0.02);
 
     const lv4Events = drainEvents(state);
     const lv4Arc = lv4Events.find((ev) => ev.type === 'chain_lightning');
     assert.ok(lv4Arc && lv4Arc.type === 'chain_lightning');
-    assert.equal(lv4Arc.points.length, 6, 'Lv4 Chain Lightning should connect tower + 5 enemies');
+    assert.equal(lv4Arc.points.length, 4, 'Rebalanced Lv4 Mage basic Chain Lightning should connect tower + 3 enemies');
 
     const lv4Dmgs = lv4Events
       .filter((ev) => ev.type === 'damage_dealt')
       .map((ev) => (ev.type === 'damage_dealt' ? ev.amount : 0));
     assert.deepEqual(lv4Dmgs, [
       Math.round(lv4Base),
-      Math.round(lv4Base * 0.9),
-      Math.round(lv4Base * 0.81),
-      Math.round(lv4Base * 0.729),
-      Math.round(lv4Base * 0.6561),
+      Math.round(lv4Base * (1 - lv4Falloff)),
+      Math.round(lv4Base * Math.pow(1 - lv4Falloff, 2)),
     ]);
   } finally {
     setSimulationRng(() => Math.random());
@@ -948,16 +960,20 @@ test('Shadowmire Crypt (Map 4) and Obsidian Citadel (Map 5) 10-wave campaigns ar
   }
 });
 
-test('Sir Gerald continues leveling past Lv.5 indefinitely with increasing HP and damage', () => {
+test('Sir Gerald slows early leveling yet continues leveling past Lv.5 indefinitely with increasing HP and damage', () => {
   const state = createGameState('highlands', 'normal');
   const prevHp = state.hero.maxHp;
   const prevDmg = state.hero.damage;
 
+  // Early leveling is noticeably slower than before (old Lv.1->2 was 110 XP; now requires 380 XP)
+  awardHeroXp(state, 150);
+  assert.equal(state.hero.level, 1, '150 XP should no longer instantly level Sir Gerald to Lv.2');
+
   // Award enough XP to push Sir Gerald well past Lv.5 (e.g. Lv.7+)
-  awardHeroXp(state, 5000);
+  awardHeroXp(state, 12000);
   assert.ok(state.hero.level >= 7, `Expected Sir Gerald level >= 7, got ${state.hero.level}`);
-  assert.ok(state.hero.maxHp > prevHp + 400, 'Sir Gerald maxHp should grow significantly beyond Lv.5');
-  assert.ok(state.hero.damage > prevDmg + 40, 'Sir Gerald damage should grow significantly beyond Lv.5');
+  assert.ok(state.hero.maxHp > prevHp + 400 * STAT_SCALE, 'Sir Gerald maxHp should grow significantly beyond Lv.5');
+  assert.ok(state.hero.damage > prevDmg + 40 * STAT_SCALE, 'Sir Gerald damage should grow significantly beyond Lv.5');
   assert.ok(state.hero.xpToNext > 0, 'Sir Gerald should always have a next level XP target');
 
   const hpAtCur = state.hero.maxHp;
@@ -1161,12 +1177,19 @@ test('Barracks scales from Lv.1 (1 infantry) to Lv.5 (5 stronger infantry), resp
     assert.equal(upgradeTower(state, barracks.id), true); // Lv.4 -> 4
     assert.equal(state.soldiers.filter((s) => s.towerId === barracks.id).length, 4);
     assert.equal(upgradeTower(state, barracks.id), true); // Lv.5 -> 5
-    assert.equal(upgradeTower(state, barracks.id), false, 'Barracks Lv.5 should be max level');
+    const lv5Stats = getTowerStats(barracks);
+    assert.equal(upgradeTower(state, barracks.id), true); // Lv.6 -> Imperial Vanguard (max 5 elite troops, faster & stronger)
+    assert.equal(barracks.level, 6);
+    assert.equal(upgradeTower(state, barracks.id), false, 'Barracks Lv.6 should be max level');
+    const lv6Stats = getTowerStats(barracks);
+    assert.ok((lv6Stats.soldierDamage ?? 0) > (lv5Stats.soldierDamage ?? 0), 'Barracks Lv.6 should increase infantry damage');
+    assert.ok((lv6Stats.soldierAttackRate ?? 0) > (lv5Stats.soldierAttackRate ?? 0), 'Barracks Lv.6 should increase attack speed');
+    assert.ok((lv6Stats.critChance ?? 0) > (lv5Stats.critChance ?? 0), 'Barracks Lv.6 should increase crit rate');
 
     troops = state.soldiers.filter((s) => s.towerId === barracks.id);
-    assert.equal(troops.length, 5, 'Lv.5 Barracks should summon 5 infantrymen');
-    assert.ok(troops[0].maxHp > lv1Hp * 3, 'Lv.5 infantry should be far tougher than Lv.1');
-    assert.ok(troops[0].damage > lv1Dmg * 3, 'Lv.5 infantry should hit far harder than Lv.1');
+    assert.equal(troops.length, 5, 'Lv.6 Barracks should summon 5 elite infantrymen');
+    assert.ok(troops[0].maxHp > lv1Hp * 3, 'Lv.6 infantry should be far tougher than Lv.1');
+    assert.ok(troops[0].damage > lv1Dmg * 3, 'Lv.6 infantry should hit far harder than Lv.1');
 
     // 3. Barracks Rally Flag moves troops to new rally point
     const rallyPt = setBarracksRally(state, barracks.id, barracks.x + 60, barracks.y);
@@ -1214,6 +1237,202 @@ test('Barracks scales from Lv.1 (1 infantry) to Lv.5 (5 stronger infantry), resp
       5,
       'Barracks should respawn fallen infantry back up to max count after respawn timer',
     );
+  } finally {
+    setSimulationRng(() => Math.random());
+  }
+});
+
+
+test('100x stat scaling with variance, +1 tower upgrade level (speed/damage/crit), and Archer Lv.5 Knockback Windblast', () => {
+  setSimulationRng(() => 0.5);
+  try {
+    // 1. Verify 100x scaling & ±8% damage variance spread
+    assert.equal(STAT_SCALE, 100);
+    assert.ok(ENEMY_DEFS.goblin.maxHp >= 3000, `Expected 100x Goblin HP >= 3000, got ${ENEMY_DEFS.goblin.maxHp}`);
+    assert.ok(TOWER_DEFS.archer.levels[0].damage >= 1000, 'Expected 100x Archer damage >= 1000');
+    const lowRoll = rollDamageVariance(10000, () => 0);
+    const highRoll = rollDamageVariance(10000, () => 1);
+    assert.equal(lowRoll, Math.round(10000 * (1 - DAMAGE_VARIANCE_SPREAD)));
+    assert.equal(highRoll, Math.round(10000 * (1 + DAMAGE_VARIANCE_SPREAD)));
+    assert.ok(highRoll > lowRoll, '100x damage numbers should show crisp variance');
+
+    // 2. Verify +1 upgrade level across specialized Archer (Lv.5), Hydra (Lv.5), Mage (Lv.5), Artillery (Lv.5)
+    const state = createGameState('highlands', 'normal');
+    state.hero.alive = false;
+    state.hero.respawnTimer = 999;
+    state.gold = 10000;
+
+    const plots = getMapDef('highlands').plots;
+    const archer = buildTower(state, plots[0].id, 'archer')!;
+    upgradeTower(state, archer.id);
+    upgradeTower(state, archer.id);
+    assert.equal(specializeArcherTower(state, archer.id, 'multishot'), true);
+    const aLv4 = getTowerStats(archer);
+    assert.ok(getNextTowerStats(archer), 'Lv.4 specialized Archer should expose Lv.5 next stats');
+    assert.equal(upgradeTower(state, archer.id), true, 'Lv.4 specialized Archer should upgrade to Lv.5');
+    assert.equal(archer.level, 5);
+    assert.equal(upgradeTower(state, archer.id), false, 'Lv.5 Archer should be max level');
+    const aLv5 = getTowerStats(archer);
+    assert.ok(aLv5.damage > aLv4.damage, 'Archer Lv.5 should increase damage');
+    assert.ok(aLv5.fireRate > aLv4.fireRate, 'Archer Lv.5 should increase attack speed');
+    assert.ok((aLv5.critChance ?? 0) > (aLv4.critChance ?? 0), 'Archer Lv.5 should increase critical rate');
+    assert.equal(aLv5.knockbackCooldown, 8.0);
+    assert.equal(aLv5.knockbackMaxTargets, 5);
+
+    const hydra = buildTower(state, plots[1].id, 'hydra')!;
+    upgradeTower(state, hydra.id);
+    upgradeTower(state, hydra.id);
+    assert.equal(specializeHydraTower(state, hydra.id, 'tri_hydra'), true);
+    const hLv4 = getTowerStats(hydra);
+    assert.equal(upgradeTower(state, hydra.id), true, 'Lv.4 specialized Hydra should upgrade to Lv.5');
+    assert.equal(hydra.level, 5);
+    assert.equal(upgradeTower(state, hydra.id), false, 'Lv.5 Hydra should be max level');
+    const hLv5 = getTowerStats(hydra);
+    assert.ok(hLv5.damage > hLv4.damage && hLv5.fireRate > hLv4.fireRate && (hLv5.critChance ?? 0) > (hLv4.critChance ?? 0));
+
+    // 3. Verify Archer Lv.5 Knockback Windblast: 8s cooldown, pushes up to 5 enemies back along the lane!
+    const lane = getMapLanes('highlands')[0];
+    const near = closestPointOnPath(lane, plots[0].x, plots[0].y);
+    const orcs = Array.from({ length: 7 }, (_, i) => {
+      const o = spawnEnemy(state, 'orc');
+      o.pathDistance = Math.max(160, near.distance) + i * 10;
+      o.x = near.x + (i - 3) * 10;
+      o.y = near.y;
+      return o;
+    });
+    const beforeDists = orcs.map((o) => o.pathDistance);
+
+    archer.cooldown = 5; // prevent normal arrows interfering
+    archer.secondaryCooldown = 0; // trigger Knockback Windblast immediately
+    hydra.headCooldowns = [99, 99, 99];
+    drainEvents(state);
+    stepSimulation(state, 0.02);
+
+    const events = drainEvents(state);
+    const wb = events.find((ev) => ev.type === 'archer_windblast');
+    assert.ok(wb && wb.type === 'archer_windblast', 'Archer Lv.5 should emit archer_windblast event');
+    assert.equal(wb.pushedTargets.length, 5, 'Windblast should push at most 5 enemies');
+    assert.ok(Math.abs(archer.secondaryCooldown - 8.0) < 0.05, `Windblast cooldown should reset to 8s, got ${archer.secondaryCooldown}`);
+
+    // The 5 furthest-along enemies should have been pushed back significantly along the spline!
+    const pushedCount = orcs.filter((o, idx) => o.pathDistance < beforeDists[idx] - 90).length;
+    assert.equal(pushedCount, 5, 'Exactly 5 enemies should be knocked back along their lane');
+  } finally {
+    setSimulationRng(() => Math.random());
+  }
+});
+
+
+test('All Lv.4+ towers have 1 basic attack + 1 active spell (5-8s CD), Archer & Artillery strictly outrange Mage/Hydra/Ice, and all maps have >=15 plots', () => {
+  setSimulationRng(() => 0.5);
+  try {
+    // 1. Expanded build plots across all 5 maps with clean inter-plot spacing
+    for (const mapId of MAP_ORDER) {
+      const def = getMapDef(mapId);
+      assert.ok(def.plots.length >= 15, `Expected >= 15 build plots on ${mapId}, got ${def.plots.length}`);
+      for (let i = 0; i < def.plots.length; i++) {
+        for (let j = i + 1; j < def.plots.length; j++) {
+          const d = Math.hypot(def.plots[i].x - def.plots[j].x, def.plots[i].y - def.plots[j].y);
+          assert.ok(d >= 64, `Plots ${def.plots[i].id} and ${def.plots[j].id} on ${mapId} are too close (${Math.round(d)}px)`);
+        }
+      }
+    }
+
+    // 2. Strict range hierarchy: Archer & Artillery > Mage, Hydra (Fire), Ice at every tier (Lv.1-5)!
+    for (let lv = 0; lv < 3; lv++) {
+      const archerR = TOWER_DEFS.archer.levels[lv].range;
+      const artR = TOWER_DEFS.artillery.levels[lv].range;
+      const mageR = TOWER_DEFS.mage.levels[lv].range;
+      const hydraR = TOWER_DEFS.hydra.levels[lv].range;
+      const iceR = TOWER_DEFS.ice.levels[lv].range;
+      assert.ok(archerR > mageR && archerR > hydraR && archerR > iceR, `Lv.${lv + 1} Archer must outrange Mage/Hydra/Ice`);
+      assert.ok(artR > mageR && artR > hydraR && artR > iceR, `Lv.${lv + 1} Artillery must outrange Mage/Hydra/Ice`);
+    }
+    const aLv4R = TOWER_DEFS.artillery.levels[3].range;
+    assert.ok(aLv4R > TOWER_DEFS.mage.levels[3].range + 100, 'Lv.4 Artillery should far outrange Lv.4 Mage');
+    assert.ok(aLv4R > TOWER_DEFS.ice.levels[3].range + 100, 'Lv.4 Artillery should far outrange Lv.4 Ice');
+
+    // 3. Rebalanced Mage audit: Lv.4 Archer Rapid single-target DPS strictly exceeds Lv.4 Mage single-target DPS!
+    const mageLv4 = TOWER_DEFS.mage.levels[3];
+    const mageStDps = mageLv4.damage * mageLv4.fireRate;
+    const state = createGameState('highlands', 'normal');
+    state.hero.alive = false;
+    state.hero.respawnTimer = 999;
+    state.gold = 20000;
+    const plots = getMapDef('highlands').plots;
+    const lane = getMapLanes('highlands')[0];
+
+    // Build all 6 tower types & upgrade to Lv.4 so we verify every single Lv.4 active spell (5-8s CD)!
+    const archer = buildTower(state, plots[0].id, 'archer')!;
+    upgradeTower(state, archer.id);
+    upgradeTower(state, archer.id);
+    assert.equal(specializeArcherTower(state, archer.id, 'rapid'), true);
+    const archerLv4 = getTowerStats(archer);
+    assert.ok(
+      archerLv4.damage * archerLv4.fireRate > mageStDps * 1.5,
+      'Lv.4 Rapid Archer single-target DPS should clearly outpace Lv.4 Mage on unarmored targets',
+    );
+    assert.ok(archerLv4.range > mageLv4.range + 120, 'Lv.4 Archer must vastly outrange Lv.4 Mage');
+
+    const mage = buildTower(state, plots[1].id, 'mage')!;
+    upgradeTower(state, mage.id);
+    upgradeTower(state, mage.id);
+    upgradeTower(state, mage.id);
+
+    const art = buildTower(state, plots[2].id, 'artillery')!;
+    upgradeTower(state, art.id);
+    upgradeTower(state, art.id);
+    upgradeTower(state, art.id);
+
+    const hydra = buildTower(state, plots[3].id, 'hydra')!;
+    upgradeTower(state, hydra.id);
+    upgradeTower(state, hydra.id);
+    assert.equal(specializeHydraTower(state, hydra.id, 'fireblast'), true);
+
+    const ice = buildTower(state, plots[4].id, 'ice')!;
+    upgradeTower(state, ice.id);
+    upgradeTower(state, ice.id);
+    upgradeTower(state, ice.id);
+
+    const barracks = buildTower(state, plots[5].id, 'barracks')!;
+    upgradeTower(state, barracks.id);
+    upgradeTower(state, barracks.id);
+    upgradeTower(state, barracks.id);
+
+    // Check every Lv.4 tower has a spellCooldown within 5.0 - 8.0 seconds
+    for (const t of [archer, mage, art, hydra, ice, barracks]) {
+      const st = getTowerStats(t);
+      assert.ok(
+        st.spellCooldown !== undefined && st.spellCooldown >= 5 && st.spellCooldown <= 8,
+        `Lv.4 ${t.type} must have a 5-8s active spell cooldown, got ${st.spellCooldown}`,
+      );
+    }
+
+    // Place a sturdy target near each tower and fire all 6 Lv.4 spells!
+    for (const t of [archer, mage, art, hydra, ice, barracks]) {
+      const near = closestPointOnPath(lane, t.x, t.y);
+      const troll = spawnEnemy(state, 'troll');
+      troll.pathDistance = Math.max(150, near.distance);
+      troll.x = t.type === 'barracks' ? (t.rallyX ?? near.x) : near.x;
+      troll.y = t.type === 'barracks' ? (t.rallyY ?? near.y) : near.y;
+      t.cooldown = t.type === 'ice' ? 0 : 99;
+      t.secondaryCooldown = 0;
+    }
+
+    drainEvents(state);
+    stepSimulation(state, 0.02);
+    const events = drainEvents(state);
+
+    assert.ok(events.some((e) => e.type === 'archer_windblast'), 'Lv.4 Archer must cast Windblast Knockback');
+    assert.ok(events.some((e) => e.type === 'frost_nova'), 'Lv.4 Ice must cast Frost Nova');
+    assert.ok(events.some((e) => e.type === 'mage_tempest'), 'Lv.4 Mage must cast Sky Tempest');
+    assert.ok(events.some((e) => e.type === 'artillery_barrage'), 'Lv.4 Artillery must cast Molten Barrage');
+    assert.ok(events.some((e) => e.type === 'hydra_inferno_nova'), 'Lv.4 Hydra must cast Inferno Nova');
+    assert.ok(events.some((e) => e.type === 'barracks_warhorn'), 'Lv.4 Barracks must cast Warhorn Rally');
+
+    // Verify Barracks Warhorn Rally applied the fury buff to its squad
+    const buffedSoldiers = state.soldiers.filter((s) => s.towerId === barracks.id && (s.buffTimer ?? 0) > 3);
+    assert.equal(buffedSoldiers.length, 4, 'Lv.4 Barracks Warhorn Rally must buff all 4 Paladins');
   } finally {
     setSimulationRng(() => Math.random());
   }

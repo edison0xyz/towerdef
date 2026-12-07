@@ -159,6 +159,16 @@ interface EnemyBoltStreak {
   maxLife: number;
 }
 
+interface WindblastWave {
+  fromX: number;
+  fromY: number;
+  angle: number;
+  range: number;
+  pushedTargets: { fromX: number; fromY: number; toX: number; toY: number }[];
+  life: number;
+  maxLife: number;
+}
+
 interface FloatingLabel {
   text: Phaser.GameObjects.Text;
   vy: number;
@@ -183,8 +193,8 @@ const MAX_POOLED_LABELS = 48;
 const MAX_POOLED_DAMAGE_BADGES = 56;
 const MAX_CORPSES = 48;
 const MAX_BLOOD_POOLS = 68;
-const BADGE_CANVAS_W = 164;
-const BADGE_CANVAS_H = 68;
+const BADGE_CANVAS_W = 236;
+const BADGE_CANVAS_H = 74;
 
 export class EffectsManager {
   private scene: Phaser.Scene;
@@ -201,6 +211,7 @@ export class EffectsManager {
   private lightningBolts: LightningBolt[] = [];
   private dragonBreaths: DragonBreathBeam[] = [];
   private enemyBolts: EnemyBoltStreak[] = [];
+  private windblasts: WindblastWave[] = [];
   private blastSprites: BlastSpriteEffect[] = [];
   private scorches: ScorchMark[] = [];
   private bloodPools: BloodPool[] = [];
@@ -332,12 +343,20 @@ export class EffectsManager {
     ctx.clearRect(0, 0, w, h);
 
     const fontSize = isCrit
-      ? valueText.length >= 4
-        ? 28
-        : 31
-      : valueText.length >= 4
-        ? 25
-        : 27;
+      ? valueText.length >= 6
+        ? 24
+        : valueText.length >= 5
+          ? 27
+          : valueText.length >= 4
+            ? 29
+            : 31
+      : valueText.length >= 6
+        ? 21
+        : valueText.length >= 5
+          ? 24
+          : valueText.length >= 4
+            ? 26
+            : 28;
     ctx.font = `900 ${fontSize}px "Fredoka", "Trebuchet MS", system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -483,7 +502,7 @@ export class EffectsManager {
   }
 
   spawnTowerUpgrade(x: number, y: number, level: number, title: string, accentColor: number): void {
-    const isMax = level >= 4;
+    const isMax = level >= 5;
     // Ascending radiant light pillar (like a level-up beam!)
     this.upgradeBeams.push({
       x,
@@ -700,6 +719,193 @@ export class EffectsManager {
       maxLife: 0.2,
     });
     this.spawnSparks(toX, toY, color, 5);
+  }
+
+  spawnWindblast(
+    fromX: number,
+    fromY: number,
+    angle: number,
+    range: number,
+    pushedTargets: { fromX: number; fromY: number; toX: number; toY: number }[],
+  ): void {
+    this.windblasts.push({
+      fromX,
+      fromY,
+      angle,
+      range,
+      pushedTargets,
+      life: 0.52,
+      maxLife: 0.52,
+    });
+    // Swirling emerald-cyan-white windburst particles roaring down the gale cone
+    for (let i = 0; i < 24; i++) {
+      const spread = (Math.random() - 0.5) * 1.15;
+      const a = angle + spread;
+      const spd = 190 + Math.random() * 210;
+      this.particles.push({
+        x: fromX + Math.cos(a) * (16 + Math.random() * 22),
+        y: fromY + Math.sin(a) * (16 + Math.random() * 22),
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        life: 0.26 + Math.random() * 0.24,
+        maxLife: 0.5,
+        size: 2.6 + Math.random() * 3.0,
+        color: i % 3 === 0 ? 0xffffff : i % 3 === 1 ? 0x6ee7b7 : 0x7dd3fc,
+        gravity: 0,
+      });
+    }
+    // Wind push rings & dust puffs at each knocked-back target's new landing spot
+    for (const pt of pushedTargets) {
+      this.shockwaves.push({
+        x: pt.toX,
+        y: pt.toY,
+        radius: 6,
+        maxRadius: 34,
+        life: 0.32,
+        maxLife: 0.32,
+        color: 0xa7f3d0,
+        lineWidth: 3.4,
+      });
+      this.spawnSparks(pt.toX, pt.toY - 6, 0xd1fae5, 6);
+    }
+    this.spawnFloatingText(fromX, fromY - 38, 'WINDBLAST!', '#a7f3d0', 16, 32);
+    this.addTrauma(0.18);
+  }
+
+  spawnMageTempest(fromX: number, fromY: number, strikes: Vec2[]): void {
+    // Dramatic Sky Tempest: vertical jagged thunderbolts crashing from the heavens onto every struck enemy!
+    for (const pt of strikes) {
+      const skyStrike: Vec2[] = [];
+      const topY = Math.max(0, pt.y - 290);
+      const steps = 8;
+      for (let k = 0; k <= steps; k++) {
+        const t = k / steps;
+        const jx = k === 0 || k === steps ? 0 : (Math.random() - 0.5) * 34;
+        skyStrike.push({ x: pt.x + jx, y: topY + (pt.y - topY) * t });
+      }
+      this.lightningBolts.push({
+        segments: [[{ x: fromX, y: fromY }, pt]],
+        branches: [],
+        skyStrike,
+        life: 0.44,
+        maxLife: 0.44,
+        level: 5,
+      });
+      this.shockwaves.push({
+        x: pt.x,
+        y: pt.y + 4,
+        radius: 6,
+        maxRadius: 46,
+        life: 0.34,
+        maxLife: 0.34,
+        color: 0x7dd3fc,
+        lineWidth: 4.5,
+      });
+      this.spawnSparks(pt.x, pt.y, 0x93c5fd, 9);
+      this.spawnSparks(pt.x, pt.y, 0xffffff, 5);
+    }
+    this.spawnFloatingText(fromX, fromY - 24, 'SKY TEMPEST!', '#bae6fd', 16, 30);
+    this.addTrauma(0.24);
+  }
+
+  spawnInfernoNova(x: number, y: number, radius: number): void {
+    // Expanding volcanic dragonfire ring surging out from the Hydra tower!
+    this.shockwaves.push({
+      x,
+      y: y + 2,
+      radius: 14,
+      maxRadius: radius,
+      life: 0.52,
+      maxLife: 0.52,
+      color: 0xff4500,
+      lineWidth: 8,
+    });
+    this.shockwaves.push({
+      x,
+      y: y + 2,
+      radius: 8,
+      maxRadius: radius * 0.82,
+      life: 0.42,
+      maxLife: 0.42,
+      color: 0xffd166,
+      lineWidth: 4.5,
+    });
+    const embers = 28;
+    for (let i = 0; i < embers; i++) {
+      const a = (Math.PI * 2 * i) / embers + (Math.random() - 0.5) * 0.2;
+      const spd = 110 + Math.random() * 140;
+      this.particles.push({
+        x: x + Math.cos(a) * 14,
+        y: y - 10 + Math.sin(a) * 10,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd * 0.72 - 20,
+        life: 0.35 + Math.random() * 0.28,
+        maxLife: 0.63,
+        size: 3.4 + Math.random() * 3.2,
+        color: i % 3 === 0 ? 0xfff08a : i % 3 === 1 ? 0xff6b24 : 0xe63946,
+        gravity: 75,
+      });
+    }
+    this.spawnFloatingText(x, y - 48, 'INFERNO NOVA!', '#ffb703', 16, 30);
+    this.addTrauma(0.22);
+  }
+
+  spawnArtilleryBarrage(fromX: number, fromY: number, targets: Vec2[]): void {
+    // Muzzle blast + fiery target markers for the 3-shell Molten Barrage salvo!
+    this.shockwaves.push({
+      x: fromX,
+      y: fromY,
+      radius: 6,
+      maxRadius: 42,
+      life: 0.28,
+      maxLife: 0.28,
+      color: 0xff9f1c,
+      lineWidth: 4.5,
+    });
+    this.spawnSparks(fromX, fromY, 0xffe066, 12);
+    for (const t of targets) {
+      this.shockwaves.push({
+        x: t.x,
+        y: t.y,
+        radius: 6,
+        maxRadius: 32,
+        life: 0.38,
+        maxLife: 0.38,
+        color: 0xff5a1f,
+        lineWidth: 2.5,
+      });
+    }
+    this.spawnFloatingText(fromX, fromY - 26, 'MOLTEN BARRAGE!', '#ffae42', 16, 30);
+    this.addTrauma(0.2);
+  }
+
+  spawnBarracksWarhorn(x: number, y: number, radius: number, healedPositions: Vec2[]): void {
+    // Golden Warhorn Rally shockwave + healing/fury sparkles on every squad infantryman!
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 12,
+      maxRadius: radius,
+      life: 0.48,
+      maxLife: 0.48,
+      color: 0xffd24c,
+      lineWidth: 5.5,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 8,
+      maxRadius: radius * 0.72,
+      life: 0.36,
+      maxLife: 0.36,
+      color: 0x60a5fa,
+      lineWidth: 3.5,
+    });
+    for (const pos of healedPositions) {
+      this.spawnSparks(pos.x, pos.y - 10, 0x4ade80, 6);
+      this.spawnSparks(pos.x, pos.y - 10, 0xffe478, 6);
+    }
+    this.spawnFloatingText(x, y - 34, 'WARHORN RALLY!', '#ffe478', 16, 30);
   }
 
   spawnGoldPopup(x: number, y: number, amount: number): void {
@@ -1111,7 +1317,7 @@ export class EffectsManager {
       lineWidth: 3.5,
     });
     this.spawnSparks(x, y - 14, 0x6ee787, 10);
-    this.spawnFloatingText(x, y - 28, `+${amount} HP`, '#6ee787', 13, 24);
+    this.spawnFloatingText(x, y - 28, `+${amount.toLocaleString()} HP`, '#6ee787', 13, 24);
   }
 
   update(realDt: number): void {
@@ -1495,6 +1701,79 @@ export class EffectsManager {
       this.fxGraphics.strokePath();
     }
 
+    // Archer Lv.5 Knockback Windblast sweeping gale arcs & push trails!
+    for (let i = this.windblasts.length - 1; i >= 0; i--) {
+      const wb = this.windblasts[i];
+      wb.life -= realDt;
+      if (wb.life <= 0) {
+        this.windblasts.splice(i, 1);
+        continue;
+      }
+      const p = 1 - wb.life / wb.maxLife;
+      const easeOut = 1 - Math.pow(1 - p, 2.2);
+      const alpha = (1 - p) * 0.95;
+      const halfCone = 0.62;
+
+      // Three cascading curved wind-crescent shockwaves blasting outward
+      for (let w = 0; w < 3; w++) {
+        const waveP = Math.max(0, Math.min(1, easeOut * 1.15 - w * 0.16));
+        if (waveP <= 0.02) continue;
+        const r = 24 + wb.range * 0.88 * waveP;
+        const wAlpha = alpha * (1 - w * 0.22);
+        const startA = wb.angle - halfCone * (0.75 + waveP * 0.3);
+        const endA = wb.angle + halfCone * (0.75 + waveP * 0.3);
+
+        // Outer translucent emerald-cyan gust ribbon
+        this.fxGraphics.lineStyle((16 - w * 3) * (1 - p * 0.35), 0x34d399, wAlpha * 0.32);
+        this.fxGraphics.beginPath();
+        this.fxGraphics.arc(wb.fromX, wb.fromY, r, startA, endA);
+        this.fxGraphics.strokePath();
+
+        // Mid sky-cyan wind edge
+        this.fxGraphics.lineStyle((7.5 - w * 1.5) * (1 - p * 0.3), 0x7dd3fc, wAlpha * 0.72);
+        this.fxGraphics.beginPath();
+        this.fxGraphics.arc(wb.fromX, wb.fromY, r + 3, startA + 0.08, endA - 0.08);
+        this.fxGraphics.strokePath();
+
+        // Sharp white leading gale crest
+        this.fxGraphics.lineStyle((3.4 - w * 0.7) * (1 - p * 0.2), 0xffffff, wAlpha);
+        this.fxGraphics.beginPath();
+        this.fxGraphics.arc(wb.fromX, wb.fromY, r + 5, startA + 0.14, endA - 0.14);
+        this.fxGraphics.strokePath();
+      }
+
+      // Billowing high-speed gale streamlines inside the blast cone
+      for (let s = -2; s <= 2; s++) {
+        const sa = wb.angle + s * 0.24;
+        const d0 = 18 + wb.range * 0.35 * easeOut;
+        const d1 = Math.min(wb.range * 0.96, d0 + 62 + (1 - Math.abs(s) * 0.18) * 38);
+        this.fxGraphics.lineStyle(2.4, s % 2 === 0 ? 0xffffff : 0xa7f3d0, alpha * 0.85);
+        this.fxGraphics.beginPath();
+        this.fxGraphics.moveTo(wb.fromX + Math.cos(sa) * d0, wb.fromY + Math.sin(sa) * d0);
+        this.fxGraphics.lineTo(wb.fromX + Math.cos(sa) * d1, wb.fromY + Math.sin(sa) * d1);
+        this.fxGraphics.strokePath();
+      }
+
+      // Luminous wind push trails showing each enemy flung backwards!
+      for (const pt of wb.pushedTargets) {
+        this.fxGraphics.lineStyle(7 * alpha, 0x6ee7b7, alpha * 0.35);
+        this.fxGraphics.beginPath();
+        this.fxGraphics.moveTo(pt.fromX, pt.fromY - 8);
+        this.fxGraphics.lineTo(pt.toX, pt.toY - 8);
+        this.fxGraphics.strokePath();
+
+        this.fxGraphics.lineStyle(2.8 * alpha, 0xffffff, alpha * 0.92);
+        this.fxGraphics.beginPath();
+        this.fxGraphics.moveTo(pt.fromX, pt.fromY - 8);
+        this.fxGraphics.lineTo(pt.toX, pt.toY - 8);
+        this.fxGraphics.strokePath();
+
+        // Swirling wind halo around the knocked-back enemy
+        this.fxGraphics.lineStyle(2.2, 0xd1fae5, alpha * 0.85);
+        this.fxGraphics.strokeEllipse(pt.toX, pt.toY - 4, 34 * (0.7 + easeOut * 0.45), 16 * (0.7 + easeOut * 0.45));
+      }
+    }
+
     for (let i = this.frostNovas.length - 1; i >= 0; i--) {
       const fn = this.frostNovas[i];
       fn.life -= realDt;
@@ -1642,6 +1921,7 @@ export class EffectsManager {
     this.lightningBolts = [];
     this.dragonBreaths = [];
     this.enemyBolts = [];
+    this.windblasts = [];
     this.scorches = [];
   }
 }
