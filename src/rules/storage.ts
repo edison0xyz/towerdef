@@ -2,11 +2,15 @@ import type { DifficultyId, MapId, MapRecord, PersistedProgress } from './types.
 
 const STORAGE_KEY = 'bastion_rush_td_progress_v2';
 
+const ALL_MAP_IDS: MapId[] = ['highlands', 'frostpeak', 'caldera', 'shadowmire', 'citadel'];
+
 function emptyMapRecords(): Record<MapId, MapRecord> {
   return {
     highlands: { bestScore: 0, bestWave: 0, bestStars: 0 },
     frostpeak: { bestScore: 0, bestWave: 0, bestStars: 0 },
     caldera: { bestScore: 0, bestWave: 0, bestStars: 0 },
+    shadowmire: { bestScore: 0, bestWave: 0, bestStars: 0 },
+    citadel: { bestScore: 0, bestWave: 0, bestStars: 0 },
   };
 }
 
@@ -31,7 +35,7 @@ export function loadProgress(): PersistedProgress {
     const parsed = JSON.parse(raw) as Partial<PersistedProgress>;
     const records = emptyMapRecords();
     if (parsed.mapRecords) {
-      for (const id of ['highlands', 'frostpeak', 'caldera'] as MapId[]) {
+      for (const id of ALL_MAP_IDS) {
         const rec = parsed.mapRecords[id];
         if (rec) {
           records[id] = {
@@ -49,8 +53,9 @@ export function loadProgress(): PersistedProgress {
       };
     }
 
-    const lastMapId: MapId =
-      parsed.lastMapId === 'frostpeak' || parsed.lastMapId === 'caldera' ? parsed.lastMapId : 'highlands';
+    const lastMapId: MapId = ALL_MAP_IDS.includes(parsed.lastMapId as MapId)
+      ? (parsed.lastMapId as MapId)
+      : 'highlands';
     const lastDifficulty: DifficultyId =
       parsed.lastDifficulty === 'veteran' || parsed.lastDifficulty === 'heroic' ? parsed.lastDifficulty : 'normal';
 

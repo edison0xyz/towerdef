@@ -721,41 +721,64 @@ export class EffectsManager {
   }
 
   spawnEnemyDeath(x: number, y: number, enemyType: EnemyType, facing = 1): void {
-    const isBoss = enemyType === 'troll' || enemyType === 'yeti' || enemyType === 'golem';
-    const isElite = enemyType === 'deathknight' || enemyType === 'berserker' || enemyType === 'gargoyle';
-    const puffCount = isBoss ? 12 : 5;
+    const isBoss =
+      enemyType === 'troll' ||
+      enemyType === 'yeti' ||
+      enemyType === 'golem' ||
+      enemyType === 'elderdragon' ||
+      enemyType === 'voiddragon';
+    const isElite =
+      enemyType === 'deathknight' ||
+      enemyType === 'berserker' ||
+      enemyType === 'gargoyle' ||
+      enemyType === 'minotaur' ||
+      enemyType === 'necromancer' ||
+      enemyType === 'dragon';
+    const puffCount = isBoss ? 14 : enemyType === 'dragon' ? 9 : 5;
     const puffColor =
       enemyType === 'yeti'
         ? 0xb8f0ff
-        : enemyType === 'golem'
+        : enemyType === 'golem' || enemyType === 'dragon' || enemyType === 'elderdragon'
           ? 0xff7b29
-          : enemyType === 'troll'
-            ? 0x6ea35a
-            : enemyType === 'deathknight'
-              ? 0x450a0a
-              : enemyType === 'knight'
-                ? 0xc2cbd4
-                : 0xd9d2be;
+          : enemyType === 'voiddragon'
+            ? 0xc084fc
+            : enemyType === 'spider'
+              ? 0x4ade80
+              : enemyType === 'necromancer'
+                ? 0x7c3aed
+                : enemyType === 'troll'
+                  ? 0x6ea35a
+                  : enemyType === 'deathknight'
+                    ? 0x450a0a
+                    : enemyType === 'knight'
+                      ? 0xc2cbd4
+                      : 0xd9d2be;
 
     // 1. Long-lasting Blood / Ichor Splatter Pool on the road!
     const colorDark =
       enemyType === 'golem'
         ? 0x7c2d12
-        : enemyType === 'gargoyle'
+        : enemyType === 'voiddragon' || enemyType === 'gargoyle' || enemyType === 'necromancer'
           ? 0x4c1d6e
-          : enemyType === 'yeti'
-            ? 0x5c182a
-            : 0x690d12;
+          : enemyType === 'spider'
+            ? 0x14532d
+            : enemyType === 'yeti'
+              ? 0x5c182a
+              : 0x690d12;
     const colorBright =
-      enemyType === 'golem'
-        ? 0xea580c
-        : enemyType === 'gargoyle'
-          ? 0x9f1239
-          : enemyType === 'troll'
-            ? 0x8f1d1d
-            : 0xb91c1c;
+      enemyType === 'golem' || enemyType === 'dragon' || enemyType === 'elderdragon'
+        ? 0xdc2626
+        : enemyType === 'voiddragon'
+          ? 0xa855f7
+          : enemyType === 'gargoyle' || enemyType === 'necromancer'
+            ? 0x9f1239
+            : enemyType === 'spider'
+              ? 0x22c55e
+              : enemyType === 'troll'
+                ? 0x8f1d1d
+                : 0xb91c1c;
 
-    const poolRadius = isBoss ? 34 : isElite ? 22 : 16;
+    const poolRadius = isBoss ? 36 : enemyType === 'dragon' ? 28 : isElite ? 22 : 16;
     const droplets: { dx: number; dy: number; r: number }[] = [];
     const dropCount = isBoss ? 9 : 5;
     for (let i = 0; i < dropCount; i++) {
@@ -801,7 +824,8 @@ export class EffectsManager {
     }
 
     // 2. Persistent Fallen Corpse sprite toppling onto the road!
-    const texKey = `enemy-${enemyType}`;
+    const baseTex = enemyType === 'elderdragon' ? 'dragon' : enemyType;
+    const texKey = `enemy-${baseTex}`;
     if (this.scene.textures.exists(texKey)) {
       if (this.corpses.length >= MAX_CORPSES) {
         const old = this.corpses.shift();
@@ -810,21 +834,31 @@ export class EffectsManager {
       const scale =
         enemyType === 'goblin'
           ? 0.35
-          : enemyType === 'bat'
-            ? 0.4
-            : enemyType === 'gargoyle'
-              ? 0.47
-              : enemyType === 'shaman'
-                ? 0.42
-                : enemyType === 'orc'
-                  ? 0.43
-                  : enemyType === 'berserker'
-                    ? 0.47
-                    : enemyType === 'knight'
-                      ? 0.44
-                      : enemyType === 'deathknight'
-                        ? 0.51
-                        : 0.66;
+          : enemyType === 'spider'
+            ? 0.39
+            : enemyType === 'bat'
+              ? 0.4
+              : enemyType === 'gargoyle'
+                ? 0.47
+                : enemyType === 'shaman'
+                  ? 0.42
+                  : enemyType === 'necromancer'
+                    ? 0.46
+                    : enemyType === 'orc'
+                      ? 0.43
+                      : enemyType === 'berserker'
+                        ? 0.47
+                        : enemyType === 'knight'
+                          ? 0.44
+                          : enemyType === 'deathknight'
+                            ? 0.51
+                            : enemyType === 'minotaur'
+                              ? 0.54
+                              : enemyType === 'dragon'
+                                ? 0.62
+                                : enemyType === 'elderdragon' || enemyType === 'voiddragon'
+                                  ? 0.74
+                                  : 0.66;
       const spr = this.scene.add
         .image(x, y + 6, texKey)
         .setOrigin(0.5, 0.78)

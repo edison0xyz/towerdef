@@ -190,29 +190,58 @@ test('Orc Shaman heals wounded allies and Flying Bat Rider flies past Sir Gerald
   assert.ok(orc.hp > hpBeforeHeal, 'Orc Shaman should heal wounded nearby allies');
 });
 
-test('all 3 campaign maps, dual-lane Caldera spawning, and Veteran/Heroic difficulty scaling work cleanly', () => {
-  assert.equal(MAP_ORDER.length, 3);
+test('all 5 campaign maps, multi-cave spawning (Caldera/Shadowmire/Citadel), and Standard/Intermediate/Hell difficulty scaling work cleanly', () => {
+  assert.equal(MAP_ORDER.length, 5);
   for (const id of MAP_ORDER) {
     const lanes = getMapLanes(id);
     assert.ok(lanes.length >= 1 && lanes[0].totalLength > 1100);
+    // Every tower plot must maintain clean clearance from all roads so tower bases never overlap splines
+    const mapDef = getMapDef(id);
+    for (const plot of mapDef.plots) {
+      let minDist = Infinity;
+      for (const lane of lanes) {
+        const closest = closestPointOnPath(lane, plot.x, plot.y);
+        minDist = Math.min(minDist, Math.hypot(plot.x - closest.x, plot.y - closest.y));
+      }
+      assert.ok(minDist >= 55, `Plot ${plot.id} on ${id} is too close to road (${Math.round(minDist)}px)`);
+    }
   }
   assert.equal(getMapLanes('caldera').length, 2, 'Ashen Caldera must have 2 converging lanes');
+  assert.equal(getMapLanes('shadowmire').length, 2, 'Shadowmire Crypt must have 2 braided long lanes');
+  assert.equal(getMapLanes('citadel').length, 3, 'Obsidian Citadel must have 3 converging lanes');
+  assert.ok(getMapLanes('shadowmire')[0].totalLength > getMapLanes('caldera')[0].totalLength + 300, 'Map 4 should be longer than Map 3');
+  assert.ok(getMapLanes('citadel')[0].totalLength > getMapLanes('caldera')[0].totalLength + 250, 'Map 5 should be longer than Map 3');
 
-  // Verify Veteran & Heroic scaling
+  // Verify Standard, Intermediate & Hell display names and scaling
+  assert.equal(DIFFICULTIES.normal.name, 'Standard');
+  assert.equal(DIFFICULTIES.veteran.name, 'Intermediate');
+  assert.equal(DIFFICULTIES.heroic.name, 'Hell');
+
   const normalSt = createGameState('caldera', 'normal');
-  const heroicSt = createGameState('caldera', 'heroic');
-  assert.equal(heroicSt.lives, DIFFICULTIES.heroic.lives);
-  assert.ok(heroicSt.lives < normalSt.lives);
+  const intermediateSt = createGameState('caldera', 'veteran');
+  const hellSt = createGameState('caldera', 'heroic');
+  assert.equal(intermediateSt.lives, DIFFICULTIES.veteran.lives);
+  assert.equal(hellSt.lives, DIFFICULTIES.heroic.lives);
+  assert.ok(hellSt.lives < intermediateSt.lives && intermediateSt.lives < normalSt.lives);
 
   const nOrc = spawnEnemy(normalSt, 'orc', 0);
-  const hOrc = spawnEnemy(heroicSt, 'orc', 1);
-  assert.ok(hOrc.maxHp > nOrc.maxHp * 1.45, 'Heroic enemies should have +52% HP');
+  const iOrc = spawnEnemy(intermediateSt, 'orc', 0);
+  const hOrc = spawnEnemy(hellSt, 'orc', 1);
+  assert.ok(iOrc.maxHp > nOrc.maxHp * 1.14, 'Intermediate enemies should have +16% HP');
+  assert.ok(hOrc.maxHp > nOrc.maxHp * 1.25, 'Hell enemies should have +28% HP');
   assert.equal(hOrc.laneIndex, 1, 'Caldera should spawn onto lane 1 cleanly');
 
   // Verify dual-lane alternating wave spawns on Caldera
-  callNextWave(heroicSt);
-  const lanesUsed = new Set(heroicSt.spawnQueue.map((t) => t.laneIndex));
+  callNextWave(hellSt);
+  const lanesUsed = new Set(hellSt.spawnQueue.map((t) => t.laneIndex));
   assert.deepEqual([...lanesUsed].sort(), [0, 1], 'Wave on Ashen Caldera should spawn from both caves');
+
+  // Verify 3-cave spawning on Obsidian Citadel (Map 5)
+  const citadelSt = createGameState('citadel', 'normal');
+  assert.equal(citadelSt.totalWaves, 10);
+  callNextWave(citadelSt);
+  const citadelLanes = new Set(citadelSt.spawnQueue.map((t) => t.laneIndex));
+  assert.deepEqual([...citadelLanes].sort(), [0, 1, 2], 'Wave on Obsidian Citadel should spawn from all 3 caves');
 });
 
 test('reinforcements expire after 12s, meteor blasts enemies, hero levels up, and early wave reduces cooldowns', () => {
@@ -573,18 +602,32 @@ test('Artillery Lv4 spawns burning magma crater and 10% critical hit doubles dam
   }
 });
 
-test('Stage-specific waves have distinct titles and unique biome bosses per map', () => {
+test('Stage-specific waves have distinct titles, Map 3 Dragons, and unique biome bosses across all 5 maps', () => {
   const highlandsW8 = getMapWaves('highlands')[7];
   const frostpeakW8 = getMapWaves('frostpeak')[7];
+  const calderaW7 = getMapWaves('caldera')[6];
   const calderaW8 = getMapWaves('caldera')[7];
+  const shadowmireWaves = getMapWaves('shadowmire');
+  const citadelWaves = getMapWaves('citadel');
+
+  assert.equal(shadowmireWaves.length, 10, 'Map 4 Shadowmire Crypt should have 10 waves');
+  assert.equal(citadelWaves.length, 10, 'Map 5 Obsidian Citadel should have 10 waves');
 
   assert.ok(highlandsW8.groups.some((g) => g.type === 'troll'), 'Highlands W8 should feature Forest Troll boss');
   assert.ok(frostpeakW8.groups.some((g) => g.type === 'yeti'), 'Frostpeak W8 should feature Frost Yeti boss');
+  assert.ok(calderaW7.groups.some((g) => g.type === 'dragon'), 'Caldera W7 should introduce flying Crimson Dragons');
+  assert.ok(calderaW8.groups.some((g) => g.type === 'dragon'), 'Caldera W8 should include flying Crimson Dragons');
   assert.ok(calderaW8.groups.some((g) => g.type === 'golem'), 'Caldera W8 should feature Magma Golem boss');
+  assert.ok(shadowmireWaves[9].groups.some((g) => g.type === 'elderdragon'), 'Shadowmire W10 should feature Crimson Elder Dragon boss');
+  assert.ok(citadelWaves[9].groups.some((g) => g.type === 'voiddragon'), 'Citadel W10 should feature Abyssal Void Dragon apex boss');
+
   assert.notEqual(highlandsW8.title, frostpeakW8.title);
   assert.notEqual(frostpeakW8.title, calderaW8.title);
   assert.ok(ENEMY_DEFS.yeti.isBoss && (ENEMY_DEFS.yeti.slowResist ?? 0) >= 0.75);
   assert.ok(ENEMY_DEFS.golem.isBoss && ENEMY_DEFS.golem.armor >= 0.5);
+  assert.ok(ENEMY_DEFS.dragon.flying && (ENEMY_DEFS.dragon.regenPerSec ?? 0) > 0);
+  assert.ok(ENEMY_DEFS.elderdragon.isBoss && ENEMY_DEFS.elderdragon.flying);
+  assert.ok(ENEMY_DEFS.voiddragon.isBoss && ENEMY_DEFS.voiddragon.flying && ENEMY_DEFS.voiddragon.maxHp > ENEMY_DEFS.elderdragon.maxHp);
 });
 
 test('Sir Gerald Lv3 unlocks Dual Swords (5-hit stacked Savage Blow) or Polearm (3-target sweep)', () => {
@@ -728,4 +771,176 @@ test('Late-wave HP scaling and scary elite variants (Berserker enrage, Gargoyle 
 
   // Death Knight has both high armor and magic resist
   assert.ok(ENEMY_DEFS.deathknight.armor >= 0.7 && (ENEMY_DEFS.deathknight.magicResist ?? 0) >= 0.2);
+
+  // Expanded monster roster: Venom Spider (fast + magic resist), Shadow Necromancer (healer + magic resist), Minotaur Warlord (enrages)
+  assert.ok(ENEMY_DEFS.spider.speed > ENEMY_DEFS.goblin.speed && (ENEMY_DEFS.spider.magicResist ?? 0) >= 0.2);
+  assert.ok((ENEMY_DEFS.necromancer.healAmount ?? 0) > (ENEMY_DEFS.shaman.healAmount ?? 0) && (ENEMY_DEFS.necromancer.magicResist ?? 0) >= 0.4);
+  assert.ok((ENEMY_DEFS.minotaur.enrageSpeedMult ?? 1) >= 1.3 && ENEMY_DEFS.minotaur.maxHp > ENEMY_DEFS.knight.maxHp);
+  assert.ok(getWaveHpMultiplier(10) >= 4.0, 'Wave 10 monsters on Maps 4 & 5 should scale steeply');
+});
+
+test('Shadowmire Crypt (Map 4) and Obsidian Citadel (Map 5) 10-wave campaigns are hard yet beatable with full Lv4 mixed builds', () => {
+  // Deterministic PRNG so 10% crits behave consistently across test runs
+  let seed = 42;
+  setSimulationRng(() => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  });
+  try {
+    type PlanStep =
+      | { op: 'build'; plot: string; type: 'archer' | 'ice' | 'mage' | 'artillery' }
+      | { op: 'upgrade'; plot: string }
+      | { op: 'spec'; plot: string; spec: 'multishot' | 'rapid' };
+
+    function runExtendedCampaign(mapId: 'shadowmire' | 'citadel', plan: PlanStep[]) {
+      const state = createGameState(mapId, 'normal');
+      let idx = 0;
+      const exec = () => {
+        if (state.hero.level >= 3 && !state.hero.weaponSpec) {
+          chooseHeroWeapon(state, 'polearm');
+        }
+        while (idx < plan.length) {
+          const step = plan[idx];
+          if (step.op === 'build') {
+            if (!buildTower(state, step.plot, step.type)) break;
+          } else if (step.op === 'upgrade') {
+            const t = getTowerByPlot(state, step.plot);
+            if (!t || !upgradeTower(state, t.id)) break;
+          } else {
+            const t = getTowerByPlot(state, step.plot);
+            if (!t || !specializeArcherTower(state, t.id, step.spec)) break;
+          }
+          idx += 1;
+        }
+      };
+
+      exec();
+      callNextWave(state);
+      for (let tick = 0; tick < 36000 && state.status === 'playing'; tick++) {
+        exec();
+        if (state.canCallNextWave && state.enemies.length === 0 && state.currentWave < state.totalWaves) {
+          callNextWave(state);
+        }
+        stepSimulation(state, 0.05);
+      }
+      return state;
+    }
+
+    const shadowmireResult = runExtendedCampaign('shadowmire', [
+      { op: 'build', plot: 's5', type: 'archer' },
+      { op: 'build', plot: 's6', type: 'ice' },
+      { op: 'build', plot: 's11', type: 'archer' },
+      { op: 'build', plot: 's7', type: 'mage' },
+      { op: 'upgrade', plot: 's5' },
+      { op: 'upgrade', plot: 's6' },
+      { op: 'upgrade', plot: 's7' },
+      { op: 'upgrade', plot: 's5' },
+      { op: 'spec', plot: 's5', spec: 'multishot' },
+      { op: 'upgrade', plot: 's7' },
+      { op: 'upgrade', plot: 's7' },
+      { op: 'upgrade', plot: 's6' },
+      { op: 'upgrade', plot: 's6' },
+      { op: 'build', plot: 's8', type: 'artillery' },
+      { op: 'upgrade', plot: 's8' },
+      { op: 'upgrade', plot: 's8' },
+      { op: 'upgrade', plot: 's8' },
+      { op: 'upgrade', plot: 's11' },
+      { op: 'upgrade', plot: 's11' },
+      { op: 'spec', plot: 's11', spec: 'rapid' },
+      { op: 'build', plot: 's9', type: 'archer' },
+      { op: 'upgrade', plot: 's9' },
+      { op: 'upgrade', plot: 's9' },
+      { op: 'spec', plot: 's9', spec: 'rapid' },
+      { op: 'build', plot: 's10', type: 'mage' },
+      { op: 'upgrade', plot: 's10' },
+      { op: 'upgrade', plot: 's10' },
+      { op: 'upgrade', plot: 's10' },
+      { op: 'build', plot: 's1', type: 'archer' },
+      { op: 'upgrade', plot: 's1' },
+      { op: 'upgrade', plot: 's1' },
+      { op: 'spec', plot: 's1', spec: 'rapid' },
+      { op: 'build', plot: 's2', type: 'mage' },
+      { op: 'upgrade', plot: 's2' },
+      { op: 'upgrade', plot: 's2' },
+      { op: 'upgrade', plot: 's2' },
+      { op: 'build', plot: 's3', type: 'ice' },
+      { op: 'upgrade', plot: 's3' },
+      { op: 'upgrade', plot: 's3' },
+      { op: 'upgrade', plot: 's3' },
+      { op: 'build', plot: 's4', type: 'artillery' },
+      { op: 'upgrade', plot: 's4' },
+      { op: 'upgrade', plot: 's4' },
+      { op: 'upgrade', plot: 's4' },
+    ]);
+    assert.equal(shadowmireResult.status, 'victory', `Expected Shadowmire victory, got ${shadowmireResult.status} on W${shadowmireResult.currentWave}`);
+    assert.equal(shadowmireResult.currentWave, 10);
+
+    const citadelResult = runExtendedCampaign('citadel', [
+      { op: 'build', plot: 'a6', type: 'archer' },
+      { op: 'build', plot: 'a7', type: 'ice' },
+      { op: 'build', plot: 'a10', type: 'mage' },
+      { op: 'build', plot: 'a11', type: 'archer' },
+      { op: 'upgrade', plot: 'a6' },
+      { op: 'upgrade', plot: 'a7' },
+      { op: 'upgrade', plot: 'a10' },
+      { op: 'upgrade', plot: 'a6' },
+      { op: 'spec', plot: 'a6', spec: 'multishot' },
+      { op: 'upgrade', plot: 'a10' },
+      { op: 'upgrade', plot: 'a10' },
+      { op: 'upgrade', plot: 'a7' },
+      { op: 'upgrade', plot: 'a7' },
+      { op: 'build', plot: 'a5', type: 'artillery' },
+      { op: 'upgrade', plot: 'a5' },
+      { op: 'upgrade', plot: 'a5' },
+      { op: 'upgrade', plot: 'a5' },
+      { op: 'upgrade', plot: 'a11' },
+      { op: 'upgrade', plot: 'a11' },
+      { op: 'spec', plot: 'a11', spec: 'rapid' },
+      { op: 'build', plot: 'a8', type: 'archer' },
+      { op: 'upgrade', plot: 'a8' },
+      { op: 'upgrade', plot: 'a8' },
+      { op: 'spec', plot: 'a8', spec: 'rapid' },
+      { op: 'build', plot: 'a9', type: 'mage' },
+      { op: 'upgrade', plot: 'a9' },
+      { op: 'upgrade', plot: 'a9' },
+      { op: 'upgrade', plot: 'a9' },
+      { op: 'build', plot: 'a4', type: 'archer' },
+      { op: 'upgrade', plot: 'a4' },
+      { op: 'upgrade', plot: 'a4' },
+      { op: 'spec', plot: 'a4', spec: 'rapid' },
+      { op: 'build', plot: 'a3', type: 'ice' },
+      { op: 'upgrade', plot: 'a3' },
+      { op: 'upgrade', plot: 'a3' },
+      { op: 'upgrade', plot: 'a3' },
+      { op: 'build', plot: 'a12', type: 'archer' },
+      { op: 'upgrade', plot: 'a12' },
+      { op: 'upgrade', plot: 'a12' },
+      { op: 'spec', plot: 'a12', spec: 'rapid' },
+      { op: 'build', plot: 'a1', type: 'mage' },
+      { op: 'upgrade', plot: 'a1' },
+      { op: 'upgrade', plot: 'a1' },
+      { op: 'upgrade', plot: 'a1' },
+      { op: 'build', plot: 'a2', type: 'artillery' },
+      { op: 'upgrade', plot: 'a2' },
+      { op: 'upgrade', plot: 'a2' },
+      { op: 'upgrade', plot: 'a2' },
+    ]);
+    assert.equal(citadelResult.status, 'victory', `Expected Citadel victory, got ${citadelResult.status} on W${citadelResult.currentWave}`);
+    assert.equal(citadelResult.currentWave, 10);
+
+    // Anti-trivial check: an under-upgraded defense without Lv4 towers must fall on Obsidian Citadel
+    const weakCitadel = runExtendedCampaign('citadel', [
+      { op: 'build', plot: 'a6', type: 'archer' },
+      { op: 'build', plot: 'a7', type: 'ice' },
+      { op: 'build', plot: 'a10', type: 'mage' },
+      { op: 'build', plot: 'a11', type: 'archer' },
+      { op: 'upgrade', plot: 'a6' },
+      { op: 'upgrade', plot: 'a7' },
+      { op: 'upgrade', plot: 'a10' },
+      { op: 'upgrade', plot: 'a11' },
+    ]);
+    assert.equal(weakCitadel.status, 'defeat', 'Under-upgraded defense must lose on Obsidian Citadel');
+  } finally {
+    setSimulationRng(() => Math.random());
+  }
 });

@@ -722,6 +722,150 @@
       },
       "license": "Project-owned generated game asset",
       "technical_checks_passed": true
+    },
+    {
+      "id": "ally-hero-dual",
+      "path": "assets/sprites/ally-hero-dual.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator + Pillow chroma-key (Sir Gerald Paladin dual-wielding twin curved swords)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "ally-hero-polearm",
+      "path": "assets/sprites/ally-hero-polearm.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator + Pillow chroma-key (Sir Gerald Paladin wielding gilded Halberd Polearm)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-dragon",
+      "path": "assets/sprites/enemy-dragon.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator + Pillow chroma-key (Crimson Fire Dragon flying frame 1)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-dragon-2",
+      "path": "assets/sprites/enemy-dragon-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_asset",
+        "tool": "Antigravity image-generator + Pillow chroma-key (Crimson Fire Dragon flying wing-flap frame 2)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-voiddragon",
+      "path": "assets/sprites/enemy-voiddragon.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator + Pillow chroma-key (Abyssal Void Dragon boss flying frame 1)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-voiddragon-2",
+      "path": "assets/sprites/enemy-voiddragon-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_asset",
+        "tool": "Antigravity image-generator + Pillow chroma-key (Abyssal Void Dragon boss flying wing-flap frame 2)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-spider",
+      "path": "assets/sprites/enemy-spider.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator + Pillow chroma-key (Giant Venom Spider frame 1)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-spider-2",
+      "path": "assets/sprites/enemy-spider-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_asset",
+        "tool": "Antigravity image-generator + Pillow chroma-key (Giant Venom Spider scuttle frame 2)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-necromancer",
+      "path": "assets/sprites/enemy-necromancer.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator + Pillow chroma-key (Shadow Necromancer lich frame 1)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-necromancer-2",
+      "path": "assets/sprites/enemy-necromancer-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_asset",
+        "tool": "Antigravity image-generator + Pillow chroma-key (Shadow Necromancer lich cast frame 2)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-minotaur",
+      "path": "assets/sprites/enemy-minotaur.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator + Pillow chroma-key (Armored Minotaur Warlord frame 1)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-minotaur-2",
+      "path": "assets/sprites/enemy-minotaur-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "derived_asset",
+        "tool": "Antigravity image-generator + Pillow chroma-key (Armored Minotaur Warlord charge frame 2)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
     }
   ]
 }
