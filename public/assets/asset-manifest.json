@@ -1,0 +1,291 @@
+{
+  "project": "Bastion Rush \u2014 Tower Defense",
+  "style_system": {
+    "view": "Elevated 3/4 top-down 2D fantasy defense",
+    "outline": "Crisp dark warm-brown/charcoal comic ink (#221a16)",
+    "lighting": "Warm sunlight from top-left with hand-painted cel shading",
+    "palette": "Emerald Archer, Royal Blue & Gold Barracks/Paladin, Violet Arcane Mage, Slate & Brass Artillery, Mossy/Olive Monsters"
+  },
+  "assets": [
+    {
+      "id": "tower-archer-1",
+      "path": "assets/sprites/tower-archer-1.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-archer-2",
+      "path": "assets/sprites/tower-archer-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-archer-3",
+      "path": "assets/sprites/tower-archer-3.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-barracks-1",
+      "path": "assets/sprites/tower-barracks-1.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-barracks-2",
+      "path": "assets/sprites/tower-barracks-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-barracks-3",
+      "path": "assets/sprites/tower-barracks-3.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-mage-1",
+      "path": "assets/sprites/tower-mage-1.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic green chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-mage-2",
+      "path": "assets/sprites/tower-mage-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic green chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-mage-3",
+      "path": "assets/sprites/tower-mage-3.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic green chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-artillery-1",
+      "path": "assets/sprites/tower-artillery-1.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-artillery-2",
+      "path": "assets/sprites/tower-artillery-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-artillery-3",
+      "path": "assets/sprites/tower-artillery-3.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-goblin",
+      "path": "assets/sprites/enemy-goblin.png",
+      "size": "128x128",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-orc",
+      "path": "assets/sprites/enemy-orc.png",
+      "size": "128x128",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-knight",
+      "path": "assets/sprites/enemy-knight.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-troll",
+      "path": "assets/sprites/enemy-troll.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "ally-soldier",
+      "path": "assets/sprites/ally-soldier.png",
+      "size": "128x128",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "ally-hero",
+      "path": "assets/sprites/ally-hero.png",
+      "size": "128x128",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "landmark-cave",
+      "path": "assets/sprites/landmark-cave.png",
+      "size": "224x224",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "landmark-castle",
+      "path": "assets/sprites/landmark-castle.png",
+      "size": "224x224",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator",
+        "seed_reference": "towers_archer_1796615766261.jpg",
+        "post_processing": "Deterministic magenta chroma-key matte removal, spill decontamination, Lanczos resize, bottom-center anchor"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    }
+  ]
+}
