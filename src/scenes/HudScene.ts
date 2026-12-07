@@ -538,7 +538,7 @@ export class HudScene extends Phaser.Scene {
     this.skullContainer = this.add.container(sx, sy).setDepth(90);
     this.skullGraphics = this.add.graphics();
     this.skullLabel = this.add
-      .text(0, 32, 'START W1', {
+      .text(0, -34, 'START W1', {
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontSize: '12px',
         fontStyle: 'bold',

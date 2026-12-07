@@ -4,7 +4,8 @@ A streamlined, immediately playable 2D browser tower defense game built with **T
 
 ## Features
 
-- **Hand-Crafted Winding Battlefield**: Goblin Cave entrance → Castle Gate (20 lives) with 9 fixed circular stone build plots at curves and choke points.
+- **Hand-Crafted Winding Battlefield**: Long 2,565 px serpentine road from Goblin Cave entrance → Castle Gate (20 lives) with 10 fixed circular stone build plots at curves and choke points, animated streams, and Castle Gate damage effects.
+- **Controllable Paladin Hero — Sir Gerald (`H`)**: Click Sir Gerald or press `H` to command him anywhere on the battlefield. Levels up (`Lv 1 → Lv 5`) in combat, inspires nearby allied soldiers with his golden **Valor Aura (+20% damage)**, automatically unleashes armor-ignoring **Radiant Cleave** AoE, and respawns after 14s if defeated.
 - **4 Classic Tower Archetypes (Levels 1 → 2 → 3 + 70% Sell Refund)**:
   - **Archer Tower (70g)**: Fast physical arrows, high single-target DPS.
   - **Barracks (70g)**: Spawns 2–3 melee militia soldiers onto the road who physically engage and stall approaching enemies; supports custom Rally Points within radius.
@@ -30,7 +31,7 @@ npm run build    # Type-check and build for production (dist/)
 - **Left-click** stone plots to open the radial build ring; hover to preview tower range.
 - **Left-click** built towers to Upgrade, Sell (70% refund), or set Barracks Rally Point.
 - **Click the red Skull** at the Goblin Cave (or press `Space`) to call the next wave early.
-- `1` — Reinforcements · `2` — Meteor Strike · `F` — 1x / 2x Speed · `P` — Pause · `M` — Mute · `ESC` / Right-click — Cancel.
+- `1` — Reinforcements · `2` — Meteor Strike · `H` / `3` — Select Hero (Sir Gerald) · `F` — 1x / 2x Speed · `P` — Pause · `M` — Mute · `ESC` / Right-click — Cancel.
 
 ## Deployment (Vercel)
 
