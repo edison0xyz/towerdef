@@ -5,7 +5,11 @@ type SfxKey =
   | 'magic'
   | 'cannon'
   | 'clash'
+  | 'hero_sword'
   | 'explosion'
+  | 'fireball'
+  | 'fireblast'
+  | 'dragon_breath'
   | 'coin'
   | 'build'
   | 'upgrade'
@@ -15,6 +19,7 @@ type SfxKey =
   | 'frost'
   | 'icicle'
   | 'lightning'
+  | 'thunder'
   | 'crit'
   | 'savage'
   | 'polearm'
@@ -29,7 +34,9 @@ export class SoundEngine {
   private masterGain: GainNode | null = null;
   private sfxBus: GainNode | null = null;
   private uiBus: GainNode | null = null;
-  private noiseBuffer: AudioBuffer | null = null;
+  private whiteNoiseBuffer: AudioBuffer | null = null;
+  private brownNoiseBuffer: AudioBuffer | null = null;
+  private gritCurve: Float32Array<ArrayBuffer> | null = null;
   private muted: boolean;
   private lastPlayed = new Map<SfxKey, number>();
 
@@ -44,7 +51,7 @@ export class SoundEngine {
   public setMuted(next: boolean): void {
     this.muted = next;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(next ? 0 : 0.72, this.ctx.currentTime, 0.015);
+      this.masterGain.gain.setTargetAtTime(next ? 0 : 0.78, this.ctx.currentTime, 0.015);
     }
     const progress = loadProgress();
     saveProgress({ ...progress, muted: next });
@@ -66,39 +73,64 @@ export class SoundEngine {
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
 
-      // Safety limiter -> MasterGain <- (SfxBus, UiBus)
+      // Punchy master compressor/limiter for loud war-game mix without clipping
       const limiter = this.ctx.createDynamicsCompressor();
-      limiter.threshold.value = -6;
-      limiter.knee.value = 10;
-      limiter.ratio.value = 12;
-      limiter.attack.value = 0.003;
-      limiter.release.value = 0.15;
+      limiter.threshold.value = -8;
+      limiter.knee.value = 12;
+      limiter.ratio.value = 10;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.14;
       limiter.connect(this.ctx.destination);
 
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.72;
+      this.masterGain.gain.value = this.muted ? 0 : 0.78;
       this.masterGain.connect(limiter);
 
       this.sfxBus = this.ctx.createGain();
-      this.sfxBus.gain.value = 0.75;
+      this.sfxBus.gain.value = 0.82;
       this.sfxBus.connect(this.masterGain);
 
       this.uiBus = this.ctx.createGain();
-      this.uiBus.gain.value = 0.85;
+      this.uiBus.gain.value = 0.84;
       this.uiBus.connect(this.masterGain);
 
-      // Shared white noise buffer for explosions, impacts, bow twangs
-      const length = Math.floor(this.ctx.sampleRate * 0.8);
-      const buf = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
-      const data = buf.getChannelData(0);
+      // 1.5s white noise buffer (sharp transients, steel scrapes, lightning cracks)
+      const length = Math.floor(this.ctx.sampleRate * 1.5);
+      const wBuf = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+      const wData = wBuf.getChannelData(0);
       for (let i = 0; i < length; i++) {
-        data[i] = Math.random() * 2 - 1;
+        wData[i] = Math.random() * 2 - 1;
       }
-      this.noiseBuffer = buf;
+      this.whiteNoiseBuffer = wBuf;
+
+      // 1.5s warm pink/brown noise buffer (cannons, explosions, fire roars, rolling thunder)
+      const bBuf = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+      const bData = bBuf.getChannelData(0);
+      let b0 = 0;
+      let b1 = 0;
+      let b2 = 0;
+      for (let i = 0; i < length; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.99765 * b0 + white * 0.099046;
+        b1 = 0.963 * b1 + white * 0.2965164;
+        b2 = 0.57 * b2 + white * 1.0526913;
+        bData[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.1848) * 0.22));
+      }
+      this.brownNoiseBuffer = bBuf;
+
+      // Soft-clipping grit curve for metallic/explosive war punch
+      const samples = 256;
+      const curve = new Float32Array(new ArrayBuffer(samples * 4));
+      for (let i = 0; i < samples; i++) {
+        const x = (i * 2) / samples - 1;
+        curve[i] = Math.tanh(x * 2.8);
+      }
+      this.gritCurve = curve;
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -115,158 +147,461 @@ export class SoundEngine {
     return true;
   }
 
-  private pitchJitter(spread = 0.06): number {
+  private pitchJitter(spread = 0.07): number {
     return 1 + (Math.random() * 2 - 1) * spread;
+  }
+
+  private makeSaturator(ctx: AudioContext): WaveShaperNode {
+    const shaper = ctx.createWaveShaper();
+    if (this.gritCurve) shaper.curve = this.gritCurve;
+    shaper.oversample = 'none';
+    return shaper;
+  }
+
+  /**
+   * Synthesizes realistic clashing steel partials (inharmonic sword ring + sharp impact).
+   */
+  private playSteelClashLayer(
+    ctx: AudioContext,
+    dest: AudioNode,
+    t: number,
+    baseFreq: number,
+    volume: number,
+    ringDur: number,
+  ): void {
+    // Inharmonic steel blade partials (metallic clang, NOT musical chord!)
+    const ratios = [1.0, 1.47, 2.21, 3.09];
+    ratios.forEach((r, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx % 2 === 0 ? 'triangle' : 'sawtooth';
+      const f = baseFreq * r;
+      osc.frequency.setValueAtTime(f * 1.03, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.96, t + ringDur);
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = f;
+      bp.Q.value = 8;
+
+      const partGain = volume * (idx === 0 ? 0.34 : idx === 1 ? 0.28 : idx === 2 ? 0.2 : 0.14);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(partGain, t + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.001, t + ringDur * (1 - idx * 0.12));
+
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(dest);
+      osc.start(t);
+      osc.stop(t + ringDur + 0.02);
+    });
+
+    // High-energy steel-on-steel spark transient
+    if (this.whiteNoiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.whiteNoiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(3600, t);
+      bp.frequency.exponentialRampToValueAtTime(1750, t + 0.075);
+      bp.Q.value = 3.2;
+
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(volume * 0.65, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
+
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(dest);
+      src.start(t);
+      src.stop(t + 0.095);
+    }
+  }
+
+  /**
+   * Deep taut medieval war-drum strike.
+   */
+  private playWarDrum(ctx: AudioContext, dest: AudioNode, t: number, pitch = 78, volume = 0.32): void {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(pitch * 2.1, t);
+    osc.frequency.exponentialRampToValueAtTime(pitch * 0.72, t + 0.22);
+    g.gain.setValueAtTime(volume, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+    osc.connect(g);
+    g.connect(dest);
+    osc.start(t);
+    osc.stop(t + 0.3);
+
+    if (this.brownNoiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.brownNoiseBuffer;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(480, t);
+      lp.frequency.exponentialRampToValueAtTime(110, t + 0.14);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(volume * 0.7, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      src.connect(lp);
+      lp.connect(ng);
+      ng.connect(dest);
+      src.start(t);
+      src.stop(t + 0.18);
+    }
+  }
+
+  /**
+   * Rich gritty medieval brass war-horn tone.
+   */
+  private playBrassHorn(
+    ctx: AudioContext,
+    dest: AudioNode,
+    t: number,
+    freq: number,
+    dur: number,
+    volume = 0.18,
+  ): void {
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(380, t);
+    filter.frequency.linearRampToValueAtTime(Math.min(1800, freq * 4.2), t + Math.min(0.09, dur * 0.28));
+    filter.frequency.exponentialRampToValueAtTime(480, t + dur);
+    filter.Q.value = 1.6;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(volume, t + 0.045);
+    gain.gain.setValueAtTime(volume * 0.88, t + dur * 0.65);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+    const shaper = this.makeSaturator(ctx);
+    filter.connect(shaper);
+    shaper.connect(gain);
+    gain.connect(dest);
+
+    for (const detune of [-7, 0, 8]) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.detune.value = detune;
+      osc.connect(filter);
+      osc.start(t);
+      osc.stop(t + dur + 0.03);
+    }
   }
 
   public playArrowTwang(): void {
     if (!this.canTrigger('arrow', 55)) return;
     const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus) return;
-    const now = ctx.currentTime;
-    const p = this.pitchJitter(0.08);
-
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(520 * p, now);
-    osc.frequency.exponentialRampToValueAtTime(175 * p, now + 0.075);
-
-    gain.gain.setValueAtTime(0.18, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
-
-    osc.connect(gain);
-    gain.connect(this.sfxBus);
-    osc.start(now);
-    osc.stop(now + 0.09);
-  }
-
-  public playMagicBolt(): void {
-    if (!this.canTrigger('magic', 85)) return;
-    const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus) return;
-    const now = ctx.currentTime;
-    const p = this.pitchJitter(0.06);
-
-    const osc = ctx.createOscillator();
-    const shimmer = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(780 * p, now);
-    osc.frequency.exponentialRampToValueAtTime(420 * p, now + 0.17);
-
-    shimmer.type = 'triangle';
-    shimmer.frequency.setValueAtTime(1180 * p, now);
-    shimmer.frequency.exponentialRampToValueAtTime(640 * p, now + 0.16);
-
-    gain.gain.setValueAtTime(0.14, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
-
-    osc.connect(gain);
-    shimmer.connect(gain);
-    gain.connect(this.sfxBus);
-    osc.start(now);
-    shimmer.start(now);
-    osc.stop(now + 0.2);
-    shimmer.stop(now + 0.2);
-  }
-
-  public playCannonFire(): void {
-    if (!this.canTrigger('cannon', 120)) return;
-    const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus) return;
-    const now = ctx.currentTime;
-
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(155 * this.pitchJitter(0.05), now);
-    osc.frequency.exponentialRampToValueAtTime(44, now + 0.16);
-
-    gain.gain.setValueAtTime(0.32, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-
-    osc.connect(gain);
-    gain.connect(this.sfxBus);
-    osc.start(now);
-    osc.stop(now + 0.19);
-  }
-
-  public playSwordClash(heavy = false): void {
-    if (!this.canTrigger('clash', heavy ? 90 : 75)) return;
-    const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus || !this.noiseBuffer) return;
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
     const now = ctx.currentTime;
     const p = this.pitchJitter(0.09);
 
-    if (heavy) {
-      // Heavy troll slam thud
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(110 * p, now);
-      osc.frequency.exponentialRampToValueAtTime(34, now + 0.22);
-      gain.gain.setValueAtTime(0.3, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-      osc.connect(gain);
-      gain.connect(this.sfxBus);
-      osc.start(now);
-      osc.stop(now + 0.25);
-      return;
-    }
-
-    // Crisp metallic sword clink
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 2600 * p;
-    filter.Q.value = 6;
-
+    // Taut warbow string thump
+    const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.22, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
-
-    src.connect(filter);
-    filter.connect(gain);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(240 * p, now);
+    osc.frequency.exponentialRampToValueAtTime(86 * p, now + 0.065);
+    gain.gain.setValueAtTime(0.2, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    osc.connect(gain);
     gain.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.08);
+
+    // Crisp feathered arrow air-zip
+    const src = ctx.createBufferSource();
+    src.buffer = this.whiteNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2200 * p, now);
+    bp.frequency.exponentialRampToValueAtTime(900 * p, now + 0.07);
+    bp.Q.value = 2.4;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.16, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    src.connect(bp);
+    bp.connect(ng);
+    ng.connect(this.sfxBus);
     src.start(now);
-    src.stop(now + 0.09);
+    src.stop(now + 0.08);
   }
 
-  public playExplosion(isMeteor = false): void {
-    if (!this.canTrigger('explosion', isMeteor ? 40 : 85)) return;
+  public playMagicBolt(): void {
+    this.playChainLightning(1);
+  }
+
+  public playCannonFire(isHeavyCannon = false): void {
+    if (!this.canTrigger('cannon', isHeavyCannon ? 110 : 120)) return;
     const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus || !this.noiseBuffer) return;
+    if (!ctx || !this.sfxBus || !this.brownNoiseBuffer) return;
     const now = ctx.currentTime;
-    const dur = isMeteor ? 0.58 : 0.34;
+    const p = this.pitchJitter(0.05);
+    const dur = isHeavyCannon ? 0.42 : 0.28;
 
-    // Low-passed explosion noise roar
+    // Deep siege cannon barrel punch
+    const osc = ctx.createOscillator();
+    const shaper = this.makeSaturator(ctx);
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime((isHeavyCannon ? 135 : 155) * p, now);
+    osc.frequency.exponentialRampToValueAtTime(isHeavyCannon ? 26 : 36, now + dur * 0.72);
+    gain.gain.setValueAtTime(isHeavyCannon ? 0.48 : 0.36, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.85);
+    osc.connect(shaper);
+    shaper.connect(gain);
+    gain.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + dur);
+
+    // Gunpowder blast crack & smoke roar
     const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(isMeteor ? 1150 : 820, now);
-    filter.frequency.exponentialRampToValueAtTime(110, now + dur);
-
-    const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime(isMeteor ? 0.45 : 0.28, now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-
-    src.connect(filter);
-    filter.connect(nGain);
-    nGain.connect(this.sfxBus);
+    src.buffer = this.brownNoiseBuffer;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(isHeavyCannon ? 1850 : 1250, now);
+    lp.frequency.exponentialRampToValueAtTime(140, now + dur);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(isHeavyCannon ? 0.52 : 0.34, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(lp);
+    lp.connect(ng);
+    ng.connect(this.sfxBus);
     src.start(now);
     src.stop(now + dur + 0.02);
 
-    // Sub-bass impact boom
+    // Metallic breech clank for Level 4 Siege Cannon
+    if (isHeavyCannon) {
+      this.playSteelClashLayer(ctx, this.sfxBus, now + 0.015, 420 * p, 0.22, 0.16);
+    }
+  }
+
+  public playFireball(isFireblast = false): void {
+    if (!this.canTrigger('fireball', isFireblast ? 110 : 75)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus || !this.brownNoiseBuffer) return;
+    const now = ctx.currentTime;
+    const p = this.pitchJitter(0.08);
+    const dur = isFireblast ? 0.36 : 0.22;
+
+    // Fiery dragon-spit flame whoosh
+    const src = ctx.createBufferSource();
+    src.buffer = this.brownNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime((isFireblast ? 420 : 560) * p, now);
+    bp.frequency.exponentialRampToValueAtTime((isFireblast ? 1250 : 1480) * p, now + dur * 0.32);
+    bp.frequency.exponentialRampToValueAtTime(220 * p, now + dur);
+    bp.Q.value = isFireblast ? 1.2 : 1.6;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(isFireblast ? 0.42 : 0.28, now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + dur + 0.02);
+
+    // Low fiery throat thump
+    const osc = ctx.createOscillator();
+    const og = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime((isFireblast ? 140 : 190) * p, now);
+    osc.frequency.exponentialRampToValueAtTime(52 * p, now + dur * 0.75);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 380;
+    og.gain.setValueAtTime(isFireblast ? 0.24 : 0.14, now);
+    og.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.8);
+    osc.connect(lp);
+    lp.connect(og);
+    og.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + dur);
+  }
+
+  public playFireblastImpact(isLarge = false): void {
+    if (!this.canTrigger('fireblast', isLarge ? 75 : 65)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus || !this.brownNoiseBuffer) return;
+    const now = ctx.currentTime;
+    const dur = isLarge ? 0.52 : 0.28;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.brownNoiseBuffer;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(isLarge ? 1600 : 1100, now);
+    lp.frequency.exponentialRampToValueAtTime(160, now + dur);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(isLarge ? 0.44 : 0.24, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(lp);
+    lp.connect(ng);
+    ng.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + dur + 0.02);
+
+    const sub = ctx.createOscillator();
+    const sg = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(isLarge ? 115 : 135, now);
+    sub.frequency.exponentialRampToValueAtTime(30, now + dur * 0.75);
+    sg.gain.setValueAtTime(isLarge ? 0.42 : 0.2, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.8);
+    sub.connect(sg);
+    sg.connect(this.sfxBus);
+    sub.start(now);
+    sub.stop(now + dur);
+  }
+
+  public playDragonBreath(): void {
+    if (!this.canTrigger('dragon_breath', 160)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus || !this.brownNoiseBuffer) return;
+    const now = ctx.currentTime;
+    const p = this.pitchJitter(0.06);
+
+    // Fierce roaring dragon flame torrent!
+    const src = ctx.createBufferSource();
+    src.buffer = this.brownNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(340 * p, now);
+    bp.frequency.exponentialRampToValueAtTime(1280 * p, now + 0.14);
+    bp.frequency.exponentialRampToValueAtTime(240 * p, now + 0.48);
+    bp.Q.value = 1.1;
+
+    const shaper = this.makeSaturator(ctx);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.42, now + 0.05);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+
+    src.connect(bp);
+    bp.connect(shaper);
+    shaper.connect(ng);
+    ng.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + 0.52);
+  }
+
+  public playSwordClash(heavy = false): void {
+    if (!this.canTrigger('clash', heavy ? 85 : 68)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
+    const now = ctx.currentTime;
+    const p = this.pitchJitter(0.11);
+
+    if (heavy) {
+      // Crushing heavy boss weapon / shield slam
+      const osc = ctx.createOscillator();
+      const shaper = this.makeSaturator(ctx);
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(118 * p, now);
+      osc.frequency.exponentialRampToValueAtTime(30, now + 0.26);
+      gain.gain.setValueAtTime(0.38, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc.connect(shaper);
+      shaper.connect(gain);
+      gain.connect(this.sfxBus);
+      osc.start(now);
+      osc.stop(now + 0.3);
+
+      this.playSteelClashLayer(ctx, this.sfxBus, now, 620 * p, 0.28, 0.22);
+      return;
+    }
+
+    // Authentic steel-on-steel sword parry & clash!
+    this.playSteelClashLayer(ctx, this.sfxBus, now, 1080 * p, 0.34, 0.17);
+    // Subtle quick double-scrape resonance
+    this.playSteelClashLayer(ctx, this.sfxBus, now + 0.032, 1340 * p, 0.18, 0.12);
+  }
+
+  public playHeroSwordStrike(): void {
+    if (!this.canTrigger('hero_sword', 65)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
+    const now = ctx.currentTime;
+    const p = this.pitchJitter(0.1);
+
+    // 1. Fast heavy blade-slice through air
+    const whoosh = ctx.createBufferSource();
+    whoosh.buffer = this.whiteNoiseBuffer;
+    const wFilter = ctx.createBiquadFilter();
+    wFilter.type = 'bandpass';
+    wFilter.frequency.setValueAtTime(620 * p, now);
+    wFilter.frequency.exponentialRampToValueAtTime(2200 * p, now + 0.045);
+    wFilter.frequency.exponentialRampToValueAtTime(520 * p, now + 0.11);
+    wFilter.Q.value = 2.0;
+    const wg = ctx.createGain();
+    wg.gain.setValueAtTime(0.24, now);
+    wg.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    whoosh.connect(wFilter);
+    wFilter.connect(wg);
+    wg.connect(this.sfxBus);
+    whoosh.start(now);
+    whoosh.stop(now + 0.13);
+
+    // 2. Hard steel-on-steel sword clash impact right as blade connects!
+    this.playSteelClashLayer(ctx, this.sfxBus, now + 0.025, 980 * p, 0.42, 0.24);
+    this.playSteelClashLayer(ctx, this.sfxBus, now + 0.055, 1420 * p, 0.22, 0.16);
+
+    // 3. Armor impact low-end thud
+    const thud = ctx.createOscillator();
+    const tg = ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(175 * p, now + 0.025);
+    thud.frequency.exponentialRampToValueAtTime(54, now + 0.12);
+    tg.gain.setValueAtTime(0.24, now + 0.025);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    thud.connect(tg);
+    tg.connect(this.sfxBus);
+    thud.start(now + 0.025);
+    thud.stop(now + 0.14);
+  }
+
+  public playExplosion(isMeteor = false): void {
+    if (!this.canTrigger('explosion', isMeteor ? 40 : 80)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus || !this.brownNoiseBuffer) return;
+    const now = ctx.currentTime;
+    const dur = isMeteor ? 0.68 : 0.42;
+
+    // Deep war-ordnance detonation roar
+    const src = ctx.createBufferSource();
+    src.buffer = this.brownNoiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(isMeteor ? 1650 : 1050, now);
+    filter.frequency.exponentialRampToValueAtTime(95, now + dur);
+
+    const shaper = this.makeSaturator(ctx);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(isMeteor ? 0.56 : 0.36, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(filter);
+    filter.connect(shaper);
+    shaper.connect(nGain);
+    nGain.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + dur + 0.03);
+
+    // Seismic sub-bass chest slam
     const sub = ctx.createOscillator();
     const sGain = ctx.createGain();
     sub.type = 'sine';
-    sub.frequency.setValueAtTime(isMeteor ? 130 : 105, now);
-    sub.frequency.exponentialRampToValueAtTime(28, now + dur * 0.8);
-    sGain.gain.setValueAtTime(isMeteor ? 0.48 : 0.3, now);
+    sub.frequency.setValueAtTime(isMeteor ? 128 : 108, now);
+    sub.frequency.exponentialRampToValueAtTime(24, now + dur * 0.8);
+    sGain.gain.setValueAtTime(isMeteor ? 0.54 : 0.36, now);
     sGain.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.85);
     sub.connect(sGain);
     sGain.connect(this.sfxBus);
@@ -275,25 +610,26 @@ export class SoundEngine {
   }
 
   public playCoinChime(): void {
-    if (!this.canTrigger('coin', 50)) return;
+    if (!this.canTrigger('coin', 75)) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.uiBus) return;
     const now = ctx.currentTime;
-    const p = this.pitchJitter(0.04);
+    const p = this.pitchJitter(0.06);
 
-    const notes = [1046.5 * p, 1318.5 * p]; // C6 -> E6 sparkle
-    notes.forEach((freq, idx) => {
-      const t = now + idx * 0.045;
+    // Subtle crisp metallic gold clink (less toy-like, more tactile coin drop)
+    const freqs = [1520 * p, 2240 * p];
+    freqs.forEach((f, idx) => {
+      const t = now + idx * 0.028;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.14, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(0.085, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
       osc.connect(gain);
       gain.connect(this.uiBus!);
       osc.start(t);
-      osc.stop(t + 0.15);
+      osc.stop(t + 0.085);
     });
   }
 
@@ -303,38 +639,22 @@ export class SoundEngine {
     if (!ctx || !this.uiBus) return;
     const now = ctx.currentTime;
 
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(210, now);
-    osc.frequency.exponentialRampToValueAtTime(88, now + 0.11);
-    gain.gain.setValueAtTime(0.28, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
-    osc.connect(gain);
-    gain.connect(this.uiBus);
-    osc.start(now);
-    osc.stop(now + 0.14);
+    // Heavy stone masonry drop + iron hammer tap
+    this.playWarDrum(ctx, this.uiBus, now, 72, 0.34);
+    this.playSteelClashLayer(ctx, this.uiBus, now + 0.05, 760, 0.18, 0.14);
   }
 
   public playUpgradeFanfare(): void {
-    if (!this.canTrigger('upgrade', 100)) return;
+    if (!this.canTrigger('upgrade', 110)) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.uiBus) return;
     const now = ctx.currentTime;
-    const notes = [523.25, 659.25, 783.99]; // C5 E5 G5
-    notes.forEach((freq, idx) => {
-      const t = now + idx * 0.06;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.18, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
-      osc.connect(gain);
-      gain.connect(this.uiBus!);
-      osc.start(t);
-      osc.stop(t + 0.22);
-    });
+
+    // Forge anvil strike + martial brass fifth!
+    this.playSteelClashLayer(ctx, this.uiBus, now, 880, 0.3, 0.24);
+    this.playWarDrum(ctx, this.uiBus, now + 0.04, 82, 0.26);
+    this.playBrassHorn(ctx, this.uiBus, now + 0.06, 220, 0.26, 0.14);
+    this.playBrassHorn(ctx, this.uiBus, now + 0.14, 329.63, 0.34, 0.16);
   }
 
   public playWaveHorn(): void {
@@ -343,23 +663,11 @@ export class SoundEngine {
     if (!ctx || !this.uiBus) return;
     const now = ctx.currentTime;
 
-    for (const freq of [196, 293.66]) {
-      const osc = ctx.createOscillator();
-      const filter = ctx.createBiquadFilter();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(freq, now);
-      filter.type = 'lowpass';
-      filter.frequency.value = 950;
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.14, now + 0.06);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(this.uiBus);
-      osc.start(now);
-      osc.stop(now + 0.48);
-    }
+    // Deep resonant warhorn + double war-drum cadence
+    this.playWarDrum(ctx, this.uiBus, now, 68, 0.36);
+    this.playWarDrum(ctx, this.uiBus, now + 0.22, 62, 0.32);
+    this.playBrassHorn(ctx, this.uiBus, now + 0.04, 146.83, 0.65, 0.19); // D3
+    this.playBrassHorn(ctx, this.uiBus, now + 0.04, 220.0, 0.62, 0.15); // A3
   }
 
   public playReinforcements(): void {
@@ -367,20 +675,12 @@ export class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx || !this.uiBus) return;
     const now = ctx.currentTime;
-    const notes = [440, 587.33]; // A4 -> D5 call
-    notes.forEach((freq, idx) => {
-      const t = now + idx * 0.09;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.2, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
-      osc.connect(gain);
-      gain.connect(this.uiBus!);
-      osc.start(t);
-      osc.stop(t + 0.24);
-    });
+
+    // Military bugle call + marching steel shield clank
+    this.playBrassHorn(ctx, this.uiBus, now, 293.66, 0.18, 0.16); // D4
+    this.playBrassHorn(ctx, this.uiBus, now + 0.12, 440.0, 0.3, 0.18); // A4
+    this.playWarDrum(ctx, this.uiBus, now, 84, 0.26);
+    this.playSteelClashLayer(ctx, this.uiBus, now + 0.1, 1020, 0.2, 0.15);
   }
 
   public playLeakAlarm(): void {
@@ -388,152 +688,200 @@ export class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx || !this.uiBus) return;
     const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(260, now);
-    osc.frequency.linearRampToValueAtTime(145, now + 0.26);
-    gain.gain.setValueAtTime(0.2, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-    osc.connect(gain);
-    gain.connect(this.uiBus);
-    osc.start(now);
-    osc.stop(now + 0.3);
+
+    // Urgent siege war-horn + iron alarm bell
+    this.playBrassHorn(ctx, this.uiBus, now, 130.81, 0.38, 0.22);
+    this.playSteelClashLayer(ctx, this.uiBus, now, 540, 0.32, 0.36);
   }
 
   public playFrostNova(): void {
     if (!this.canTrigger('frost', 120)) return;
     const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus || !this.noiseBuffer) return;
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
     const now = ctx.currentTime;
     const p = this.pitchJitter(0.06);
 
-    // Shimmering icy crystalline chord + frosty whoosh
-    for (const freq of [1318.5 * p, 1760 * p, 2093 * p]) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now);
-      osc.frequency.exponentialRampToValueAtTime(freq * 0.82, now + 0.28);
-      gain.gain.setValueAtTime(0.09, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-      osc.connect(gain);
-      gain.connect(this.sfxBus);
-      osc.start(now);
-      osc.stop(now + 0.32);
-    }
-
+    // Glacial ice-lock fracture snap + frozen gale blast!
     const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'highpass';
-    filter.frequency.value = 3200;
-    const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime(0.16, now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-    src.connect(filter);
-    filter.connect(nGain);
-    nGain.connect(this.sfxBus);
+    src.buffer = this.whiteNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(4200 * p, now);
+    bp.frequency.exponentialRampToValueAtTime(1100 * p, now + 0.34);
+    bp.Q.value = 1.8;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.32, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    src.connect(bp);
+    bp.connect(ng);
+    ng.connect(this.sfxBus);
     src.start(now);
-    src.stop(now + 0.25);
+    src.stop(now + 0.38);
+
+    // Deep freezing crystal lock impact
+    const sub = ctx.createOscillator();
+    const sg = ctx.createGain();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(185 * p, now);
+    sub.frequency.exponentialRampToValueAtTime(52, now + 0.22);
+    sg.gain.setValueAtTime(0.28, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    sub.connect(sg);
+    sg.connect(this.sfxBus);
+    sub.start(now);
+    sub.stop(now + 0.26);
+
+    // Cold shattering ice shards (sharp inharmonic crystal crack, not cute chimes)
+    this.playSteelClashLayer(ctx, this.sfxBus, now + 0.02, 1860 * p, 0.22, 0.16);
   }
 
   public playIcicleSpear(): void {
     if (!this.canTrigger('icicle', 65)) return;
     const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus) return;
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
     const now = ctx.currentTime;
     const p = this.pitchJitter(0.08);
 
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(1480 * p, now);
-    osc.frequency.exponentialRampToValueAtTime(640 * p, now + 0.09);
-    gain.gain.setValueAtTime(0.14, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-    osc.connect(gain);
-    gain.connect(this.sfxBus);
-    osc.start(now);
-    osc.stop(now + 0.11);
-  }
-
-  public playChainLightning(): void {
-    if (!this.canTrigger('lightning', 80)) return;
-    const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus || !this.noiseBuffer) return;
-    const now = ctx.currentTime;
-    const p = this.pitchJitter(0.1);
-
-    // Crackling high-voltage zap noise
+    // Sharp frozen ice-bolt whip
     const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
+    src.buffer = this.whiteNoiseBuffer;
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(2800 * p, now);
-    bp.frequency.exponentialRampToValueAtTime(950 * p, now + 0.16);
-    bp.Q.value = 3.2;
-    const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime(0.24, now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+    bp.frequency.setValueAtTime(3400 * p, now);
+    bp.frequency.exponentialRampToValueAtTime(1200 * p, now + 0.085);
+    bp.Q.value = 4.0;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.2, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
     src.connect(bp);
-    bp.connect(nGain);
-    nGain.connect(this.sfxBus);
+    bp.connect(ng);
+    ng.connect(this.sfxBus);
     src.start(now);
-    src.stop(now + 0.18);
+    src.stop(now + 0.1);
+  }
 
-    // Electric arc pitch drop
+  public playChainLightning(level = 1): void {
+    const isStormLv4 = level >= 4;
+    if (!this.canTrigger(isStormLv4 ? 'thunder' : 'lightning', isStormLv4 ? 110 : 80)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer || !this.brownNoiseBuffer) return;
+    const now = ctx.currentTime;
+    const p = this.pitchJitter(0.09);
+
+    // 1. High-voltage lightning bolt snap & arc crackle
+    const crack = ctx.createBufferSource();
+    crack.buffer = this.whiteNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime((isStormLv4 ? 4200 : 2900) * p, now);
+    bp.frequency.exponentialRampToValueAtTime(720 * p, now + (isStormLv4 ? 0.26 : 0.16));
+    bp.Q.value = isStormLv4 ? 1.8 : 2.8;
+
+    const shaper = this.makeSaturator(ctx);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(isStormLv4 ? 0.52 : 0.28, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + (isStormLv4 ? 0.28 : 0.18));
+    crack.connect(bp);
+    bp.connect(shaper);
+    shaper.connect(nGain);
+    nGain.connect(this.sfxBus);
+    crack.start(now);
+    crack.stop(now + (isStormLv4 ? 0.3 : 0.19));
+
+    // 2. Electric plasma buzz drop
     const osc = ctx.createOscillator();
     const oGain = ctx.createGain();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(920 * p, now);
-    osc.frequency.exponentialRampToValueAtTime(240 * p, now + 0.14);
-    oGain.gain.setValueAtTime(0.11, now);
-    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.frequency.setValueAtTime((isStormLv4 ? 640 : 520) * p, now);
+    osc.frequency.exponentialRampToValueAtTime(110 * p, now + (isStormLv4 ? 0.22 : 0.14));
+    oGain.gain.setValueAtTime(isStormLv4 ? 0.18 : 0.11, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + (isStormLv4 ? 0.24 : 0.15));
     osc.connect(oGain);
     oGain.connect(this.sfxBus);
     osc.start(now);
-    osc.stop(now + 0.16);
+    osc.stop(now + (isStormLv4 ? 0.25 : 0.16));
+
+    // 3. Level 4 Storm Archmage: Full dramatic THUNDERCLAP + forked secondary arcs!
+    if (isStormLv4) {
+      // Secondary forked lightning crackles
+      for (const offset of [0.055, 0.115]) {
+        const fork = ctx.createBufferSource();
+        fork.buffer = this.whiteNoiseBuffer;
+        const fBp = ctx.createBiquadFilter();
+        fBp.type = 'highpass';
+        fBp.frequency.value = 1900;
+        const fg = ctx.createGain();
+        fg.gain.setValueAtTime(0.26, now + offset);
+        fg.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.085);
+        fork.connect(fBp);
+        fBp.connect(fg);
+        fg.connect(this.sfxBus);
+        fork.start(now + offset);
+        fork.stop(now + offset + 0.095);
+      }
+
+      // Booming rolling thunderclap (low-passed brown noise + sub-bass shock)
+      const thunder = ctx.createBufferSource();
+      thunder.buffer = this.brownNoiseBuffer;
+      const tLp = ctx.createBiquadFilter();
+      tLp.type = 'lowpass';
+      tLp.frequency.setValueAtTime(520, now + 0.03);
+      tLp.frequency.exponentialRampToValueAtTime(75, now + 0.78);
+      const tGain = ctx.createGain();
+      tGain.gain.setValueAtTime(0.001, now);
+      tGain.gain.linearRampToValueAtTime(0.56, now + 0.04);
+      tGain.gain.exponentialRampToValueAtTime(0.18, now + 0.34);
+      tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.82);
+      thunder.connect(tLp);
+      tLp.connect(tGain);
+      tGain.connect(this.sfxBus);
+      thunder.start(now);
+      thunder.stop(now + 0.85);
+
+      const tSub = ctx.createOscillator();
+      const tsGain = ctx.createGain();
+      tSub.type = 'sine';
+      tSub.frequency.setValueAtTime(92, now + 0.02);
+      tSub.frequency.exponentialRampToValueAtTime(24, now + 0.55);
+      tsGain.gain.setValueAtTime(0.46, now + 0.02);
+      tsGain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+      tSub.connect(tsGain);
+      tsGain.connect(this.sfxBus);
+      tSub.start(now + 0.02);
+      tSub.stop(now + 0.62);
+    }
   }
 
   public playCritHit(): void {
-    if (!this.canTrigger('crit', 60)) return;
+    if (!this.canTrigger('crit', 65)) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const now = ctx.currentTime;
-    const p = this.pitchJitter(0.05);
+    const p = this.pitchJitter(0.07);
 
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(1180 * p, now);
-    osc.frequency.exponentialRampToValueAtTime(1760 * p, now + 0.08);
-    gain.gain.setValueAtTime(0.15, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
-    osc.connect(gain);
-    gain.connect(this.sfxBus);
-    osc.start(now);
-    osc.stop(now + 0.12);
+    // Visceral critical armor-piercing crunch + metallic snap
+    this.playWarDrum(ctx, this.sfxBus, now, 110 * p, 0.22);
+    this.playSteelClashLayer(ctx, this.sfxBus, now, 1480 * p, 0.24, 0.13);
   }
 
   public playSavageBlowSlash(hitIndex = 0): void {
-    // Rapid MapleStory Bandit Savage Blow metallic shing-shing-shing rising flurry!
+    // Fierce dual-blade sword-fight flurry: rapid metallic steel clashes & slashes!
     if (!this.canTrigger('savage', 28)) return;
     const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus || !this.noiseBuffer) return;
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
     const now = ctx.currentTime;
-    const stepPitch = 1 + hitIndex * 0.085 + (Math.random() - 0.5) * 0.03;
+    const stepPitch = 0.94 + hitIndex * 0.075 + (Math.random() - 0.5) * 0.04;
 
-    // Sharp metallic blade slice noise burst
+    // Razor steel slash whoosh
     const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
+    src.buffer = this.whiteNoiseBuffer;
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(3400 * stepPitch, now);
-    bp.frequency.exponentialRampToValueAtTime(1600 * stepPitch, now + 0.065);
-    bp.Q.value = 4.2;
+    bp.frequency.setValueAtTime(2900 * stepPitch, now);
+    bp.frequency.exponentialRampToValueAtTime(1150 * stepPitch, now + 0.065);
+    bp.Q.value = 3.5;
     const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime(0.22, now);
+    nGain.gain.setValueAtTime(0.28, now);
     nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
     src.connect(bp);
     bp.connect(nGain);
@@ -541,95 +889,91 @@ export class SoundEngine {
     src.start(now);
     src.stop(now + 0.08);
 
-    // Bright crisp dagger ring
-    const osc = ctx.createOscillator();
-    const oGain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(980 * stepPitch, now);
-    osc.frequency.exponentialRampToValueAtTime(1720 * stepPitch, now + 0.055);
-    oGain.gain.setValueAtTime(0.14, now);
-    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
-    osc.connect(oGain);
-    oGain.connect(this.sfxBus);
-    osc.start(now);
-    osc.stop(now + 0.075);
+    // Authentic ringing steel blade clash on every strike!
+    this.playSteelClashLayer(ctx, this.sfxBus, now + 0.01, 1040 * stepPitch, 0.34, 0.14);
   }
 
   public playPolearmSweep(): void {
-    if (!this.canTrigger('polearm', 90)) return;
+    if (!this.canTrigger('polearm', 85)) return;
     const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus || !this.noiseBuffer) return;
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
     const now = ctx.currentTime;
-    const p = this.pitchJitter(0.06);
+    const p = this.pitchJitter(0.07);
 
+    // Heavy iron halberd air cleave + steel armor crunch
     const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
+    src.buffer = this.whiteNoiseBuffer;
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(620 * p, now);
-    bp.frequency.exponentialRampToValueAtTime(1450 * p, now + 0.14);
-    bp.Q.value = 2.0;
+    bp.frequency.setValueAtTime(420 * p, now);
+    bp.frequency.exponentialRampToValueAtTime(1550 * p, now + 0.11);
+    bp.frequency.exponentialRampToValueAtTime(340 * p, now + 0.2);
+    bp.Q.value = 1.6;
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.28, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    gain.gain.setValueAtTime(0.36, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
     src.connect(bp);
     bp.connect(gain);
     gain.connect(this.sfxBus);
     src.start(now);
-    src.stop(now + 0.19);
+    src.stop(now + 0.24);
+
+    this.playWarDrum(ctx, this.sfxBus, now + 0.04, 88 * p, 0.28);
+    this.playSteelClashLayer(ctx, this.sfxBus, now + 0.045, 760 * p, 0.36, 0.22);
   }
 
   public playJavelinThrow(): void {
     if (!this.canTrigger('javelin', 55)) return;
     const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus) return;
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
     const now = ctx.currentTime;
     const p = this.pitchJitter(0.08);
 
-    const osc = ctx.createOscillator();
+    // Weighted war-spear air whistle
+    const src = ctx.createBufferSource();
+    src.buffer = this.whiteNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1600 * p, now);
+    bp.frequency.exponentialRampToValueAtTime(620 * p, now + 0.09);
+    bp.Q.value = 2.8;
     const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(760 * p, now);
-    osc.frequency.exponentialRampToValueAtTime(340 * p, now + 0.085);
-    gain.gain.setValueAtTime(0.15, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
-    osc.connect(gain);
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    src.connect(bp);
+    bp.connect(gain);
     gain.connect(this.sfxBus);
-    osc.start(now);
-    osc.stop(now + 0.1);
+    src.start(now);
+    src.stop(now + 0.11);
   }
 
   public playHeroCleave(): void {
     if (!this.canTrigger('hero_cleave', 150)) return;
     const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus) return;
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
     const now = ctx.currentTime;
 
-    // Radiant holy slash sweep + bright chime
-    const osc = ctx.createOscillator();
-    const chime = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(340, now);
-    osc.frequency.exponentialRampToValueAtTime(760, now + 0.14);
-    chime.type = 'triangle';
-    chime.frequency.setValueAtTime(880, now);
-    chime.frequency.exponentialRampToValueAtTime(1320, now + 0.22);
+    // Ferocious greatsword war-cleave: sweeping heavy steel whoosh + double blade crash + war impact!
+    const whoosh = ctx.createBufferSource();
+    whoosh.buffer = this.whiteNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(360, now);
+    bp.frequency.exponentialRampToValueAtTime(1850, now + 0.09);
+    bp.frequency.exponentialRampToValueAtTime(280, now + 0.28);
+    bp.Q.value = 1.4;
+    const wg = ctx.createGain();
+    wg.gain.setValueAtTime(0.4, now);
+    wg.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    whoosh.connect(bp);
+    bp.connect(wg);
+    wg.connect(this.sfxBus);
+    whoosh.start(now);
+    whoosh.stop(now + 0.32);
 
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 1100;
-    gain.gain.setValueAtTime(0.22, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-
-    osc.connect(filter);
-    filter.connect(gain);
-    chime.connect(gain);
-    gain.connect(this.sfxBus);
-    osc.start(now);
-    chime.start(now);
-    osc.stop(now + 0.3);
-    chime.stop(now + 0.3);
+    this.playWarDrum(ctx, this.sfxBus, now + 0.05, 74, 0.38);
+    this.playSteelClashLayer(ctx, this.sfxBus, now + 0.04, 820, 0.48, 0.34);
+    this.playSteelClashLayer(ctx, this.sfxBus, now + 0.095, 1180, 0.34, 0.26);
   }
 
   public playHeroLevelUp(): void {
@@ -637,20 +981,13 @@ export class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx || !this.uiBus) return;
     const now = ctx.currentTime;
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((freq, idx) => {
-      const t = now + idx * 0.065;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.2, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
-      osc.connect(gain);
-      gain.connect(this.uiBus!);
-      osc.start(t);
-      osc.stop(t + 0.28);
-    });
+
+    // Heroic medieval brass horn fanfare + war-drum + steel sword draw!
+    this.playWarDrum(ctx, this.uiBus, now, 76, 0.36);
+    this.playSteelClashLayer(ctx, this.uiBus, now + 0.02, 1140, 0.26, 0.26);
+    this.playBrassHorn(ctx, this.uiBus, now + 0.05, 293.66, 0.22, 0.16); // D4
+    this.playBrassHorn(ctx, this.uiBus, now + 0.17, 369.99, 0.24, 0.17); // F#4
+    this.playBrassHorn(ctx, this.uiBus, now + 0.29, 440.0, 0.45, 0.2); // A4
   }
 
   public playVictory(): void {
@@ -658,20 +995,17 @@ export class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx || !this.uiBus) return;
     const now = ctx.currentTime;
-    const notes = [523.25, 659.25, 783.99, 1046.5];
+
+    // Triumphant castle-defense brass horn & war-drum victory!
+    const notes = [293.66, 369.99, 440.0, 587.33]; // D major martial triad
     notes.forEach((freq, idx) => {
-      const t = now + idx * 0.1;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.2, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
-      osc.connect(gain);
-      gain.connect(this.uiBus!);
-      osc.start(t);
-      osc.stop(t + 0.45);
+      const t = now + idx * 0.14;
+      this.playBrassHorn(ctx, this.uiBus!, t, freq, idx === 3 ? 0.72 : 0.26, 0.18);
+      if (idx === 0 || idx === 3) {
+        this.playWarDrum(ctx, this.uiBus!, t, idx === 3 ? 66 : 78, 0.34);
+      }
     });
+    this.playBrassHorn(ctx, this.uiBus, now + 0.42, 293.66, 0.72, 0.15);
   }
 
   public playDefeat(): void {
@@ -679,23 +1013,13 @@ export class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx || !this.uiBus) return;
     const now = ctx.currentTime;
-    const notes = [392, 349.23, 311.13, 261.63];
+
+    // Solemn low war-drum & descending brass dirge
+    const notes = [220.0, 196.0, 174.61, 146.83];
     notes.forEach((freq, idx) => {
-      const t = now + idx * 0.14;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(freq, t);
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 700;
-      gain.gain.setValueAtTime(0.14, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(this.uiBus!);
-      osc.start(t);
-      osc.stop(t + 0.38);
+      const t = now + idx * 0.2;
+      this.playBrassHorn(ctx, this.uiBus!, t, freq, idx === 3 ? 0.75 : 0.32, 0.18);
+      this.playWarDrum(ctx, this.uiBus!, t, 60 - idx * 3, 0.28);
     });
   }
 }

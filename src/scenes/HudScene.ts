@@ -1,7 +1,6 @@
 import Phaser from 'phaser';
 import {
   ARCHER_SPEC_ORDER,
-  ARCHER_SPECIALIZATIONS,
   DIFFICULTIES,
   DIFFICULTY_ORDER,
   ENEMY_DEFS,
@@ -10,13 +9,24 @@ import {
   getMapWaves,
   HERO_WEAPON_DEFS,
   HERO_WEAPON_ORDER,
+  HYDRA_SPEC_ORDER,
   TOWER_DEFS,
   TOWER_ORDER,
+  TOWER_SPECIALIZATIONS,
 } from '../rules/config.ts';
 import { getMapDef, MAP_ORDER, MAPS } from '../rules/maps.ts';
 import { canChooseHeroWeapon, canSpecializeTower, getSellRefund, getUpgradeCost } from '../rules/simulation.ts';
 import { loadProgress } from '../rules/storage.ts';
-import type { DifficultyId, GameState, HeroWeaponSpec, MapId, SpellType, TowerEntity, TowerType } from '../rules/types.ts';
+import type {
+  DifficultyId,
+  GameState,
+  HeroWeaponSpec,
+  MapId,
+  SpellType,
+  TowerEntity,
+  TowerSpecialization,
+  TowerType,
+} from '../rules/types.ts';
 import type { BattleScene } from './BattleScene.ts';
 import { FONT_DISPLAY, FONT_UI, setupRetinaCamera, TEXT_RESOLUTION } from '../ui/typography.ts';
 
@@ -33,6 +43,7 @@ export class HudScene extends Phaser.Scene {
   private pausedOverlay!: Phaser.GameObjects.Container;
   private endOverlay!: Phaser.GameObjects.Container;
   private mapSelectOverlay!: Phaser.GameObjects.Container;
+  private sellConfirmOverlay!: Phaser.GameObjects.Container;
   private selectedModalMap: MapId = 'highlands';
   private selectedModalDiff: DifficultyId = 'normal';
   private startTipBanner!: Phaser.GameObjects.Text;
@@ -99,9 +110,16 @@ export class HudScene extends Phaser.Scene {
     this.createPausedOverlay();
     this.createStartTip();
     this.endOverlay = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(135).setVisible(false);
+    this.sellConfirmOverlay = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(138).setVisible(false);
     this.mapSelectOverlay = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(140).setVisible(false);
     this.selectedModalMap = this.battle.state.mapId;
     this.selectedModalDiff = this.battle.state.difficulty;
+
+    this.input.keyboard?.on('keydown-ESC', () => {
+      if (this.sellConfirmOverlay.visible) {
+        this.sellConfirmOverlay.setVisible(false);
+      }
+    });
 
     const onUiChanged = () => {
       this.rebuildRadialMenu();
@@ -466,9 +484,22 @@ export class HudScene extends Phaser.Scene {
       .setDepth(102);
 
     const heroZone = this.add.zone(hx, hy, 68, 68).setInteractive({ useHandCursor: true }).setDepth(106);
+    heroZone.on('pointerover', () => {
+      const h = this.battle.state.hero;
+      const specLabel = h.weaponSpec ? ` • ${HERO_WEAPON_DEFS[h.weaponSpec].shortName}` : '';
+      this.showRadialTooltip(
+        hx + 90,
+        hy - 62,
+        `Sir Gerald Lv.${h.level}${specLabel}  |  HP ${Math.ceil(h.hp)}/${h.maxHp}  •  DMG ${h.damage}  •  XP ${Math.floor(h.xp)}/${h.xpToNext}`,
+      );
+    });
+    heroZone.on('pointerout', () => {
+      this.radialTooltip.setVisible(false);
+    });
     heroZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
       ev.stopPropagation();
       this.battle.consumeUiClick();
+      this.radialTooltip.setVisible(false);
       this.battle.beginHeroMove();
     });
 
@@ -577,8 +608,8 @@ export class HudScene extends Phaser.Scene {
     this.spellGraphics.fillStyle(0x4be377, 1);
     this.spellGraphics.fillRect(hx - 24, hy + 18, 48 * hpRatio, 6);
 
-    // XP sliver beneath HP bar
-    const xpRatio = h.level >= h.maxLevel ? 1 : h.xpToNext > 0 ? Math.min(1, h.xp / h.xpToNext) : 0;
+    // XP sliver beneath HP bar (Sir Gerald continues leveling up indefinitely!)
+    const xpRatio = h.xpToNext > 0 ? Math.min(1, h.xp / h.xpToNext) : 1;
     this.spellGraphics.fillStyle(0xffd24c, 0.9);
     this.spellGraphics.fillRect(hx - 24, hy + 25, 48 * xpRatio, 2.5);
 
@@ -609,6 +640,10 @@ export class HudScene extends Phaser.Scene {
     if (mode.kind === 'spell_target') {
       const name = mode.spell === 'reinforcements' ? 'Reinforcements (2 Soldiers)' : 'Meteor Strike (AoE Blast)';
       this.modeHintText.setText(`Click on the road to cast ${name}  •  Right-click or ESC to cancel`).setVisible(true);
+    } else if (mode.kind === 'barracks_rally') {
+      this.modeHintText
+        .setText('Click inside the blue circle to move Barracks Rally Flag  •  Right-click or ESC to cancel')
+        .setVisible(true);
     } else if (mode.kind === 'hero_move') {
       this.modeHintText
         .setText('Click anywhere on the battlefield to move Sir Gerald (Hero)  •  Right-click or ESC to cancel')
@@ -902,7 +937,7 @@ export class HudScene extends Phaser.Scene {
   }
 
   private buildEmptyPlotRing(cx: number, cy: number, plotId: string, gold: number): void {
-    const ringRadius = 68;
+    const ringRadius = 78;
     const g = this.add.graphics();
     g.lineStyle(4, 0xdcb45c, 0.78);
     g.strokeCircle(cx, cy, ringRadius);
@@ -910,12 +945,12 @@ export class HudScene extends Phaser.Scene {
     g.strokeCircle(cx, cy, ringRadius + 3);
     this.radialContainer.add(g);
 
-    const offsets: { type: TowerType; angle: number }[] = [
-      { type: TOWER_ORDER[0], angle: (-3 * Math.PI) / 4 }, // Top-left: Archer
-      { type: TOWER_ORDER[1], angle: -Math.PI / 4 }, // Top-right: Ice
-      { type: TOWER_ORDER[2], angle: (3 * Math.PI) / 4 }, // Bottom-left: Mage
-      { type: TOWER_ORDER[3], angle: Math.PI / 4 }, // Bottom-right: Artillery
-    ];
+    // 6-tower regular hexagon layout (Archer, Barracks, Ice, Mage, Artillery, Hydra)
+    const count = TOWER_ORDER.length;
+    const offsets: { type: TowerType; angle: number }[] = TOWER_ORDER.map((type, idx) => ({
+      type,
+      angle: -Math.PI / 2 + (idx * Math.PI * 2) / count,
+    }));
 
     for (const item of offsets) {
       const def = TOWER_DEFS[item.type];
@@ -1004,7 +1039,7 @@ export class HudScene extends Phaser.Scene {
     const canSpec = canSpecializeTower(tower);
     const accent =
       tower.level === 4 && tower.specialization
-        ? ARCHER_SPECIALIZATIONS[tower.specialization].accentColor
+        ? TOWER_SPECIALIZATIONS[tower.specialization].accentColor
         : def.accentColor;
 
     const g = this.add.graphics();
@@ -1013,11 +1048,13 @@ export class HudScene extends Phaser.Scene {
     this.radialContainer.add(g);
 
     const displayName =
-      tower.level === 4 && tower.specialization
-        ? `${ARCHER_SPECIALIZATIONS[tower.specialization].name} Lv.4`
-        : tower.level === 4 && def.lv4Name
-          ? `${def.lv4Name} Lv.4`
-          : `${def.name} Lv.${tower.level}`;
+      tower.type === 'barracks' && tower.level === 5
+        ? 'Royal Citadel Lv.5'
+        : tower.level === 4 && tower.specialization
+          ? `${TOWER_SPECIALIZATIONS[tower.specialization].name} Lv.4`
+          : tower.level === 4 && def.lv4Name
+            ? `${def.lv4Name} Lv.4`
+            : `${def.name} Lv.${tower.level}`;
 
     // Header badge
     const header = this.add
@@ -1036,13 +1073,14 @@ export class HudScene extends Phaser.Scene {
     // 1. UPGRADE or LV.4 BRANCHING SPECIALIZATION buttons (top)
     if (canSpec) {
       const specAngles = [(-3 * Math.PI) / 4, -Math.PI / 4];
-      ARCHER_SPEC_ORDER.forEach((specId, idx) => {
-        const specDef = ARCHER_SPECIALIZATIONS[specId];
+      const specList: TowerSpecialization[] = tower.type === 'hydra' ? HYDRA_SPEC_ORDER : ARCHER_SPEC_ORDER;
+      specList.forEach((specId, idx) => {
+        const specDef = TOWER_SPECIALIZATIONS[specId];
         const cost = specDef.stats.cost;
         const affordable = gold >= cost;
         const angle = specAngles[idx];
-        const bx = cx + Math.cos(angle) * (ringRadius + 6);
-        const by = cy + Math.sin(angle) * (ringRadius + 6);
+        const bx = cx + Math.cos(angle) * (ringRadius + 8);
+        const by = cy + Math.sin(angle) * (ringRadius + 8);
 
         const btnG = this.add.graphics();
         const drawBtn = (hover: boolean) => {
@@ -1062,7 +1100,7 @@ export class HudScene extends Phaser.Scene {
         drawBtn(false);
 
         const iconImg = this.add
-          .image(bx, by - 4, `tower-archer-4-${specId}`)
+          .image(bx, by - 4, `tower-${tower.type}-4-${specId}`)
           .setScale(0.27)
           .setAlpha(affordable ? 1 : 0.45);
 
@@ -1105,7 +1143,7 @@ export class HudScene extends Phaser.Scene {
           ev.stopPropagation();
           this.battle.consumeUiClick();
           if (affordable) {
-            this.battle.actionSpecializeArcher(tower.id, specId);
+            this.battle.actionSpecializeTower(tower.id, specId);
           }
         });
 
@@ -1160,20 +1198,27 @@ export class HudScene extends Phaser.Scene {
           const nextStats = def.levels[tower.level];
           this.battle.setPreviewRange(cx, cy, nextStats.range, 0x7ef28d);
           let statDesc = `Dmg ${nextStats.damage} • Range ${nextStats.range}`;
-          if (tower.type === 'ice') {
-            const spears = nextStats.icicleTargetCount ?? 1;
-            statDesc = `Nova ${nextStats.damage} + ${spears}× Icicle ${nextStats.icicleDamage ?? 0} • Slow ${Math.round((nextStats.slowFactor ?? 0.4) * 100)}% • Range ${nextStats.range}`;
+          if (tower.type === 'barracks') {
+            statDesc = `${nextStats.soldierCount ?? nextLevel} Infantry • ${nextStats.soldierHp ?? 120} HP • ${nextStats.soldierDamage ?? 10} DMG • ${Math.round((nextStats.soldierArmor ?? 0.15) * 100)}% Armor • ${nextStats.respawnTime ?? 9}s Respawn`;
+          } else if (tower.type === 'ice') {
+            const spears = nextStats.icicleTargetCount ?? 0;
+            const boltNote = spears > 0 ? ` + ${spears}× Frost Bolt ${nextStats.icicleDamage ?? 0}` : '';
+            statDesc = `Nova ${nextStats.damage} (5s CD, 1.5s Freeze -> ${Math.round((nextStats.slowFactor ?? 0.4) * 100)}% Slow)${boltNote} • Range ${nextStats.range}`;
           } else if (tower.type === 'mage') {
-            statDesc = `Chain Lightning (${nextStats.chainCount ?? 1} targets, -10%/hop) • Dmg ${nextStats.damage} • Range ${nextStats.range}`;
+            statDesc = `Chain Lightning (${nextStats.chainCount ?? 1} targets, 10% Stun) • Dmg ${nextStats.damage} • Range ${nextStats.range}`;
           } else if (tower.type === 'artillery') {
             statDesc = nextStats.burnDps
-              ? `Dmg ${nextStats.damage} • Splash ${nextStats.splashRadius} • Magma Burn ${nextStats.burnDps}/s • Range ${nextStats.range}`
+              ? `Siege Cannon Dmg ${nextStats.damage} • Splash ${nextStats.splashRadius} • Burn ${nextStats.burnDps}/s • Air & Ground • Range ${nextStats.range}`
               : `Dmg ${nextStats.damage} • Splash ${nextStats.splashRadius} • Range ${nextStats.range}`;
+          } else if (tower.type === 'hydra') {
+            statDesc = `Fireball ${nextStats.damage} • Splash ${nextStats.splashRadius ?? 36} • Burn ${nextStats.burnDps ?? 0}/s • Range ${nextStats.range}`;
           }
           const upgradeTitle =
-            nextLevel === 4 && def.lv4Name
-              ? `Upgrade to ${def.lv4Name} Lv.4 (${upgradeCost}g)`
-              : `Upgrade to Lv.${nextLevel} (${upgradeCost}g)`;
+            tower.type === 'barracks' && nextLevel === 5
+              ? `Upgrade to Royal Citadel Lv.5 (${upgradeCost}g)`
+              : nextLevel === 4 && def.lv4Name
+                ? `Upgrade to ${def.lv4Name} Lv.4 (${upgradeCost}g)`
+                : `Upgrade to Lv.${nextLevel} (${upgradeCost}g)`;
           this.showRadialTooltip(cx, cy + 104, `${upgradeTitle} — ${statDesc}`);
         }
       });
@@ -1235,13 +1280,63 @@ export class HudScene extends Phaser.Scene {
       zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
         ev.stopPropagation();
         this.battle.consumeUiClick();
-        this.battle.actionSellTower(tower.id);
+        this.radialTooltip.setVisible(false);
+        this.openSellConfirmModal(tower);
       });
       this.radialContainer.add([btnG, label, zone]);
     }
 
-    // 3. TARGETING MODE toggle button (right side — all towers including Ice Icicle Spears!)
-    {
+    // 3. RALLY FLAG button (Barracks) OR TARGETING MODE toggle button (all attack towers)
+    if (tower.type === 'barracks') {
+      const bx = cx + ringRadius;
+      const by = cy;
+      const btnG = this.add.graphics();
+      const drawBtn = (hover: boolean) => {
+        btnG.clear();
+        btnG.fillStyle(hover ? 0x26446e : 0x1c2b42, 1);
+        btnG.fillCircle(bx, by, 23);
+        btnG.lineStyle(hover ? 3 : 2, 0x60a5fa, 1);
+        btnG.strokeCircle(bx, by, 23);
+        // Rally Flag icon
+        btnG.lineStyle(2.2, 0xf5efe0, 1);
+        btnG.beginPath();
+        btnG.moveTo(bx - 5, by + 9);
+        btnG.lineTo(bx - 5, by - 10);
+        btnG.strokePath();
+        btnG.fillStyle(0x60a5fa, 1);
+        btnG.fillTriangle(bx - 4, by - 10, bx + 10, by - 5, bx - 4, by + 1);
+      };
+      drawBtn(false);
+
+      const label = this.add
+        .text(bx, by + 20, 'Rally', {
+          fontFamily: FONT_UI,
+          resolution: TEXT_RESOLUTION,
+          fontSize: '11px',
+          fontStyle: 'bold',
+          color: '#93c5fd',
+          backgroundColor: 'rgba(18,24,32,0.95)',
+          padding: { x: 5, y: 1 },
+        })
+        .setOrigin(0.5);
+
+      const zone = this.add.zone(bx, by, 52, 52).setInteractive({ useHandCursor: true });
+      zone.on('pointerover', () => {
+        drawBtn(true);
+        this.showRadialTooltip(cx, cy + 104, 'Move Rally Flag — Reposition Barracks infantry along the road');
+      });
+      zone.on('pointerout', () => {
+        drawBtn(false);
+        this.radialTooltip.setVisible(false);
+      });
+      zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+        ev.stopPropagation();
+        this.battle.consumeUiClick();
+        this.radialTooltip.setVisible(false);
+        this.battle.beginBarracksRally(tower.id);
+      });
+      this.radialContainer.add([btnG, label, zone]);
+    } else {
       const bx = cx + ringRadius;
       const by = cy;
       const modeNames: Record<TowerEntity['targeting'], string> = {
@@ -1300,6 +1395,163 @@ export class HudScene extends Phaser.Scene {
       });
       this.radialContainer.add([btnG, label, zone]);
     }
+  }
+
+  private openSellConfirmModal(tower: TowerEntity): void {
+    this.sellConfirmOverlay.removeAll(true);
+    const def = TOWER_DEFS[tower.type];
+    const refund = getSellRefund(tower);
+    const towerLabel =
+      tower.type === 'barracks' && tower.level === 5
+        ? 'Royal Citadel Lv.5'
+        : tower.level === 4 && tower.specialization
+          ? `${TOWER_SPECIALIZATIONS[tower.specialization].name} Lv.4`
+          : tower.level === 4 && def.lv4Name
+            ? `${def.lv4Name} Lv.4`
+            : `${def.name} Lv.${tower.level}`;
+    const texKey =
+      (tower.type === 'archer' || tower.type === 'hydra') && tower.level === 4 && tower.specialization
+        ? `tower-${tower.type}-4-${tower.specialization}`
+        : `tower-${tower.type}-${tower.level}`;
+
+    const bg = this.add.graphics();
+    bg.fillStyle(0x090c10, 0.72);
+    bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT);
+
+    const cardW = 420;
+    const cardH = 248;
+    bg.fillStyle(0x1b2029, 0.98);
+    bg.fillRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 16);
+    bg.lineStyle(3, 0xe8685a, 0.95);
+    bg.strokeRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 16);
+
+    // Clicking outside the card safely cancels selling
+    const backdropZone = this.add.zone(0, 0, GAME_WIDTH, GAME_HEIGHT).setInteractive();
+    backdropZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+      ev.stopPropagation();
+      this.battle.consumeUiClick();
+      this.sellConfirmOverlay.setVisible(false);
+    });
+
+    const cardBlocker = this.add.zone(0, 0, cardW, cardH).setInteractive();
+    cardBlocker.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+      ev.stopPropagation();
+      this.battle.consumeUiClick();
+    });
+
+    const title = this.add
+      .text(0, -88, 'CONFIRM SELL TOWER?', {
+        fontFamily: FONT_DISPLAY,
+        fontSize: '20px',
+        fontStyle: '800',
+        color: '#ff9085',
+        stroke: '#140c0c',
+        strokeThickness: 3,
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+
+    const preview = this.add.image(-122, -6, texKey).setScale(0.46);
+
+    const details = this.add
+      .text(32, -16, `${towerLabel}\nRefund: +${refund}g (70%)`, {
+        fontFamily: FONT_UI,
+        fontSize: '16px',
+        fontStyle: 'bold',
+        color: '#f5efe0',
+        align: 'center',
+        lineSpacing: 8,
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+
+    const warn = this.add
+      .text(32, 26, 'This tower will be dismantled permanently.', {
+        fontFamily: FONT_UI,
+        fontSize: '12px',
+        color: '#b8c4d0',
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+
+    const btnY = 82;
+    const cancelG = this.add.graphics();
+    const drawCancel = (hover: boolean) => {
+      cancelG.clear();
+      cancelG.fillStyle(hover ? 0x3b4656 : 0x2c3440, 1);
+      cancelG.fillRoundedRect(-176, btnY - 21, 162, 42, 10);
+      cancelG.lineStyle(2, hover ? 0xbae6fd : 0x6b7888, 1);
+      cancelG.strokeRoundedRect(-176, btnY - 21, 162, 42, 10);
+    };
+    drawCancel(false);
+
+    const cancelTxt = this.add
+      .text(-95, btnY, 'Cancel', {
+        fontFamily: FONT_UI,
+        fontSize: '16px',
+        fontStyle: 'bold',
+        color: '#eef2f6',
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+
+    const cancelZone = this.add.zone(-95, btnY, 162, 42).setInteractive({ useHandCursor: true });
+    cancelZone.on('pointerover', () => drawCancel(true));
+    cancelZone.on('pointerout', () => drawCancel(false));
+    cancelZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+      ev.stopPropagation();
+      this.battle.consumeUiClick();
+      this.sellConfirmOverlay.setVisible(false);
+    });
+
+    const confirmG = this.add.graphics();
+    const drawConfirm = (hover: boolean) => {
+      confirmG.clear();
+      confirmG.fillStyle(hover ? 0xc9302c : 0x9e2420, 1);
+      confirmG.fillRoundedRect(14, btnY - 21, 162, 42, 10);
+      confirmG.lineStyle(2, hover ? 0xffd24c : 0xff8a80, 1);
+      confirmG.strokeRoundedRect(14, btnY - 21, 162, 42, 10);
+    };
+    drawConfirm(false);
+
+    const confirmTxt = this.add
+      .text(95, btnY, `Sell +${refund}g`, {
+        fontFamily: FONT_DISPLAY,
+        fontSize: '15px',
+        fontStyle: '800',
+        color: '#ffffff',
+        stroke: '#2b0b0a',
+        strokeThickness: 3,
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+
+    const confirmZone = this.add.zone(95, btnY, 162, 42).setInteractive({ useHandCursor: true });
+    confirmZone.on('pointerover', () => drawConfirm(true));
+    confirmZone.on('pointerout', () => drawConfirm(false));
+    confirmZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+      ev.stopPropagation();
+      this.battle.consumeUiClick();
+      this.sellConfirmOverlay.setVisible(false);
+      this.battle.actionSellTower(tower.id);
+    });
+
+    this.sellConfirmOverlay.add([
+      backdropZone,
+      bg,
+      cardBlocker,
+      title,
+      preview,
+      details,
+      warn,
+      cancelG,
+      cancelTxt,
+      cancelZone,
+      confirmG,
+      confirmTxt,
+      confirmZone,
+    ]);
+    this.sellConfirmOverlay.setVisible(true);
   }
 
   private createPausedOverlay(): void {
@@ -1384,7 +1636,7 @@ export class HudScene extends Phaser.Scene {
     });
 
     const title = this.add
-      .text(0, -258, 'CAMPAIGN STAGE & DIFFICULTY', {
+      .text(0, -258, 'CASTLE RUSH — STAGE & DIFFICULTY', {
         fontFamily: FONT_DISPLAY,
         fontSize: '24px',
         fontStyle: '800',

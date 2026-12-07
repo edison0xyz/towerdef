@@ -131,9 +131,32 @@ interface FrostNovaWave {
 
 interface LightningBolt {
   segments: Vec2[][];
+  branches: Vec2[][];
+  skyStrike?: Vec2[];
   life: number;
   maxLife: number;
   level: number;
+}
+
+interface DragonBreathBeam {
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  radius: number;
+  isVoid: boolean;
+  life: number;
+  maxLife: number;
+}
+
+interface EnemyBoltStreak {
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  color: number;
+  life: number;
+  maxLife: number;
 }
 
 interface FloatingLabel {
@@ -176,6 +199,8 @@ export class EffectsManager {
   private polearmArcs: PolearmArc[] = [];
   private frostNovas: FrostNovaWave[] = [];
   private lightningBolts: LightningBolt[] = [];
+  private dragonBreaths: DragonBreathBeam[] = [];
+  private enemyBolts: EnemyBoltStreak[] = [];
   private blastSprites: BlastSpriteEffect[] = [];
   private scorches: ScorchMark[] = [];
   private bloodPools: BloodPool[] = [];
@@ -543,51 +568,164 @@ export class EffectsManager {
 
   spawnChainLightning(points: Vec2[], level: number): void {
     if (points.length < 2) return;
+    const isLv4 = level >= 4;
     const segments: Vec2[][] = [];
+    const branches: Vec2[][] = [];
+
     for (let i = 0; i < points.length - 1; i++) {
       const a = points[i];
       const b = points[i + 1];
       const dist = Math.hypot(b.x - a.x, b.y - a.y);
-      const steps = Math.max(3, Math.min(8, Math.round(dist / 24)));
+      const steps = Math.max(4, Math.min(10, Math.round(dist / (isLv4 ? 18 : 22))));
       const sub: Vec2[] = [a];
       const perpX = dist > 0.001 ? -(b.y - a.y) / dist : 0;
       const perpY = dist > 0.001 ? (b.x - a.x) / dist : 0;
       for (let s = 1; s < steps; s++) {
         const t = s / steps;
-        const jag = (Math.random() - 0.5) * (level >= 4 ? 18 : 14);
-        sub.push({
+        const jag = (Math.random() - 0.5) * (isLv4 ? 26 : 18);
+        const pt = {
           x: a.x + (b.x - a.x) * t + perpX * jag,
           y: a.y + (b.y - a.y) * t + perpY * jag,
-        });
+        };
+        sub.push(pt);
+
+        // Forked secondary lightning tendrils shooting off the bolt!
+        if ((isLv4 && s % 2 === 1) || (!isLv4 && s === Math.floor(steps / 2))) {
+          const ang = Math.atan2(b.y - a.y, b.x - a.x) + (Math.random() > 0.5 ? 1 : -1) * (0.55 + Math.random() * 0.6);
+          const bLen = (isLv4 ? 24 : 15) + Math.random() * (isLv4 ? 22 : 10);
+          const mid = {
+            x: pt.x + Math.cos(ang) * (bLen * 0.5) + (Math.random() - 0.5) * 8,
+            y: pt.y + Math.sin(ang) * (bLen * 0.5) + (Math.random() - 0.5) * 8,
+          };
+          const tip = {
+            x: pt.x + Math.cos(ang) * bLen,
+            y: pt.y + Math.sin(ang) * bLen,
+          };
+          branches.push([pt, mid, tip]);
+        }
       }
       sub.push(b);
       segments.push(sub);
-      this.spawnSparks(b.x, b.y, level >= 4 ? 0xf0abfc : 0xc084fc, 5);
+
+      // Electric impact burst & ground shock ring on every chained target!
+      this.spawnSparks(b.x, b.y, isLv4 ? 0x7dd3fc : 0xc084fc, isLv4 ? 10 : 6);
+      if (isLv4) {
+        this.spawnSparks(b.x, b.y, 0xffffff, 5);
+        this.shockwaves.push({
+          x: b.x,
+          y: b.y + 4,
+          radius: 6,
+          maxRadius: i === 0 ? 44 : 28,
+          life: 0.28,
+          maxLife: 0.28,
+          color: 0x7dd3fc,
+          lineWidth: i === 0 ? 4.5 : 3,
+        });
+      }
     }
+
+    // Level 4 Storm Archmage: Dramatic vertical SKY THUNDERBOLT slamming into the primary target!
+    let skyStrike: Vec2[] | undefined;
+    if (isLv4 && points.length >= 2) {
+      const target = points[1];
+      skyStrike = [];
+      const topY = Math.max(0, target.y - 260);
+      const skySteps = 8;
+      for (let k = 0; k <= skySteps; k++) {
+        const t = k / skySteps;
+        const jx = k === 0 || k === skySteps ? 0 : (Math.random() - 0.5) * 34;
+        skyStrike.push({
+          x: target.x + jx,
+          y: topY + (target.y - topY) * t,
+        });
+      }
+      this.addTrauma(0.18);
+    }
+
     this.lightningBolts.push({
       segments,
-      life: 0.24,
-      maxLife: 0.24,
+      branches,
+      skyStrike,
+      life: isLv4 ? 0.36 : 0.28,
+      maxLife: isLv4 ? 0.36 : 0.28,
       level,
     });
+  }
+
+  spawnStunEffect(x: number, y: number): void {
+    this.spawnFloatingText(x, y - 30, 'STUN!', '#7dd3fc', 14, 30);
+    this.spawnSparks(x, y - 10, 0xffe46b, 8);
+    this.spawnSparks(x, y - 10, 0x7dd3fc, 6);
+  }
+
+  spawnFreezeEffect(x: number, y: number): void {
+    this.spawnSparks(x, y - 8, 0xb8f5ff, 6);
+  }
+
+  spawnDragonBreath(fromX: number, fromY: number, toX: number, toY: number, radius: number, isVoid: boolean): void {
+    this.dragonBreaths.push({
+      fromX,
+      fromY,
+      toX,
+      toY,
+      radius,
+      isVoid,
+      life: 0.42,
+      maxLife: 0.42,
+    });
+    const outerCol = isVoid ? 0xa855f7 : 0xff5a1f;
+    const coreCol = isVoid ? 0xf5d0fe : 0xffe066;
+    this.shockwaves.push({
+      x: toX,
+      y: toY,
+      radius: 8,
+      maxRadius: radius,
+      life: 0.36,
+      maxLife: 0.36,
+      color: outerCol,
+      lineWidth: 4.5,
+    });
+    this.spawnSparks(toX, toY, outerCol, 12);
+    this.spawnSparks(toX, toY, coreCol, 8);
+  }
+
+  spawnEnemyRangedBolt(fromX: number, fromY: number, toX: number, toY: number, color: number): void {
+    this.enemyBolts.push({
+      fromX,
+      fromY,
+      toX,
+      toY,
+      color,
+      life: 0.2,
+      maxLife: 0.2,
+    });
+    this.spawnSparks(toX, toY, color, 5);
   }
 
   spawnGoldPopup(x: number, y: number, amount: number): void {
     this.spawnFloatingText(x, y - 10, `+${amount}g`, '#ffd84d', 15, 38);
   }
 
-  spawnExplosion(x: number, y: number, radius: number, isMeteor: boolean): void {
+  spawnExplosion(x: number, y: number, radius: number, isMeteor: boolean, isFireblast = false): void {
+    const isBigFire = isFireblast && radius >= 85;
     if (this.scene.textures.exists('fx-explosion')) {
       const blast = this.scene.add
         .image(x, y - 6, 'fx-explosion')
         .setDepth(36)
         .setAngle((Math.random() - 0.5) * 40);
-      const peakScale = isMeteor ? Math.max(1.35, (radius * 2.4) / 160) : Math.max(0.95, (radius * 2.25) / 160);
+      if (isFireblast) {
+        blast.setTint(0xff9c42);
+      }
+      const peakScale = isMeteor
+        ? Math.max(1.35, (radius * 2.4) / 160)
+        : isFireblast
+          ? Math.max(0.55, (radius * 2.35) / 160)
+          : Math.max(0.95, (radius * 2.25) / 160);
       blast.setScale(peakScale * 0.25);
       this.blastSprites.push({
         sprite: blast,
-        life: isMeteor ? 0.55 : 0.42,
-        maxLife: isMeteor ? 0.55 : 0.42,
+        life: isMeteor ? 0.55 : isBigFire ? 0.48 : isFireblast ? 0.3 : 0.42,
+        maxLife: isMeteor ? 0.55 : isBigFire ? 0.48 : isFireblast ? 0.3 : 0.42,
         startScale: peakScale * 0.25,
         peakScale,
         spin: (Math.random() - 0.5) * 45,
@@ -597,67 +735,71 @@ export class EffectsManager {
     this.shockwaves.push({
       x,
       y,
-      radius: 12,
-      maxRadius: radius * 1.25,
-      life: isMeteor ? 0.48 : 0.36,
-      maxLife: isMeteor ? 0.48 : 0.36,
-      color: isMeteor ? 0xff5a1f : 0xffa633,
-      lineWidth: isMeteor ? 7 : 5,
+      radius: isFireblast ? 8 : 12,
+      maxRadius: radius * (isBigFire ? 1.3 : 1.2),
+      life: isMeteor ? 0.48 : isBigFire ? 0.42 : isFireblast ? 0.26 : 0.36,
+      maxLife: isMeteor ? 0.48 : isBigFire ? 0.42 : isFireblast ? 0.26 : 0.36,
+      color: isMeteor || isFireblast ? 0xff4500 : 0xffa633,
+      lineWidth: isMeteor || isBigFire ? 7 : isFireblast ? 4 : 5,
     });
     this.shockwaves.push({
       x,
       y,
       radius: 6,
       maxRadius: radius * 0.9,
-      life: isMeteor ? 0.34 : 0.24,
-      maxLife: isMeteor ? 0.34 : 0.24,
+      life: isMeteor ? 0.34 : isBigFire ? 0.3 : isFireblast ? 0.2 : 0.24,
+      maxLife: isMeteor ? 0.34 : isBigFire ? 0.3 : isFireblast ? 0.2 : 0.24,
       color: 0xfff08a,
-      lineWidth: isMeteor ? 5 : 3.5,
+      lineWidth: isMeteor || isBigFire ? 5 : 3.2,
     });
 
-    this.scorches.push({
-      x,
-      y,
-      radius: radius * (isMeteor ? 0.65 : 0.52),
-      life: isMeteor ? 8 : 4.5,
-      maxLife: isMeteor ? 8 : 4.5,
-    });
-
-    const puffCount = isMeteor ? 10 : 6;
-    for (let i = 0; i < puffCount; i++) {
-      const a = (Math.PI * 2 * i) / puffCount + (Math.random() - 0.5) * 0.4;
-      const spd = (isMeteor ? 70 : 42) + Math.random() * 48;
-      this.deathPuffs.push({
-        x: x + Math.cos(a) * 12,
-        y: y + Math.sin(a) * 8,
-        vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd - 24,
-        radius: isMeteor ? 12 : 8,
-        maxRadius: (isMeteor ? 34 : 24) + Math.random() * 8,
-        life: isMeteor ? 0.72 : 0.52,
-        maxLife: isMeteor ? 0.72 : 0.52,
-        color: i % 2 === 0 ? 0x453e3a : 0x6b615b,
+    if (!isFireblast || isBigFire) {
+      this.scorches.push({
+        x,
+        y,
+        radius: radius * (isMeteor ? 0.65 : 0.52),
+        life: isMeteor ? 8 : 4.5,
+        maxLife: isMeteor ? 8 : 4.5,
       });
     }
 
-    const count = isMeteor ? 36 : 22;
+    const puffCount = isMeteor ? 10 : isBigFire ? 8 : isFireblast ? 3 : 6;
+    for (let i = 0; i < puffCount; i++) {
+      const a = (Math.PI * 2 * i) / puffCount + (Math.random() - 0.5) * 0.4;
+      const spd = (isMeteor ? 70 : isFireblast ? 34 : 42) + Math.random() * 48;
+      this.deathPuffs.push({
+        x: x + Math.cos(a) * 10,
+        y: y + Math.sin(a) * 8,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 24,
+        radius: isMeteor ? 12 : isFireblast ? 6 : 8,
+        maxRadius: (isMeteor ? 34 : isBigFire ? 28 : isFireblast ? 16 : 24) + Math.random() * 8,
+        life: isMeteor ? 0.72 : isFireblast ? 0.38 : 0.52,
+        maxLife: isMeteor ? 0.72 : isFireblast ? 0.38 : 0.52,
+        color: isFireblast ? (i % 2 === 0 ? 0xff5a1f : 0x5c362c) : i % 2 === 0 ? 0x453e3a : 0x6b615b,
+      });
+    }
+
+    const count = isMeteor ? 36 : isBigFire ? 30 : isFireblast ? 12 : 22;
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const spd = (isMeteor ? 115 : 75) + Math.random() * (isMeteor ? 175 : 115);
+      const spd = (isMeteor || isBigFire ? 110 : 65) + Math.random() * (isMeteor || isBigFire ? 165 : 95);
       this.particles.push({
         x,
         y,
         vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd - (isMeteor ? 65 : 38),
-        life: 0.32 + Math.random() * 0.4,
-        maxLife: 0.72,
-        size: (isMeteor ? 5 : 3.5) + Math.random() * 4.5,
+        vy: Math.sin(a) * spd - (isMeteor || isBigFire ? 62 : 34),
+        life: 0.28 + Math.random() * 0.36,
+        maxLife: 0.64,
+        size: (isMeteor || isBigFire ? 4.8 : 3.0) + Math.random() * 4.0,
         color: i % 3 === 0 ? 0xfff078 : i % 3 === 1 ? 0xff6b24 : 0xd9381e,
-        gravity: 200,
+        gravity: 190,
       });
     }
 
-    this.addTrauma(isMeteor ? 0.85 : 0.42);
+    if (isMeteor) this.addTrauma(0.85);
+    else if (isBigFire) this.addTrauma(0.45);
+    else if (!isFireblast) this.addTrauma(0.42);
   }
 
   spawnFrostNova(x: number, y: number, radius: number, level: number): void {
@@ -1194,7 +1336,7 @@ export class EffectsManager {
       this.fxGraphics.strokePath();
     }
 
-    // Chain Lightning electric arcs!
+    // Chain Lightning electric arcs & Level 4 Storm Thunderbolts!
     for (let i = this.lightningBolts.length - 1; i >= 0; i--) {
       const bolt = this.lightningBolts[i];
       bolt.life -= realDt;
@@ -1202,10 +1344,39 @@ export class EffectsManager {
         this.lightningBolts.splice(i, 1);
         continue;
       }
-      const alpha = Math.min(1, (bolt.life / bolt.maxLife) * 1.4);
+      const norm = bolt.life / bolt.maxLife;
+      const flicker = norm > 0.45 ? (Math.sin(bolt.life * 85) > -0.35 ? 1 : 0.55) : 1;
+      const alpha = Math.min(1, norm * 1.45) * flicker;
       const isLv4 = bolt.level >= 4;
+
+      // Level 4 Sky Thunderbolt pillar striking down from the clouds!
+      if (bolt.skyStrike && bolt.skyStrike.length >= 2) {
+        const skyPts = bolt.skyStrike;
+        this.fxGraphics.lineStyle(22, 0x60a5fa, alpha * 0.28);
+        this.fxGraphics.beginPath();
+        skyPts.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
+        this.fxGraphics.strokePath();
+
+        this.fxGraphics.lineStyle(11, 0x93c5fd, alpha * 0.78);
+        this.fxGraphics.beginPath();
+        skyPts.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
+        this.fxGraphics.strokePath();
+
+        this.fxGraphics.lineStyle(4.5, 0xffffff, alpha);
+        this.fxGraphics.beginPath();
+        skyPts.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
+        this.fxGraphics.strokePath();
+
+        const strikeEnd = skyPts[skyPts.length - 1];
+        this.fxGraphics.fillStyle(0x93c5fd, alpha * 0.5);
+        this.fxGraphics.fillCircle(strikeEnd.x, strikeEnd.y, 22);
+        this.fxGraphics.fillStyle(0xffffff, alpha * 0.95);
+        this.fxGraphics.fillCircle(strikeEnd.x, strikeEnd.y, 9);
+      }
+
+      // Main chained arcs (heavier, brighter electric blue-violet-white!)
       for (const seg of bolt.segments) {
-        this.fxGraphics.lineStyle(isLv4 ? 9 : 7, 0xa855f7, alpha * 0.38);
+        this.fxGraphics.lineStyle(isLv4 ? 14 : 9, isLv4 ? 0x60a5fa : 0xa855f7, alpha * (isLv4 ? 0.45 : 0.38));
         this.fxGraphics.beginPath();
         seg.forEach((pt, idx) => {
           if (idx === 0) this.fxGraphics.moveTo(pt.x, pt.y);
@@ -1213,7 +1384,7 @@ export class EffectsManager {
         });
         this.fxGraphics.strokePath();
 
-        this.fxGraphics.lineStyle(isLv4 ? 4.5 : 3.5, 0xe879f9, alpha * 0.85);
+        this.fxGraphics.lineStyle(isLv4 ? 6.8 : 4.2, isLv4 ? 0xc4b5fd : 0xe879f9, alpha * 0.92);
         this.fxGraphics.beginPath();
         seg.forEach((pt, idx) => {
           if (idx === 0) this.fxGraphics.moveTo(pt.x, pt.y);
@@ -1221,7 +1392,7 @@ export class EffectsManager {
         });
         this.fxGraphics.strokePath();
 
-        this.fxGraphics.lineStyle(isLv4 ? 2.2 : 1.7, 0xffffff, alpha);
+        this.fxGraphics.lineStyle(isLv4 ? 3.4 : 2.1, 0xffffff, alpha);
         this.fxGraphics.beginPath();
         seg.forEach((pt, idx) => {
           if (idx === 0) this.fxGraphics.moveTo(pt.x, pt.y);
@@ -1230,11 +1401,98 @@ export class EffectsManager {
         this.fxGraphics.strokePath();
 
         const end = seg[seg.length - 1];
-        this.fxGraphics.fillStyle(0xf5d0fe, alpha * 0.85);
-        this.fxGraphics.fillCircle(end.x, end.y, isLv4 ? 7 : 5.5);
+        this.fxGraphics.fillStyle(isLv4 ? 0x93c5fd : 0xf5d0fe, alpha * 0.9);
+        this.fxGraphics.fillCircle(end.x, end.y, isLv4 ? 11 : 6.5);
         this.fxGraphics.fillStyle(0xffffff, alpha);
-        this.fxGraphics.fillCircle(end.x, end.y, 3);
+        this.fxGraphics.fillCircle(end.x, end.y, isLv4 ? 5 : 3.2);
       }
+
+      // Forked crackling lightning branches!
+      for (const br of bolt.branches) {
+        this.fxGraphics.lineStyle(isLv4 ? 4.2 : 2.6, isLv4 ? 0x7dd3fc : 0xd8b4fe, alpha * 0.72);
+        this.fxGraphics.beginPath();
+        br.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
+        this.fxGraphics.strokePath();
+
+        this.fxGraphics.lineStyle(isLv4 ? 1.8 : 1.1, 0xffffff, alpha * 0.9);
+        this.fxGraphics.beginPath();
+        br.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
+        this.fxGraphics.strokePath();
+      }
+    }
+
+    // Roaring Dragon Fire Breath cones!
+    for (let i = this.dragonBreaths.length - 1; i >= 0; i--) {
+      const db = this.dragonBreaths[i];
+      db.life -= realDt;
+      if (db.life <= 0) {
+        this.dragonBreaths.splice(i, 1);
+        continue;
+      }
+      const p = 1 - db.life / db.maxLife;
+      const alpha = Math.sin(p * Math.PI);
+      const dx = db.toX - db.fromX;
+      const dy = db.toY - db.fromY;
+      const dist = Math.max(1, Math.hypot(dx, dy));
+      const px = -dy / dist;
+      const py = dx / dist;
+      const halfSpread = db.radius * (0.48 + p * 0.34);
+
+      const outerCol = db.isVoid ? 0x9333ea : 0xe84118;
+      const midCol = db.isVoid ? 0xe879f9 : 0xff9f1a;
+      const coreCol = db.isVoid ? 0xfef08a : 0xfff5b8;
+
+      // Wide outer flame cone
+      this.fxGraphics.fillStyle(outerCol, alpha * 0.56);
+      this.fxGraphics.fillTriangle(
+        db.fromX,
+        db.fromY,
+        db.toX + px * halfSpread,
+        db.toY + py * halfSpread,
+        db.toX - px * halfSpread,
+        db.toY - py * halfSpread,
+      );
+      // Hot mid flame stream
+      this.fxGraphics.fillStyle(midCol, alpha * 0.72);
+      this.fxGraphics.fillTriangle(
+        db.fromX,
+        db.fromY,
+        db.toX + px * (halfSpread * 0.55),
+        db.toY + py * (halfSpread * 0.55),
+        db.toX - px * (halfSpread * 0.55),
+        db.toY - py * (halfSpread * 0.55),
+      );
+      // Blazing white-gold throat jet
+      this.fxGraphics.lineStyle(5 * alpha, coreCol, alpha * 0.92);
+      this.fxGraphics.beginPath();
+      this.fxGraphics.moveTo(db.fromX, db.fromY);
+      this.fxGraphics.lineTo(db.toX, db.toY);
+      this.fxGraphics.strokePath();
+
+      // Scorching ground flame splash
+      this.fxGraphics.fillStyle(outerCol, alpha * 0.38);
+      this.fxGraphics.fillEllipse(db.toX, db.toY + 4, db.radius * 1.8, db.radius * 0.95);
+    }
+
+    // Flyer / Caster ranged attack bolts against infantry!
+    for (let i = this.enemyBolts.length - 1; i >= 0; i--) {
+      const eb = this.enemyBolts[i];
+      eb.life -= realDt;
+      if (eb.life <= 0) {
+        this.enemyBolts.splice(i, 1);
+        continue;
+      }
+      const alpha = eb.life / eb.maxLife;
+      this.fxGraphics.lineStyle(4.5 * alpha, eb.color, alpha * 0.72);
+      this.fxGraphics.beginPath();
+      this.fxGraphics.moveTo(eb.fromX, eb.fromY);
+      this.fxGraphics.lineTo(eb.toX, eb.toY);
+      this.fxGraphics.strokePath();
+      this.fxGraphics.lineStyle(2 * alpha, 0xffffff, alpha);
+      this.fxGraphics.beginPath();
+      this.fxGraphics.moveTo(eb.fromX, eb.fromY);
+      this.fxGraphics.lineTo(eb.toX, eb.toY);
+      this.fxGraphics.strokePath();
     }
 
     for (let i = this.frostNovas.length - 1; i >= 0; i--) {
@@ -1382,6 +1640,8 @@ export class EffectsManager {
     this.polearmArcs = [];
     this.frostNovas = [];
     this.lightningBolts = [];
+    this.dragonBreaths = [];
+    this.enemyBolts = [];
     this.scorches = [];
   }
 }

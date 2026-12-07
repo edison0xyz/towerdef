@@ -1,6 +1,6 @@
 import type { DifficultyId, MapId, MapRecord, PersistedProgress } from './types.ts';
 
-const STORAGE_KEY = 'bastion_rush_td_progress_v2';
+const STORAGE_KEY = 'castle_rush_td_progress_v1';
 
 const ALL_MAP_IDS: MapId[] = ['highlands', 'frostpeak', 'caldera', 'shadowmire', 'citadel'];
 
@@ -30,7 +30,10 @@ export function loadProgress(): PersistedProgress {
     if (typeof window === 'undefined' || !window.localStorage) {
       return { ...DEFAULT_PROGRESS, mapRecords: emptyMapRecords() };
     }
-    const raw = window.localStorage.getItem(STORAGE_KEY) || window.localStorage.getItem('bastion_rush_td_progress_v1');
+    const raw =
+      window.localStorage.getItem(STORAGE_KEY) ||
+      window.localStorage.getItem('bastion_rush_td_progress_v2') ||
+      window.localStorage.getItem('bastion_rush_td_progress_v1');
     if (!raw) return { ...DEFAULT_PROGRESS, mapRecords: emptyMapRecords() };
     const parsed = JSON.parse(raw) as Partial<PersistedProgress>;
     const records = emptyMapRecords();

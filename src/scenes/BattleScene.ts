@@ -1,12 +1,12 @@
 import Phaser from 'phaser';
 import {
-  ARCHER_SPECIALIZATIONS,
   ENEMY_DEFS,
   GAME_HEIGHT,
   GAME_WIDTH,
   HERO_WEAPON_DEFS,
   METEOR_RADIUS,
   TOWER_DEFS,
+  TOWER_SPECIALIZATIONS,
 } from '../rules/config.ts';
 import { getMapDef, getMapLanes } from '../rules/maps.ts';
 import {
@@ -22,12 +22,21 @@ import {
   getTowerByPlot,
   getTowerStats,
   sellTower,
-  specializeArcherTower,
+  setBarracksRally,
+  specializeTower,
   stepSimulation,
   upgradeTower,
 } from '../rules/simulation.ts';
 import { closestPointOnAnyLane } from '../rules/path.ts';
-import type { ArcherSpecialization, DifficultyId, GameState, HeroWeaponSpec, MapId, SpellType, TowerType } from '../rules/types.ts';
+import type {
+  DifficultyId,
+  GameState,
+  HeroWeaponSpec,
+  MapId,
+  SpellType,
+  TowerSpecialization,
+  TowerType,
+} from '../rules/types.ts';
 import {
   drawAnimatedMapAccents,
   drawBattlefieldMap,
@@ -44,6 +53,7 @@ export type InteractionMode =
   | { kind: 'idle' }
   | { kind: 'plot_menu'; plotId: string }
   | { kind: 'tower_menu'; towerId: number }
+  | { kind: 'barracks_rally'; towerId: number }
   | { kind: 'hero_move' }
   | { kind: 'spell_target'; spell: SpellType };
 
@@ -139,6 +149,18 @@ export class BattleScene extends Phaser.Scene {
       // Ignore clicks inside the top HUD bar or bottom-left spell/hero dock
       if (y < 58) return;
       if (x < 292 && y > 600) return;
+
+      if (this.interactionMode.kind === 'barracks_rally') {
+        const dest = setBarracksRally(this.state, this.interactionMode.towerId, x, y);
+        if (dest) {
+          this.effects.spawnBuildDust(dest.x, dest.y, 0x60a5fa);
+          this.effects.spawnFloatingText(dest.x, dest.y - 20, 'Rally Set!', '#93c5fd', 14, 28);
+          soundEngine.playReinforcements();
+          this.clearInteraction();
+          this.events.emit('ui-changed');
+        }
+        return;
+      }
 
       if (this.interactionMode.kind === 'hero_move') {
         const dest = commandHeroMove(this.state, x, y);
@@ -253,12 +275,12 @@ export class BattleScene extends Phaser.Scene {
     return false;
   }
 
-  public actionSpecializeArcher(towerId: number, spec: ArcherSpecialization): boolean {
+  public actionSpecializeTower(towerId: number, spec: TowerSpecialization): boolean {
     const tower = this.state.towers.find((t) => t.id === towerId);
-    if (specializeArcherTower(this.state, towerId, spec)) {
+    if (specializeTower(this.state, towerId, spec)) {
       if (tower) {
         this.effects.triggerTowerPop(tower.id);
-        this.effects.spawnBuildDust(tower.x, tower.y, ARCHER_SPECIALIZATIONS[spec].accentColor);
+        this.effects.spawnBuildDust(tower.x, tower.y, TOWER_SPECIALIZATIONS[spec].accentColor);
       }
       this.clearInteraction();
       return true;
@@ -294,6 +316,15 @@ export class BattleScene extends Phaser.Scene {
       this.scene.stop('hud');
     }
     this.scene.restart({ mapId, difficulty });
+  }
+
+  public beginBarracksRally(towerId: number): void {
+    if (this.state.status !== 'playing') return;
+    const tower = this.state.towers.find((t) => t.id === towerId && t.type === 'barracks');
+    if (!tower) return;
+    this.interactionMode = { kind: 'barracks_rally', towerId };
+    this.previewRange = null;
+    this.events.emit('ui-changed');
   }
 
   public beginHeroMove(): void {
@@ -379,12 +410,12 @@ export class BattleScene extends Phaser.Scene {
         const def = TOWER_DEFS[ev.towerType];
         const accent =
           tower?.level === 4 && tower.specialization
-            ? ARCHER_SPECIALIZATIONS[tower.specialization].accentColor
+            ? TOWER_SPECIALIZATIONS[tower.specialization].accentColor
             : def.accentColor;
         const label =
           ev.level >= 4
             ? tower?.specialization
-              ? `MAX! ${ARCHER_SPECIALIZATIONS[tower.specialization].name}`
+              ? `MAX! ${TOWER_SPECIALIZATIONS[tower.specialization].name}`
               : `MAX! ${def.lv4Name ?? def.name}`
             : `UPGRADE! Lv.${ev.level}`;
         this.effects.spawnTowerUpgrade(ev.x, ev.y, ev.level, label, accent);
@@ -395,11 +426,25 @@ export class BattleScene extends Phaser.Scene {
         if (ev.kind === 'arrow') soundEngine.playArrowTwang();
         else if (ev.kind === 'icicle') soundEngine.playIcicleSpear();
         else if (ev.kind === 'javelin') soundEngine.playJavelinThrow();
-        else if (ev.kind === 'magic') soundEngine.playChainLightning();
-        else soundEngine.playCannonFire();
+        else if (ev.kind === 'fireball') soundEngine.playFireball(Boolean(ev.isHeavy));
+        else if (ev.kind === 'magic') soundEngine.playChainLightning(ev.isHeavy ? 4 : 1);
+        else soundEngine.playCannonFire(Boolean(ev.isHeavy));
         break;
       case 'chain_lightning':
         this.effects.spawnChainLightning(ev.points, ev.level);
+        break;
+      case 'enemy_stunned':
+        this.effects.spawnStunEffect(ev.x, ev.y);
+        break;
+      case 'enemy_frozen':
+        this.effects.spawnFreezeEffect(ev.x, ev.y);
+        break;
+      case 'dragon_breath':
+        this.effects.spawnDragonBreath(ev.fromX, ev.fromY, ev.toX, ev.toY, ev.radius, ev.isVoid);
+        soundEngine.playDragonBreath();
+        break;
+      case 'enemy_ranged_attack':
+        this.effects.spawnEnemyRangedBolt(ev.fromX, ev.fromY, ev.toX, ev.toY, ev.color);
         break;
       case 'frost_nova':
         this.effects.spawnFrostNova(ev.x, ev.y, ev.radius, ev.level);
@@ -430,12 +475,14 @@ export class BattleScene extends Phaser.Scene {
         break;
       }
       case 'explosion':
-        this.effects.spawnExplosion(ev.x, ev.y, ev.radius, ev.isMeteor);
-        soundEngine.playExplosion(ev.isMeteor);
+        this.effects.spawnExplosion(ev.x, ev.y, ev.radius, ev.isMeteor, Boolean(ev.isFireblast));
+        if (ev.isFireblast) soundEngine.playFireblastImpact(ev.radius >= 85);
+        else soundEngine.playExplosion(ev.isMeteor);
         break;
       case 'melee_clash':
-        this.effects.spawnSparks(ev.x, ev.y, ev.heavy ? 0xffa64d : 0xe8eff5, ev.heavy ? 12 : 4);
-        soundEngine.playSwordClash(Boolean(ev.heavy));
+        this.effects.spawnSparks(ev.x, ev.y, ev.heavy ? 0xffa64d : 0xe8eff5, ev.heavy ? 12 : 5);
+        if (ev.isHero) soundEngine.playHeroSwordStrike();
+        else soundEngine.playSwordClash(Boolean(ev.heavy));
         if (ev.heavy) this.effects.addTrauma(0.32);
         break;
       case 'tower_sold':
@@ -536,14 +583,14 @@ export class BattleScene extends Phaser.Scene {
     this.rangeGraphics.clear();
     if (this.previewRange) {
       this.drawRangeCircle(this.previewRange.x, this.previewRange.y, this.previewRange.radius, this.previewRange.color);
-    } else if (this.interactionMode.kind === 'tower_menu') {
+    } else if (this.interactionMode.kind === 'tower_menu' || this.interactionMode.kind === 'barracks_rally') {
       const targetTowerId = this.interactionMode.towerId;
       const tower = this.state.towers.find((t) => t.id === targetTowerId);
       if (tower) {
         const stats = getTowerStats(tower);
         const col =
           tower.level === 4 && tower.specialization
-            ? ARCHER_SPECIALIZATIONS[tower.specialization].accentColor
+            ? TOWER_SPECIALIZATIONS[tower.specialization].accentColor
             : TOWER_DEFS[tower.type].accentColor;
         this.drawRangeCircle(tower.x, tower.y, stats.range, col);
       }
@@ -551,7 +598,10 @@ export class BattleScene extends Phaser.Scene {
 
     // 2. Hand-painted Y-sorted sprites (build plots, towers, soldiers, hero, enemies, landmarks, meteors)
     const selectedPlotId = this.interactionMode.kind === 'plot_menu' ? this.interactionMode.plotId : null;
-    const selectedTowerId = this.interactionMode.kind === 'tower_menu' ? this.interactionMode.towerId : null;
+    const selectedTowerId =
+      this.interactionMode.kind === 'tower_menu' || this.interactionMode.kind === 'barracks_rally'
+        ? this.interactionMode.towerId
+        : null;
     this.spriteManager.sync(
       this.state,
       timeSec,
@@ -585,7 +635,34 @@ export class BattleScene extends Phaser.Scene {
     const px = this.pointerWorld.x;
     const py = this.pointerWorld.y;
 
-    if (this.interactionMode.kind === 'hero_move') {
+    if (this.interactionMode.kind === 'barracks_rally') {
+      const rallyTowerId = this.interactionMode.towerId;
+      const tower = this.state.towers.find((t) => t.id === rallyTowerId);
+      let rx = px;
+      let ry = py;
+      if (tower) {
+        const maxR = getTowerStats(tower).range;
+        const dx = px - tower.x;
+        const dy = py - tower.y;
+        const d = Math.hypot(dx, dy);
+        if (d > maxR) {
+          rx = tower.x + (dx / d) * maxR;
+          ry = tower.y + (dy / d) * maxR;
+        }
+      }
+      const pulse = 18 + Math.sin(timeSec * 8) * 2.5;
+      this.reticleGraphics.lineStyle(2.5, 0x60a5fa, 0.95);
+      this.reticleGraphics.strokeCircle(rx, ry, pulse);
+      this.reticleGraphics.fillStyle(0x3b82f6, 0.2);
+      this.reticleGraphics.fillCircle(rx, ry, 24);
+      this.reticleGraphics.lineStyle(2.4, 0xf5efe0, 1);
+      this.reticleGraphics.beginPath();
+      this.reticleGraphics.moveTo(rx, ry + 4);
+      this.reticleGraphics.lineTo(rx, ry - 20);
+      this.reticleGraphics.strokePath();
+      this.reticleGraphics.fillStyle(0x3b82f6, 1);
+      this.reticleGraphics.fillTriangle(rx, ry - 20, rx + 15, ry - 14, rx, ry - 8);
+    } else if (this.interactionMode.kind === 'hero_move') {
       const pulse = 18 + Math.sin(timeSec * 8) * 2.5;
       this.reticleGraphics.lineStyle(2.5, 0xffe46b, 0.92);
       this.reticleGraphics.strokeCircle(px, py, pulse);

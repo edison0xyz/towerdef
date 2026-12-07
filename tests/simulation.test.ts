@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  awardHeroXp,
   buildTower,
   callNextWave,
   canChooseHeroWeapon,
@@ -21,13 +22,15 @@ import {
   selectFirstTarget,
   selectTowerTarget,
   sellTower,
+  setBarracksRally,
   setSimulationRng,
   spawnEnemy,
   specializeArcherTower,
+  specializeHydraTower,
   stepSimulation,
   upgradeTower,
 } from '../src/rules/simulation.ts';
-import { CRIT_CHANCE, CRIT_DAMAGE_MULT, DIFFICULTIES, ENEMY_DEFS, getMapWaves, getWaveHpMultiplier, REINFORCEMENTS_DURATION } from '../src/rules/config.ts';
+import { CRIT_CHANCE, CRIT_DAMAGE_MULT, DIFFICULTIES, ENEMY_DEFS, getMapWaves, getWaveHpMultiplier, REINFORCEMENTS_DURATION, ROAD_WIDTH, TOWER_DEFS } from '../src/rules/config.ts';
 import { getMapDef, getMapLanes, MAP_ORDER } from '../src/rules/maps.ts';
 import { closestPointOnPath } from '../src/rules/path.ts';
 
@@ -940,6 +943,277 @@ test('Shadowmire Crypt (Map 4) and Obsidian Citadel (Map 5) 10-wave campaigns ar
       { op: 'upgrade', plot: 'a11' },
     ]);
     assert.equal(weakCitadel.status, 'defeat', 'Under-upgraded defense must lose on Obsidian Citadel');
+  } finally {
+    setSimulationRng(() => Math.random());
+  }
+});
+
+test('Sir Gerald continues leveling past Lv.5 indefinitely with increasing HP and damage', () => {
+  const state = createGameState('highlands', 'normal');
+  const prevHp = state.hero.maxHp;
+  const prevDmg = state.hero.damage;
+
+  // Award enough XP to push Sir Gerald well past Lv.5 (e.g. Lv.7+)
+  awardHeroXp(state, 5000);
+  assert.ok(state.hero.level >= 7, `Expected Sir Gerald level >= 7, got ${state.hero.level}`);
+  assert.ok(state.hero.maxHp > prevHp + 400, 'Sir Gerald maxHp should grow significantly beyond Lv.5');
+  assert.ok(state.hero.damage > prevDmg + 40, 'Sir Gerald damage should grow significantly beyond Lv.5');
+  assert.ok(state.hero.xpToNext > 0, 'Sir Gerald should always have a next level XP target');
+
+  const hpAtCur = state.hero.maxHp;
+  const dmgAtCur = state.hero.damage;
+  const curLv = state.hero.level;
+  awardHeroXp(state, state.hero.xpToNext);
+  assert.equal(state.hero.level, curLv + 1, 'Sir Gerald should level up again');
+  assert.ok(state.hero.maxHp > hpAtCur, 'HP must increase on every level up');
+  assert.ok(state.hero.damage > dmgAtCur, 'Damage must increase on every level up');
+});
+
+test('Ice Tower Frost Nova has 5s cooldown, freezes enemies on the spot for 1.5s then slows, and higher levels add Frost Bolt', () => {
+  setSimulationRng(() => 0.9);
+  try {
+    const state = createGameState('highlands', 'normal');
+    state.hero.alive = false;
+    state.hero.respawnTimer = 999;
+    state.gold = 2000;
+
+    const plot = getMapDef('highlands').plots[0];
+    const ice = buildTower(state, plot.id, 'ice')!;
+    const lane = getMapLanes('highlands')[0];
+    const near = closestPointOnPath(lane, plot.x, plot.y);
+
+    const orc = spawnEnemy(state, 'orc');
+    orc.pathDistance = near.distance;
+    orc.x = near.x;
+    orc.y = near.y;
+
+    ice.cooldown = 0;
+    ice.secondaryCooldown = 0;
+    stepSimulation(state, 0.05);
+
+    // 1. Verify exact 5.0s Nova cooldown and Lv.1 does not fire bolts yet
+    assert.ok(Math.abs(ice.maxCooldown - 5.0) < 0.01, `Expected 5s Nova cooldown, got ${ice.maxCooldown}`);
+    assert.equal(state.projectiles.filter((p) => p.kind === 'icicle').length, 0, 'Lv.1 Ice should only cast Frost Nova');
+
+    // 2. Verify frozen on the spot for 1.5s (zero movement while frozen!)
+    assert.ok(orc.freezeTimer > 1.4, `Expected ~1.5s freeze, got ${orc.freezeTimer}`);
+    const distFrozenStart = orc.pathDistance;
+    for (let i = 0; i < 20; i++) {
+      stepSimulation(state, 0.05); // +1.0s (still frozen!)
+    }
+    assert.equal(orc.pathDistance, distFrozenStart, 'Frozen enemy must not move at all during 1.5s freeze');
+
+    // 3. After 1.5s freeze ends, enemy resumes moving BUT is slowed!
+    for (let i = 0; i < 15; i++) {
+      stepSimulation(state, 0.05); // +0.75s -> freeze ends, slow active
+    }
+    assert.equal(orc.freezeTimer, 0, 'Freeze should have ended after 1.5s');
+    assert.ok(orc.slowTimer > 0 && orc.slowFactor > 0.3, 'Slow should persist after freeze expires');
+    assert.ok(orc.pathDistance > distFrozenStart, 'Enemy should resume moving slowly after freeze wears off');
+
+    // 4. Upgrade Ice Tower to higher level (Lv.2+) -> fires Frost Bolt alongside Nova!
+    assert.equal(upgradeTower(state, ice.id), true);
+    ice.secondaryCooldown = 0;
+    stepSimulation(state, 0.05);
+    assert.equal(state.projectiles.filter((p) => p.kind === 'icicle').length, 1, 'Higher-level Ice Tower must also fire Frost Bolts');
+  } finally {
+    setSimulationRng(() => Math.random());
+  }
+});
+
+test('Mage Lightning has 10% stun chance and halts stunned enemies', () => {
+  setSimulationRng(() => 0.05); // < 0.10 -> triggers 10% stun
+  try {
+    const state = createGameState('highlands', 'normal');
+    state.hero.alive = false;
+    state.hero.respawnTimer = 999;
+    state.gold = 2000;
+
+    const plot = getMapDef('highlands').plots[0];
+    const mage = buildTower(state, plot.id, 'mage')!;
+    const lane = getMapLanes('highlands')[0];
+    const near = closestPointOnPath(lane, plot.x, plot.y);
+
+    const troll = spawnEnemy(state, 'troll');
+    troll.pathDistance = near.distance;
+    troll.x = near.x;
+    troll.y = near.y;
+
+    mage.cooldown = 0;
+    stepSimulation(state, 0.05);
+    const events = drainEvents(state);
+    assert.ok(events.some((ev) => ev.type === 'enemy_stunned'), 'Lightning should emit enemy_stunned when 10% stun procs');
+    assert.ok(troll.stunTimer > 0, 'Enemy should have active stunTimer');
+
+    const distStunned = troll.pathDistance;
+    stepSimulation(state, 0.1);
+    assert.equal(troll.pathDistance, distStunned, 'Stunned enemy must not advance along the road');
+  } finally {
+    setSimulationRng(() => Math.random());
+  }
+});
+
+test('Hydra Fire Tower spits fireballs and branches at Lv.4 into AoE Fireblast or 3-Head independent Tri-Hydra, and Artillery Lv.4 is Siege Cannon', () => {
+  setSimulationRng(() => 0.9);
+  try {
+    assert.equal(TOWER_DEFS.artillery.lv4Name, 'Siege Cannon');
+
+    const state = createGameState('highlands', 'normal');
+    state.hero.alive = false;
+    state.hero.respawnTimer = 999;
+    state.gold = 4000;
+
+    const plots = getMapDef('highlands').plots;
+    const lane = getMapLanes('highlands')[0];
+
+    // 1. Hydra Lv.1-3 -> Lv.4 Inferno Fireblast (AoE Fireblast + lava burn zone)
+    const h1 = buildTower(state, plots[0].id, 'hydra')!;
+    assert.equal(upgradeTower(state, h1.id), true);
+    assert.equal(upgradeTower(state, h1.id), true);
+    assert.equal(canSpecializeTower(h1), true);
+    assert.equal(specializeHydraTower(state, h1.id, 'fireblast'), true);
+    assert.equal(h1.level, 4);
+    assert.equal(h1.specialization, 'fireblast');
+
+    const near0 = closestPointOnPath(lane, plots[0].x, plots[0].y);
+    const group = Array.from({ length: 3 }, (_, i) => {
+      const o = spawnEnemy(state, 'orc');
+      o.pathDistance = near0.distance + i * 20;
+      o.x = near0.x + i * 20;
+      o.y = near0.y;
+      return o;
+    });
+
+    h1.cooldown = 0;
+    stepSimulation(state, 0.02);
+    const fireblastProj = state.projectiles.find((p) => p.kind === 'fireball' && p.variant === 'fireblast');
+    assert.ok(fireblastProj, 'Inferno Fireblast should spit a fireblast fireball');
+
+    for (let i = 0; i < 30; i++) {
+      stepSimulation(state, 0.05);
+      if (state.burnZones.length > 0) break;
+    }
+    assert.ok(state.burnZones.length >= 1, 'Fireblast impact should leave a scorching lava burn zone');
+    assert.ok(group.every((o) => o.hp < o.maxHp), 'Fireblast AoE should damage all clustered enemies');
+
+    // 2. Hydra Lv.4 Tri-Head Hydra -> 3 independent turrets attacking 3 enemies separately
+    const s2 = createGameState('highlands', 'normal');
+    s2.hero.alive = false;
+    s2.hero.respawnTimer = 999;
+    s2.gold = 4000;
+
+    const h2 = buildTower(s2, plots[0].id, 'hydra')!;
+    upgradeTower(s2, h2.id);
+    upgradeTower(s2, h2.id);
+    assert.equal(specializeHydraTower(s2, h2.id, 'tri_hydra'), true);
+    assert.equal(h2.headCooldowns?.length, 3);
+    h2.headCooldowns = [0, 0, 0];
+
+    for (let i = 0; i < 3; i++) {
+      const e = spawnEnemy(s2, 'orc');
+      e.pathDistance = near0.distance + i * 26;
+      e.x = near0.x + i * 26;
+      e.y = near0.y;
+    }
+
+    stepSimulation(s2, 0.02);
+    const triBalls = s2.projectiles.filter((p) => p.kind === 'fireball' && p.variant === 'tri_hydra');
+    assert.equal(triBalls.length, 3, 'Tri-Head Hydra should fire 3 independent fireballs');
+    assert.equal(
+      new Set(triBalls.map((p) => p.targetEnemyId)).size,
+      3,
+      'The 3 Hydra turrets should independently target 3 separate enemies',
+    );
+  } finally {
+    setSimulationRng(() => Math.random());
+  }
+});
+
+test('Barracks scales from Lv.1 (1 infantry) to Lv.5 (5 stronger infantry), respawns fallen troops, cannot attack air, and Dragons breathe fire on infantry', () => {
+  setSimulationRng(() => 0.9);
+  try {
+    // Verify wider lanes & expanded horde wave counts
+    assert.ok(ROAD_WIDTH >= 60, `Expected wider ROAD_WIDTH >= 60, got ${ROAD_WIDTH}`);
+    const highlandsW1 = getMapWaves('highlands')[0];
+    assert.ok(highlandsW1.groups[0].count >= 14, `Expected expanded Wave 1 mob count >= 14, got ${highlandsW1.groups[0].count}`);
+
+    const state = createGameState('highlands', 'normal');
+    state.hero.alive = false;
+    state.hero.respawnTimer = 999;
+    state.gold = 3000;
+
+    const plot = getMapDef('highlands').plots[0];
+    const barracks = buildTower(state, plot.id, 'barracks')!;
+    assert.ok(barracks);
+    assert.equal(barracks.level, 1);
+
+    // 1. Lv.1 spawns exactly 1 infantryman
+    let troops = state.soldiers.filter((s) => s.towerId === barracks.id);
+    assert.equal(troops.length, 1, 'Lv.1 Barracks should have max 1 infantryman');
+    const lv1Hp = troops[0].maxHp;
+    const lv1Dmg = troops[0].damage;
+
+    // 2. Upgrade Barracks all the way to Lv.5 -> max 5 stronger & tougher infantrymen!
+    assert.equal(upgradeTower(state, barracks.id), true); // Lv.2 -> 2
+    assert.equal(state.soldiers.filter((s) => s.towerId === barracks.id).length, 2);
+    assert.equal(upgradeTower(state, barracks.id), true); // Lv.3 -> 3
+    assert.equal(state.soldiers.filter((s) => s.towerId === barracks.id).length, 3);
+    assert.equal(upgradeTower(state, barracks.id), true); // Lv.4 -> 4
+    assert.equal(state.soldiers.filter((s) => s.towerId === barracks.id).length, 4);
+    assert.equal(upgradeTower(state, barracks.id), true); // Lv.5 -> 5
+    assert.equal(upgradeTower(state, barracks.id), false, 'Barracks Lv.5 should be max level');
+
+    troops = state.soldiers.filter((s) => s.towerId === barracks.id);
+    assert.equal(troops.length, 5, 'Lv.5 Barracks should summon 5 infantrymen');
+    assert.ok(troops[0].maxHp > lv1Hp * 3, 'Lv.5 infantry should be far tougher than Lv.1');
+    assert.ok(troops[0].damage > lv1Dmg * 3, 'Lv.5 infantry should hit far harder than Lv.1');
+
+    // 3. Barracks Rally Flag moves troops to new rally point
+    const rallyPt = setBarracksRally(state, barracks.id, barracks.x + 60, barracks.y);
+    assert.ok(rallyPt);
+    assert.ok(Math.hypot(barracks.rallyX! - (barracks.x + 60), barracks.rallyY! - barracks.y) < 1);
+
+    // 4. Barracks infantry CANNOT attack air units (no melee block AND no anti-air projectiles!)
+    const bat = spawnEnemy(state, 'bat');
+    bat.x = troops[0].x;
+    bat.y = troops[0].y;
+    const batHpBefore = bat.hp;
+    for (let i = 0; i < 6; i++) {
+      stepSimulation(state, 0.05);
+    }
+    assert.equal(bat.hp, batHpBefore, 'Barracks infantry must NOT damage flying units');
+    assert.equal(state.projectiles.length, 0, 'Barracks infantry must NOT fire anti-air spears');
+
+    // 5. Dragon breathes fire onto infantry, damaging and killing them, and Barracks respawns fallen troops!
+    const dragon = spawnEnemy(state, 'dragon');
+    dragon.x = troops[0].x;
+    dragon.y = troops[0].y;
+    dragon.rangedAttackCooldown = 0;
+    troops[0].hp = 15; // low HP so dragon breath kills this infantryman!
+
+    drainEvents(state);
+    stepSimulation(state, 0.05);
+    const events = drainEvents(state);
+    assert.ok(events.some((ev) => ev.type === 'dragon_breath'), 'Dragon should breathe fire onto infantry');
+    assert.ok(
+      state.soldiers.filter((s) => s.towerId === barracks.id).length < 5,
+      'Dragon fire breath should kill weakened infantryman',
+    );
+    assert.ok(
+      (barracks.respawnTimers ?? []).some((t) => t > 0),
+      'Barracks should start respawn timer when an infantryman dies',
+    );
+
+    // Move dragon away and advance 9 seconds -> Barracks respawns the fallen infantryman back up to 5!
+    state.enemies = [];
+    for (let i = 0; i < 180; i++) {
+      stepSimulation(state, 0.05);
+    }
+    assert.equal(
+      state.soldiers.filter((s) => s.towerId === barracks.id).length,
+      5,
+      'Barracks should respawn fallen infantry back up to max count after respawn timer',
+    );
   } finally {
     setSimulationRng(() => Math.random());
   }

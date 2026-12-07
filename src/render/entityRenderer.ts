@@ -121,30 +121,54 @@ export function drawProjectile(g: Phaser.GameObjects.Graphics, p: ProjectileEnti
     g.fillCircle(p.x, p.y, 3.8);
     g.fillStyle(0xe9d5ff, 0.65);
     g.fillCircle(p.x - cos * 10, p.y - sin * 10, 4.2);
+  } else if (p.kind === 'fireball') {
+    // Blazing Hydra Fireball! (Inferno Fireblast variant is massive molten fire orb!)
+    const isBlast = p.variant === 'fireblast';
+    const r = isBlast ? 13 : p.variant === 'tri_hydra' ? 7.5 : 9;
+
+    // Fiery trailing flame tail
+    g.fillStyle(0xd9381e, 0.42);
+    g.fillCircle(p.x - cos * (r * 2.2), p.y - sin * (r * 2.2), r * 0.78);
+    g.fillStyle(0xff6b24, 0.65);
+    g.fillCircle(p.x - cos * (r * 1.35), p.y - sin * (r * 1.35), r * 0.95);
+    g.fillStyle(0xffb703, 0.8);
+    g.fillCircle(p.x - cos * (r * 0.65), p.y - sin * (r * 0.65), r * 0.88);
+
+    // Outer blazing corona
+    g.fillStyle(0xff4500, 0.44);
+    g.fillCircle(p.x, p.y, r * 1.55);
+    g.fillStyle(0xff7b1f, 0.95);
+    g.fillCircle(p.x, p.y, r);
+    g.fillStyle(0xffe066, 1);
+    g.fillCircle(p.x + cos * (r * 0.2), p.y + sin * (r * 0.2), r * 0.65);
+    g.fillStyle(0xffffff, 0.95);
+    g.fillCircle(p.x + cos * (r * 0.25), p.y + sin * (r * 0.25), r * 0.32);
   } else {
-    // Chunky fiery parabolic artillery shell (Lv4 Colossus Mortar fires blazing magma shell!)
-    const isLv4 = p.variant === 'lv4';
+    // Artillery shell (Lv.4 Siege Cannon fires a fast, heavy forged-iron cannonball with molten smoke trail!)
+    const isCannon = p.variant === 'lv4';
     const linearX = p.fromX + (p.targetX - p.fromX) * p.progress;
     const linearY = p.fromY + (p.targetY - p.fromY) * p.progress;
     g.fillStyle(0x141a12, 0.38);
-    g.fillEllipse(linearX, linearY + 4, isLv4 ? 22 : 18, isLv4 ? 11 : 9);
+    g.fillEllipse(linearX, linearY + 4, isCannon ? 24 : 18, isCannon ? 12 : 9);
 
-    // Trailing dark smoke / ember puffs
-    g.fillStyle(isLv4 ? 0x7c2d12 : 0x524c48, 0.48);
-    g.fillCircle(p.x - cos * 16, p.y - sin * 16, isLv4 ? 9 : 7.5);
-    g.fillStyle(isLv4 ? 0xff6b24 : 0x7c746e, 0.58);
-    g.fillCircle(p.x - cos * 9, p.y - sin * 9, isLv4 ? 7.5 : 6);
-    // Blazing cannon shell
-    g.fillStyle(isLv4 ? 0xff4f1a : 0xff6f1f, isLv4 ? 0.65 : 0.45);
-    g.fillCircle(p.x, p.y, isLv4 ? 14 : 11);
-    g.fillStyle(isLv4 ? 0x3b1d14 : 0x23262d, 1);
-    g.fillCircle(p.x, p.y, isLv4 ? 9.5 : 8);
-    g.lineStyle(1.6, isLv4 ? 0xff9a3c : 0x5c6270, 1);
-    g.strokeCircle(p.x, p.y, isLv4 ? 9.5 : 8);
-    // Sparking fuse tip
-    g.fillStyle(0xffaa2b, 1);
-    g.fillCircle(p.x - cos * 4 + 2, p.y - sin * 4 - 4, isLv4 ? 4.6 : 3.8);
-    g.fillStyle(0xfff6a6, 1);
-    g.fillCircle(p.x - cos * 4 + 2, p.y - sin * 4 - 4, isLv4 ? 2.5 : 2);
+    // Trailing dark gunpowder smoke & fire sparks
+    g.fillStyle(isCannon ? 0x3b3532 : 0x524c48, 0.55);
+    g.fillCircle(p.x - cos * 22, p.y - sin * 22, isCannon ? 10 : 7.5);
+    g.fillStyle(isCannon ? 0xff6b24 : 0x7c746e, 0.68);
+    g.fillCircle(p.x - cos * 12, p.y - sin * 12, isCannon ? 8.5 : 6);
+    // Heavy black-iron cannonball (Lv4) or mortar shell
+    g.fillStyle(isCannon ? 0xff4f1a : 0xff6f1f, isCannon ? 0.55 : 0.45);
+    g.fillCircle(p.x, p.y, isCannon ? 15 : 11);
+    g.fillStyle(isCannon ? 0x1d2026 : 0x23262d, 1);
+    g.fillCircle(p.x, p.y, isCannon ? 10.5 : 8);
+    g.lineStyle(1.8, isCannon ? 0xffa83c : 0x5c6270, 1);
+    g.strokeCircle(p.x, p.y, isCannon ? 10.5 : 8);
+    // Metallic iron cannonball highlight glint
+    g.fillStyle(isCannon ? 0x94a3b8 : 0xffaa2b, 0.9);
+    g.fillCircle(p.x - 3, p.y - 3, isCannon ? 3.2 : 2.6);
+    if (!isCannon) {
+      g.fillStyle(0xfff6a6, 1);
+      g.fillCircle(p.x - cos * 4 + 2, p.y - sin * 4 - 4, 2);
+    }
   }
 }

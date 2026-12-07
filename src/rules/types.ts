@@ -3,8 +3,10 @@ export interface Vec2 {
   y: number;
 }
 
-export type TowerType = 'archer' | 'ice' | 'mage' | 'artillery';
+export type TowerType = 'archer' | 'barracks' | 'ice' | 'mage' | 'artillery' | 'hydra';
 export type ArcherSpecialization = 'multishot' | 'rapid';
+export type HydraSpecialization = 'fireblast' | 'tri_hydra';
+export type TowerSpecialization = ArcherSpecialization | HydraSpecialization;
 export type HeroWeaponSpec = 'dual_swords' | 'polearm';
 export type EnemyType =
   | 'goblin'
@@ -24,7 +26,7 @@ export type EnemyType =
   | 'yeti'
   | 'golem'
   | 'voiddragon';
-export type DamageType = 'physical' | 'magic' | 'explosive' | 'frost';
+export type DamageType = 'physical' | 'magic' | 'explosive' | 'frost' | 'fire';
 export type TargetingMode = 'first' | 'strongest' | 'closest';
 export type SpellType = 'reinforcements' | 'meteor';
 export type GameStatus = 'playing' | 'victory' | 'defeat';
@@ -53,19 +55,28 @@ export interface TowerLevelStats {
   multiTargetCount?: number;
   slowFactor?: number;
   slowDuration?: number;
+  freezeDuration?: number;
   icicleDamage?: number;
   icicleFireRate?: number;
   icicleTargetCount?: number;
   chainCount?: number;
   chainRadius?: number;
   chainFalloff?: number;
+  stunChance?: number;
+  stunDuration?: number;
   burnDps?: number;
   burnDuration?: number;
   canHitFlying?: boolean;
+  independentHeads?: number;
+  soldierCount?: number;
+  soldierHp?: number;
+  soldierDamage?: number;
+  soldierArmor?: number;
+  respawnTime?: number;
 }
 
-export interface TowerSpecializationDef {
-  id: ArcherSpecialization;
+export interface TowerSpecializationDef<T extends TowerSpecialization = TowerSpecialization> {
+  id: T;
   name: string;
   shortName: string;
   description: string;
@@ -107,6 +118,13 @@ export interface EnemyDefinition {
   isBoss?: boolean;
   regenPerSec?: number;
   slamSplashRadius?: number;
+  breathDamage?: number;
+  breathRadius?: number;
+  breathRange?: number;
+  breathCooldown?: number;
+  rangedDamage?: number;
+  rangedRange?: number;
+  rangedCooldown?: number;
 }
 
 export interface WaveGroup {
@@ -152,8 +170,8 @@ export interface TowerEntity {
   id: number;
   plotId: string;
   type: TowerType;
-  level: 1 | 2 | 3 | 4;
-  specialization?: ArcherSpecialization;
+  level: 1 | 2 | 3 | 4 | 5;
+  specialization?: TowerSpecialization;
   targeting: TargetingMode;
   x: number;
   y: number;
@@ -163,6 +181,12 @@ export interface TowerEntity {
   secondaryCooldown: number;
   fireAnim: number;
   aimAngle: number;
+  headCooldowns?: number[];
+  headFireAnims?: number[];
+  headAimAngles?: number[];
+  rallyX?: number;
+  rallyY?: number;
+  respawnTimers?: number[];
 }
 
 export interface HeroEntity {
@@ -228,7 +252,7 @@ export interface SoldierEntity {
   hurtFlash: number;
   attackAnim: number;
   regenDelay: number;
-  level: 1 | 2 | 3;
+  level: 1 | 2 | 3 | 4 | 5;
 }
 
 export interface EnemyEntity {
@@ -238,6 +262,7 @@ export interface EnemyEntity {
   x: number;
   y: number;
   pathDistance: number;
+  laneOffset: number;
   hp: number;
   maxHp: number;
   speed: number;
@@ -251,6 +276,7 @@ export interface EnemyEntity {
   meleeDamage: number;
   meleeRate: number;
   attackCooldown: number;
+  rangedAttackCooldown: number;
   bounty: number;
   livesCost: number;
   radius: number;
@@ -258,6 +284,8 @@ export interface EnemyEntity {
   engagedByHero: boolean;
   slowTimer: number;
   slowFactor: number;
+  freezeTimer: number;
+  stunTimer: number;
   facing: number;
   hurtFlash: number;
   attackAnim: number;
@@ -267,8 +295,8 @@ export interface EnemyEntity {
 
 export interface ProjectileEntity {
   id: number;
-  kind: 'arrow' | 'magic' | 'shell' | 'icicle' | 'javelin';
-  variant?: 'normal' | 'volley' | 'rapid' | 'lv4';
+  kind: 'arrow' | 'magic' | 'shell' | 'icicle' | 'javelin' | 'fireball';
+  variant?: 'normal' | 'volley' | 'rapid' | 'lv4' | 'fireblast' | 'tri_hydra';
   fromX: number;
   fromY: number;
   x: number;
@@ -328,9 +356,20 @@ export type GameEvent =
   | { type: 'tower_built'; towerId: number; towerType: TowerType; x: number; y: number }
   | { type: 'tower_upgraded'; towerId: number; towerType: TowerType; level: number; x: number; y: number }
   | { type: 'tower_sold'; x: number; y: number; refund: number }
-  | { type: 'projectile_fired'; kind: 'arrow' | 'magic' | 'shell' | 'icicle' | 'javelin'; x: number; y: number }
+  | {
+      type: 'projectile_fired';
+      kind: 'arrow' | 'magic' | 'shell' | 'icicle' | 'javelin' | 'fireball';
+      x: number;
+      y: number;
+      isHeavy?: boolean;
+    }
   | { type: 'chain_lightning'; points: Vec2[]; level: number }
   | { type: 'frost_nova'; x: number; y: number; radius: number; level: number }
+  | { type: 'enemy_stunned'; x: number; y: number; duration: number }
+  | { type: 'enemy_frozen'; x: number; y: number; duration: number }
+  | { type: 'dragon_breath'; fromX: number; fromY: number; toX: number; toY: number; radius: number; isVoid: boolean }
+  | { type: 'enemy_ranged_attack'; fromX: number; fromY: number; toX: number; toY: number; color: number }
+  | { type: 'barracks_rally_moved'; towerId: number; x: number; y: number }
   | { type: 'enemy_healed'; x: number; y: number; radius: number; amount: number }
   | {
       type: 'damage_dealt';
@@ -342,8 +381,8 @@ export type GameEvent =
       isCrit: boolean;
       stackIndex?: number;
     }
-  | { type: 'melee_clash'; x: number; y: number; heavy?: boolean }
-  | { type: 'explosion'; x: number; y: number; radius: number; isMeteor: boolean }
+  | { type: 'melee_clash'; x: number; y: number; heavy?: boolean; isHero?: boolean }
+  | { type: 'explosion'; x: number; y: number; radius: number; isMeteor: boolean; isFireblast?: boolean }
   | { type: 'enemy_killed'; x: number; y: number; enemyType: EnemyType; bounty: number; facing: number }
   | { type: 'enemy_leaked'; x: number; y: number; enemyType: EnemyType; livesLost: number }
   | { type: 'soldier_spawned'; x: number; y: number; isTemporary: boolean }

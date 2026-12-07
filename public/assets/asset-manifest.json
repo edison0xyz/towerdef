@@ -1,5 +1,5 @@
 {
-  "project": "Bastion Rush \u2014 Tower Defense",
+  "project": "Castle Rush \u2014 Tower Defense",
   "style_system": {
     "view": "Elevated 3/4 top-down 2D fantasy defense",
     "outline": "Crisp dark warm-brown/charcoal comic ink (#221a16)",
@@ -597,8 +597,8 @@
       "size": "160x160",
       "pivot": "bottom-center",
       "source": {
-        "kind": "derived_asset",
-        "tool": "Pillow deterministic sprite upgrade from tower-artillery-3.png"
+        "kind": "procedural_painted",
+        "tool": "Swift CoreGraphics supersampled sprite renderer (Lv4 Siege Cannon Tower)"
       },
       "license": "Project-owned generated game asset",
       "technical_checks_passed": true
@@ -863,6 +863,126 @@
       "source": {
         "kind": "derived_asset",
         "tool": "Antigravity image-generator + Pillow chroma-key (Armored Minotaur Warlord charge frame 2)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-hydra-1",
+      "path": "assets/sprites/tower-hydra-1.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_painted",
+        "tool": "Swift CoreGraphics supersampled sprite renderer (Lv1 Hydra Fire Tower)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-hydra-2",
+      "path": "assets/sprites/tower-hydra-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_painted",
+        "tool": "Swift CoreGraphics supersampled sprite renderer (Lv2 Hydra Fire Tower)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-hydra-3",
+      "path": "assets/sprites/tower-hydra-3.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_painted",
+        "tool": "Swift CoreGraphics supersampled sprite renderer (Lv3 Hydra Fire Tower)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-hydra-4-fireblast",
+      "path": "assets/sprites/tower-hydra-4-fireblast.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_painted",
+        "tool": "Swift CoreGraphics supersampled sprite renderer (Lv4 Inferno Fireblast Hydra Tower)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-hydra-4-tri_hydra",
+      "path": "assets/sprites/tower-hydra-4-tri_hydra.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_painted",
+        "tool": "Swift CoreGraphics supersampled sprite renderer (Lv4 Tri-Head Hydra Tower)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-barracks-1",
+      "path": "assets/sprites/tower-barracks-1.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_painted",
+        "tool": "Swift CoreGraphics supersampled sprite renderer (Lv1 Barracks)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-barracks-2",
+      "path": "assets/sprites/tower-barracks-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_painted",
+        "tool": "Swift CoreGraphics supersampled sprite renderer (Lv2 Footmen Barracks)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-barracks-3",
+      "path": "assets/sprites/tower-barracks-3.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_painted",
+        "tool": "Swift CoreGraphics supersampled sprite renderer (Lv3 Knights Garrison)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-barracks-4",
+      "path": "assets/sprites/tower-barracks-4.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_painted",
+        "tool": "Swift CoreGraphics supersampled sprite renderer (Lv4 Paladin Keep)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "tower-barracks-5",
+      "path": "assets/sprites/tower-barracks-5.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_painted",
+        "tool": "Swift CoreGraphics supersampled sprite renderer (Lv5 Royal Citadel Garrison)"
       },
       "license": "Project-owned generated game asset",
       "technical_checks_passed": true

@@ -6,6 +6,7 @@ import {
   ENEMY_DEFS,
   GAME_HEIGHT,
   GAME_WIDTH,
+  getHeroStatsForLevel,
   getMapWaves,
   getWaveHpMultiplier,
   HERO_AIR_RANGE,
@@ -14,9 +15,9 @@ import {
   HERO_CLEAVE_COOLDOWN,
   HERO_CLEAVE_RADIUS,
   HERO_INTERCEPT_RADIUS,
-  HERO_LEVEL_STATS,
   HERO_MOVE_SPEED,
   HERO_RESPAWN_SECONDS,
+  HYDRA_SPECIALIZATIONS,
   METEOR_COOLDOWN,
   METEOR_DAMAGE,
   METEOR_FALL_DURATION,
@@ -45,16 +46,18 @@ import type {
   GameState,
   HeroEntity,
   HeroWeaponSpec,
+  HydraSpecialization,
   MapId,
   SoldierEntity,
   TargetingMode,
   TowerEntity,
+  TowerSpecialization,
   TowerType,
   Vec2,
 } from './types.ts';
 
-const SOLDIER_MOVE_SPEED = 115;
-const SOLDIER_INTERCEPT_RADIUS = 58;
+const SOLDIER_MOVE_SPEED = 132;
+const SOLDIER_INTERCEPT_RADIUS = 66;
 const MELEE_ENGAGE_DISTANCE = 20;
 const SOLDIER_REGEN_DELAY = 3.5;
 const SOLDIER_REGEN_RATE = 0.14;
@@ -78,7 +81,7 @@ export function rollCriticalDamage(
 }
 
 function createInitialHero(id: number, spawn: Vec2): HeroEntity {
-  const lv1 = HERO_LEVEL_STATS[0];
+  const lv1 = getHeroStatsForLevel(1);
   return {
     id,
     name: 'Sir Gerald',
@@ -98,7 +101,7 @@ function createInitialHero(id: number, spawn: Vec2): HeroEntity {
     cleaveRadius: HERO_CLEAVE_RADIUS,
     auraRadius: HERO_AURA_RADIUS,
     level: 1,
-    maxLevel: HERO_LEVEL_STATS.length,
+    maxLevel: Number.POSITIVE_INFINITY,
     xp: 0,
     xpToNext: lv1.xpToNext,
     alive: true,
@@ -192,15 +195,18 @@ export function getTowerByPlot(state: GameState, plotId: string): TowerEntity | 
 }
 
 export function getTowerStats(tower: TowerEntity) {
-  if (tower.type === 'archer' && tower.level === 4 && tower.specialization) {
+  if (tower.type === 'archer' && tower.level === 4 && (tower.specialization === 'multishot' || tower.specialization === 'rapid')) {
     return ARCHER_SPECIALIZATIONS[tower.specialization].stats;
+  }
+  if (tower.type === 'hydra' && tower.level === 4 && (tower.specialization === 'fireblast' || tower.specialization === 'tri_hydra')) {
+    return HYDRA_SPECIALIZATIONS[tower.specialization].stats;
   }
   const levels = TOWER_DEFS[tower.type].levels;
   return levels[Math.min(levels.length - 1, tower.level - 1)];
 }
 
 export function canSpecializeTower(tower: TowerEntity): boolean {
-  return tower.type === 'archer' && tower.level === 3;
+  return (tower.type === 'archer' || tower.type === 'hydra') && tower.level === 3;
 }
 
 export function getUpgradeCost(tower: TowerEntity): number | null {
@@ -241,6 +247,54 @@ export function specializeArcherTower(
   return true;
 }
 
+export function specializeHydraTower(
+  state: GameState,
+  towerId: number,
+  spec: HydraSpecialization,
+): boolean {
+  if (state.status !== 'playing') return false;
+  const tower = state.towers.find((t) => t.id === towerId);
+  if (!tower || tower.type !== 'hydra' || tower.level !== 3) return false;
+
+  const specDef = HYDRA_SPECIALIZATIONS[spec];
+  if (state.gold < specDef.stats.cost) return false;
+
+  state.gold -= specDef.stats.cost;
+  tower.level = 4;
+  tower.specialization = spec;
+  tower.totalInvested += specDef.stats.cost;
+  tower.maxCooldown = 1 / specDef.stats.fireRate;
+  tower.cooldown = Math.min(tower.cooldown, tower.maxCooldown);
+
+  if (spec === 'tri_hydra') {
+    const heads = specDef.stats.independentHeads ?? 3;
+    tower.headCooldowns = Array.from({ length: heads }, (_, i) => i * 0.14);
+    tower.headFireAnims = Array.from({ length: heads }, () => 0);
+    tower.headAimAngles = Array.from({ length: heads }, () => 0);
+  }
+
+  state.events.push({
+    type: 'tower_upgraded',
+    towerId: tower.id,
+    towerType: tower.type,
+    level: tower.level,
+    x: tower.x,
+    y: tower.y,
+  });
+  return true;
+}
+
+export function specializeTower(
+  state: GameState,
+  towerId: number,
+  spec: TowerSpecialization,
+): boolean {
+  if (spec === 'multishot' || spec === 'rapid') {
+    return specializeArcherTower(state, towerId, spec);
+  }
+  return specializeHydraTower(state, towerId, spec);
+}
+
 export function getSellRefund(tower: TowerEntity): number {
   return Math.floor(tower.totalInvested * SELL_REFUND_RATE);
 }
@@ -258,14 +312,117 @@ export function computeDamageAfterArmor(
     const reduced = Math.max(1, Math.round(rawDamage * (1 - magicResist)));
     return { damage: reduced, resisted: magicResist >= 0.35 };
   }
-  const effectiveArmor = damageType === 'explosive' ? armor * 0.55 : armor;
+  const effectiveArmor =
+    damageType === 'fire' ? armor * 0.45 : damageType === 'explosive' ? armor * 0.55 : armor;
   const reduced = Math.max(1, Math.round(rawDamage * (1 - effectiveArmor)));
   return { damage: reduced, resisted: effectiveArmor >= 0.35 };
 }
 
 function getSoldierFormationOffset(slotIndex: number, count: number): Vec2 {
   if (count <= 1) return { x: 0, y: 0 };
-  return slotIndex === 0 ? { x: -13, y: -7 } : { x: 13, y: 7 };
+  if (count === 2) {
+    return slotIndex === 0 ? { x: -13, y: -7 } : { x: 13, y: 7 };
+  }
+  if (count === 3) {
+    const pts = [
+      { x: 0, y: -13 },
+      { x: -16, y: 9 },
+      { x: 16, y: 9 },
+    ];
+    return pts[slotIndex % 3];
+  }
+  if (count === 4) {
+    const pts = [
+      { x: -15, y: -11 },
+      { x: 15, y: -11 },
+      { x: -15, y: 11 },
+      { x: 15, y: 11 },
+    ];
+    return pts[slotIndex % 4];
+  }
+  // 5-soldier Royal Citadel shield wall across the wide lane
+  const pts = [
+    { x: 0, y: -16 },
+    { x: -20, y: -4 },
+    { x: 20, y: -4 },
+    { x: -13, y: 13 },
+    { x: 13, y: 13 },
+  ];
+  return pts[slotIndex % 5];
+}
+
+function spawnBarracksSoldier(
+  state: GameState,
+  tower: TowerEntity,
+  slotIndex: number,
+  spawnAtGate: boolean,
+): SoldierEntity {
+  const stats = getTowerStats(tower);
+  const count = stats.soldierCount ?? tower.level;
+  const offset = getSoldierFormationOffset(slotIndex, count);
+  const rx = (tower.rallyX ?? tower.x) + offset.x;
+  const ry = (tower.rallyY ?? tower.y + 32) + offset.y;
+  const startX = spawnAtGate ? tower.x + offset.x * 0.2 : rx;
+  const startY = spawnAtGate ? tower.y + 10 : ry;
+
+  const hp = stats.soldierHp ?? 120;
+  const soldier: SoldierEntity = {
+    id: state.nextEntityId++,
+    towerId: tower.id,
+    slotIndex,
+    x: startX,
+    y: startY,
+    rallyX: rx,
+    rallyY: ry,
+    hp,
+    maxHp: hp,
+    damage: stats.soldierDamage ?? 10,
+    armor: stats.soldierArmor ?? 0.15,
+    attackRate: 1.05 + (tower.level - 1) * 0.06,
+    attackCooldown: 0,
+    engagedEnemyId: null,
+    isTemporary: false,
+    remainingLifetime: null,
+    maxLifetime: null,
+    facing: -1,
+    hurtFlash: 0,
+    attackAnim: 0,
+    regenDelay: 0,
+    level: tower.level,
+  };
+  state.soldiers.push(soldier);
+  state.events.push({ type: 'soldier_spawned', x: soldier.x, y: soldier.y, isTemporary: false });
+  return soldier;
+}
+
+export function setBarracksRally(state: GameState, towerId: number, clickX: number, clickY: number): Vec2 | null {
+  if (state.status !== 'playing') return null;
+  const tower = state.towers.find((t) => t.id === towerId);
+  if (!tower || tower.type !== 'barracks') return null;
+
+  const stats = getTowerStats(tower);
+  let tx = Math.max(64, Math.min(GAME_WIDTH - 80, clickX));
+  let ty = Math.max(72, Math.min(GAME_HEIGHT - 54, clickY));
+  const dx = tx - tower.x;
+  const dy = ty - tower.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist > stats.range) {
+    tx = tower.x + (dx / dist) * stats.range;
+    ty = tower.y + (dy / dist) * stats.range;
+  }
+
+  tower.rallyX = tx;
+  tower.rallyY = ty;
+  const count = stats.soldierCount ?? tower.level;
+  for (const s of state.soldiers) {
+    if (s.towerId !== tower.id) continue;
+    releaseSoldierEngagement(state, s);
+    const off = getSoldierFormationOffset(s.slotIndex, count);
+    s.rallyX = tx + off.x;
+    s.rallyY = ty + off.y;
+  }
+  state.events.push({ type: 'barracks_rally_moved', towerId: tower.id, x: tx, y: ty });
+  return { x: tx, y: ty };
 }
 
 export function buildTower(state: GameState, plotId: string, type: TowerType): TowerEntity | null {
@@ -296,6 +453,27 @@ export function buildTower(state: GameState, plotId: string, type: TowerType): T
     aimAngle: 0,
   };
   state.towers.push(tower);
+
+  if (type === 'barracks') {
+    const lanes = getMapLanes(state.mapId);
+    const near = closestPointOnAnyLane(lanes, plot.x, plot.y);
+    const maxR = def.levels[0].range;
+    let rx = near.x;
+    let ry = near.y;
+    const d = Math.hypot(rx - plot.x, ry - plot.y);
+    if (d > maxR) {
+      rx = plot.x + ((rx - plot.x) / d) * (maxR * 0.92);
+      ry = plot.y + ((ry - plot.y) / d) * (maxR * 0.92);
+    }
+    tower.rallyX = rx;
+    tower.rallyY = ry;
+    const count = def.levels[0].soldierCount ?? 1;
+    tower.respawnTimers = Array.from({ length: count }, () => 0);
+    for (let slot = 0; slot < count; slot++) {
+      spawnBarracksSoldier(state, tower, slot, false);
+    }
+  }
+
   state.events.push({ type: 'tower_built', towerId: tower.id, towerType: type, x: tower.x, y: tower.y });
   return tower;
 }
@@ -309,11 +487,41 @@ export function upgradeTower(state: GameState, towerId: number): boolean {
   if (cost === null || state.gold < cost) return false;
 
   state.gold -= cost;
-  tower.level = (tower.level + 1) as 1 | 2 | 3 | 4;
+  tower.level = (tower.level + 1) as 1 | 2 | 3 | 4 | 5;
   tower.totalInvested += cost;
   const nextStats = getTowerStats(tower);
   tower.maxCooldown = nextStats.fireRate > 0 ? 1 / nextStats.fireRate : 1;
   tower.cooldown = Math.min(tower.cooldown, tower.maxCooldown);
+
+  if (tower.type === 'barracks') {
+    const newCount = nextStats.soldierCount ?? tower.level;
+    const timers = tower.respawnTimers ?? [];
+    while (timers.length < newCount) timers.push(0);
+    tower.respawnTimers = timers;
+
+    // Power up all living infantry from this Barracks and expand their formation
+    const aliveSlots = new Set<number>();
+    for (const s of state.soldiers) {
+      if (s.towerId !== tower.id || s.hp <= 0) continue;
+      aliveSlots.add(s.slotIndex);
+      s.level = tower.level;
+      s.maxHp = nextStats.soldierHp ?? s.maxHp;
+      s.hp = s.maxHp;
+      s.damage = nextStats.soldierDamage ?? s.damage;
+      s.armor = nextStats.soldierArmor ?? s.armor;
+      s.attackRate = 1.05 + (tower.level - 1) * 0.06;
+      const off = getSoldierFormationOffset(s.slotIndex, newCount);
+      s.rallyX = (tower.rallyX ?? tower.x) + off.x;
+      s.rallyY = (tower.rallyY ?? tower.y) + off.y;
+    }
+
+    // Immediately deploy newly unlocked infantry slot(s)
+    for (let slot = 0; slot < newCount; slot++) {
+      if (!aliveSlots.has(slot) && tower.respawnTimers[slot] <= 0) {
+        spawnBarracksSoldier(state, tower, slot, false);
+      }
+    }
+  }
 
   state.events.push({
     type: 'tower_upgraded',
@@ -340,6 +548,15 @@ export function sellTower(state: GameState, towerId: number): number {
   if (idx === -1) return 0;
 
   const tower = state.towers[idx];
+  if (tower.type === 'barracks') {
+    for (let i = state.soldiers.length - 1; i >= 0; i--) {
+      const s = state.soldiers[i];
+      if (s.towerId === tower.id) {
+        releaseSoldierEngagement(state, s);
+        state.soldiers.splice(i, 1);
+      }
+    }
+  }
   const refund = getSellRefund(tower);
   state.gold += refund;
   state.towers.splice(idx, 1);
@@ -497,14 +714,19 @@ export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): En
   const waveMult = def.isBoss ? 1.0 : getWaveHpMultiplier(state.currentWave);
   const scaledHp = Math.round(def.maxHp * waveMult * mapDef.enemyHpMult * diff.hpMult);
   const scaledSpeed = def.speed * diff.speedMult;
+  const spreadTable = [-14, -7, 0, 7, 14];
+  const laneOffset = def.isBoss ? 0 : spreadTable[(state.nextEntityId * 3) % spreadTable.length];
+  const perpX = -start.dy;
+  const perpY = start.dx;
 
   const enemy: EnemyEntity = {
     id: state.nextEntityId++,
     type,
     laneIndex: safeLane,
-    x: start.x,
-    y: start.y,
+    x: start.x + perpX * laneOffset,
+    y: start.y + perpY * laneOffset,
     pathDistance: 0,
+    laneOffset,
     hp: scaledHp,
     maxHp: scaledHp,
     speed: scaledSpeed,
@@ -518,6 +740,7 @@ export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): En
     meleeDamage: def.meleeDamage,
     meleeRate: def.meleeRate,
     attackCooldown: 0.3,
+    rangedAttackCooldown: 0.45,
     bounty: def.bounty,
     livesCost: def.livesCost,
     radius: def.radius,
@@ -525,6 +748,8 @@ export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): En
     engagedByHero: false,
     slowTimer: 0,
     slowFactor: 0,
+    freezeTimer: 0,
+    stunTimer: 0,
     facing: start.dx >= 0 ? 1 : -1,
     hurtFlash: 0,
     attackAnim: 0,
@@ -570,14 +795,14 @@ function releaseEnemyEngagement(state: GameState, enemy: EnemyEntity): void {
   }
 }
 
-function awardHeroXp(state: GameState, amount: number): void {
+export function awardHeroXp(state: GameState, amount: number): void {
   const h = state.hero;
-  if (!h.alive || h.level >= h.maxLevel) return;
+  if (!h.alive || amount <= 0) return;
   h.xp += amount;
-  while (h.level < h.maxLevel && h.xp >= h.xpToNext) {
+  while (h.xpToNext > 0 && h.xp >= h.xpToNext) {
     h.xp -= h.xpToNext;
     h.level += 1;
-    const stats = HERO_LEVEL_STATS[h.level - 1];
+    const stats = getHeroStatsForLevel(h.level);
     h.maxHp = stats.maxHp;
     h.hp = stats.maxHp;
     h.damage = stats.damage;
@@ -649,15 +874,24 @@ function killEnemy(state: GameState, enemy: EnemyEntity): void {
   });
 }
 
-function damageSoldier(state: GameState, soldier: SoldierEntity, rawDamage: number): void {
+function damageSoldier(state: GameState, soldier: SoldierEntity, rawDamage: number, armorPierce = 0): void {
   if (soldier.hp <= 0) return;
-  const reduced = Math.max(1, Math.round(rawDamage * (1 - soldier.armor)));
+  const effArmor = soldier.armor * (1 - armorPierce);
+  const reduced = Math.max(1, Math.round(rawDamage * (1 - effArmor)));
   soldier.hp -= reduced;
   soldier.hurtFlash = 0.14;
   soldier.regenDelay = SOLDIER_REGEN_DELAY;
 
   if (soldier.hp <= 0) {
     releaseSoldierEngagement(state, soldier);
+    if (soldier.towerId !== null) {
+      const parent = state.towers.find((t) => t.id === soldier.towerId && t.type === 'barracks');
+      if (parent) {
+        const stats = getTowerStats(parent);
+        if (!parent.respawnTimers) parent.respawnTimers = [];
+        parent.respawnTimers[soldier.slotIndex] = stats.respawnTime ?? 9.5;
+      }
+    }
     state.events.push({ type: 'soldier_died', x: soldier.x, y: soldier.y });
   }
 }
@@ -814,31 +1048,60 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     tower.secondaryCooldown = Math.max(0, tower.secondaryCooldown - dt);
     tower.fireAnim = Math.max(0, tower.fireAnim - dt * 2.8);
 
+    // 4-0. Barracks — respawns fallen infantry up to Lv.1 (1) .. Lv.5 (5)
+    if (tower.type === 'barracks') {
+      const maxTroops = stats.soldierCount ?? tower.level;
+      if (!tower.respawnTimers) {
+        tower.respawnTimers = Array.from({ length: maxTroops }, () => 0);
+      }
+      for (let slot = 0; slot < maxTroops; slot++) {
+        const aliveInSlot = state.soldiers.some(
+          (s) => s.towerId === tower.id && s.slotIndex === slot && s.hp > 0,
+        );
+        if (aliveInSlot) {
+          tower.respawnTimers[slot] = 0;
+        } else {
+          const cur = tower.respawnTimers[slot] ?? 0;
+          if (cur > 0) {
+            tower.respawnTimers[slot] = Math.max(0, cur - dt);
+          }
+          if (tower.respawnTimers[slot] <= 0) {
+            spawnBarracksSoldier(state, tower, slot, true);
+            tower.fireAnim = 0.8;
+          }
+        }
+      }
+      continue;
+    }
+
     if (tower.type === 'ice') {
-      // 4a. Frost Nova AoE pulse
+      // 4a. Frost Nova Blast (5s cooldown): freezes enemies on the spot for 1.5s, then slows them down!
       if (tower.cooldown <= 0) {
         const inRange = state.enemies.filter(
           (e) => e.hp > 0 && Math.hypot(e.x - tower.x, e.y - tower.y) <= stats.range + e.radius,
         );
         if (inRange.length > 0) {
-          tower.maxCooldown = 1 / stats.fireRate;
+          tower.maxCooldown = 1 / stats.fireRate; // 5.0 seconds
           tower.cooldown = tower.maxCooldown;
           tower.fireAnim = 1.0;
 
+          const freezeDur = stats.freezeDuration ?? 1.5;
           const baseSlow = stats.slowFactor ?? 0.38;
-          const slowDuration = stats.slowDuration ?? 2.5;
+          const slowDuration = stats.slowDuration ?? 3.0;
           state.events.push({ type: 'frost_nova', x: tower.x, y: tower.y, radius: stats.range, level: tower.level });
 
           for (const e of inRange) {
+            e.freezeTimer = Math.max(e.freezeTimer, freezeDur);
             const appliedSlow = baseSlow * (1 - e.slowResist);
             e.slowFactor = Math.max(e.slowFactor, appliedSlow);
             e.slowTimer = Math.max(e.slowTimer, slowDuration * (1 - e.slowResist * 0.35));
+            state.events.push({ type: 'enemy_frozen', x: e.x, y: e.y, duration: freezeDur });
             damageEnemy(state, e, stats.damage, 'frost');
           }
         }
       }
 
-      // 4b. Icicle Spear ranged projectile (also hits flying & lightly chills!)
+      // 4b. Frost Bolt ranged projectile (unlocked at higher levels Lv.2+, Twin Bolts at Lv.4!)
       if (tower.secondaryCooldown <= 0 && stats.icicleDamage && stats.icicleFireRate) {
         const icicleCount = stats.icicleTargetCount ?? 1;
         const icicleTargets = selectTowerTargets(
@@ -875,7 +1138,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
               damageType: 'frost',
               splashRadius: 0,
               slowFactor: (stats.slowFactor ?? 0.38) * 0.7,
-              slowDuration: (stats.slowDuration ?? 2.5) * 0.65,
+              slowDuration: (stats.slowDuration ?? 3.0) * 0.65,
               speed,
               progress: 0,
               flightDuration: Math.max(0.14, dist / speed),
@@ -890,9 +1153,86 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       continue;
     }
 
+    // 4b-2. Tri-Head Hydra (Lv.4 specialization): 3 independent fire-spitting turrets!
+    if (tower.type === 'hydra' && tower.specialization === 'tri_hydra') {
+      const headCount = stats.independentHeads ?? 3;
+      if (!tower.headCooldowns || tower.headCooldowns.length !== headCount) {
+        tower.headCooldowns = Array.from({ length: headCount }, (_, idx) => idx * 0.14);
+        tower.headFireAnims = Array.from({ length: headCount }, () => 0);
+        tower.headAimAngles = Array.from({ length: headCount }, () => 0);
+      }
+      const headOffsets = [
+        { dx: 0, dy: -52 },
+        { dx: -21, dy: -36 },
+        { dx: 21, dy: -36 },
+      ];
+      const claimedThisTick = new Set<number>();
+      const speed = stats.projectileSpeed ?? 540;
+
+      for (let hIdx = 0; hIdx < headCount; hIdx++) {
+        tower.headCooldowns[hIdx] = Math.max(0, tower.headCooldowns[hIdx] - dt);
+        tower.headFireAnims![hIdx] = Math.max(0, tower.headFireAnims![hIdx] - dt * 3.0);
+        if (tower.headCooldowns[hIdx] > 0) continue;
+
+        const candidates = selectTowerTargets(
+          state.enemies,
+          tower.x,
+          tower.y,
+          stats.range,
+          tower.targeting,
+          true,
+          Math.max(headCount, 4),
+          lanes,
+        );
+        if (candidates.length === 0) continue;
+
+        // Prefer an unclaimed enemy so the 3 turrets independently engage separate foes, falling back to primary
+        const target = candidates.find((c) => !claimedThisTick.has(c.id)) ?? candidates[0];
+        claimedThisTick.add(target.id);
+
+        const off = headOffsets[hIdx % headOffsets.length];
+        const fromX = tower.x + off.dx;
+        const fromY = tower.y + off.dy;
+        const aimY = target.y - (target.flying ? 26 : 8);
+        const dist = Math.hypot(target.x - fromX, aimY - fromY);
+
+        tower.headCooldowns[hIdx] = 1 / stats.fireRate;
+        tower.headFireAnims![hIdx] = 1.0;
+        tower.headAimAngles![hIdx] = Math.atan2(aimY - fromY, target.x - fromX);
+        tower.fireAnim = Math.max(tower.fireAnim, 0.75);
+        tower.aimAngle = tower.headAimAngles![hIdx];
+
+        state.projectiles.push({
+          id: state.nextEntityId++,
+          kind: 'fireball',
+          variant: 'tri_hydra',
+          fromX,
+          fromY,
+          x: fromX,
+          y: fromY,
+          targetX: target.x,
+          targetY: aimY,
+          targetEnemyId: target.id,
+          damage: stats.damage,
+          damageType: 'fire',
+          splashRadius: stats.splashRadius ?? 34,
+          burnDps: stats.burnDps,
+          burnDuration: stats.burnDuration,
+          speed,
+          progress: 0,
+          flightDuration: Math.max(0.14, dist / speed),
+          elapsed: 0,
+          arcHeight: 0,
+          angle: Math.atan2(aimY - fromY, target.x - fromX),
+        });
+        state.events.push({ type: 'projectile_fired', kind: 'fireball', x: fromX, y: fromY, isHeavy: false });
+      }
+      continue;
+    }
+
     if (tower.cooldown > 0) continue;
 
-    // 4c. Mage Tower — Chain Lightning (ignores armor, hops to 1/2/3/5 enemies, -10% dmg per hop!)
+    // 4c. Mage Tower — Chain Lightning (ignores armor, hops to 1/2/3/5 enemies, -10% dmg/hop, 10% stun!)
     if (tower.type === 'mage') {
       const primary = selectTowerTarget(
         state.enemies,
@@ -913,6 +1253,8 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       const maxHops = stats.chainCount ?? 1;
       const chainRadius = stats.chainRadius ?? 140;
       const falloff = stats.chainFalloff ?? 0.1;
+      const stunChance = stats.stunChance ?? 0.1;
+      const baseStunDur = stats.stunDuration ?? 1.0;
       const hitIds = new Set<number>();
       const points: Vec2[] = [{ x: tower.x, y: tower.y - 44 }];
       let current: EnemyEntity | null = primary;
@@ -926,6 +1268,13 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         const curX = current.x;
         const curY = current.y;
         damageEnemy(state, current, hopDamage, 'magic');
+
+        // 10% chance to stun struck enemies!
+        if (current.hp > 0 && stunChance > 0 && simulationRng() < stunChance) {
+          const stunDur = current.isBoss ? baseStunDur * 0.6 : baseStunDur;
+          current.stunTimer = Math.max(current.stunTimer, stunDur);
+          state.events.push({ type: 'enemy_stunned', x: curX, y: curY, duration: stunDur });
+        }
 
         // Find closest remaining enemy within chainRadius for next hop
         let nextTarget: EnemyEntity | null = null;
@@ -944,7 +1293,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       }
 
       state.events.push({ type: 'chain_lightning', points, level: tower.level });
-      state.events.push({ type: 'projectile_fired', kind: 'magic', x: tower.x, y: tower.y - 44 });
+      state.events.push({ type: 'projectile_fired', kind: 'magic', x: tower.x, y: tower.y - 44, isHeavy: tower.level >= 4 });
       continue;
     }
 
@@ -968,17 +1317,19 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     tower.fireAnim = 1.0;
     tower.aimAngle = Math.atan2(primary.y - tower.y, primary.x - tower.x);
 
-    const kind = tower.type === 'archer' ? 'arrow' : 'shell';
+    const kind = tower.type === 'archer' ? 'arrow' : tower.type === 'hydra' ? 'fireball' : 'shell';
     const variant =
       tower.type === 'archer' && tower.specialization === 'multishot'
         ? 'volley'
         : tower.type === 'archer' && tower.specialization === 'rapid'
           ? 'rapid'
-          : tower.level === 4
-            ? 'lv4'
-            : 'normal';
+          : tower.type === 'hydra' && tower.specialization === 'fireblast'
+            ? 'fireblast'
+            : tower.level === 4
+              ? 'lv4'
+              : 'normal';
     const speed = stats.projectileSpeed ?? 420;
-    const muzzleY = tower.y - 24;
+    const muzzleY = tower.type === 'hydra' ? tower.y - 44 : tower.y - 24;
 
     targets.forEach((target, idx) => {
       const fanOffsetX = targets.length > 1 ? (idx - (targets.length - 1) / 2) * 8 : 0;
@@ -989,13 +1340,18 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       let aimX = target.x;
       let aimY = target.y;
       if (kind === 'shell' && target.engagedBySoldierId === null && !target.engagedByHero) {
-        const effSpeed = target.speed * (1 - target.slowFactor);
+        const effSpeed = target.freezeTimer > 0 || target.stunTimer > 0 ? 0 : target.speed * (1 - target.slowFactor);
         const lane = lanes[target.laneIndex];
         const leadDist = Math.min(lane.totalLength, target.pathDistance + effSpeed * flightDuration * 0.65);
         const leadPt = samplePath(lane, leadDist);
         aimX = leadPt.x;
         aimY = leadPt.y;
       }
+
+      const shellArc =
+        variant === 'lv4'
+          ? Math.min(34, 14 + dist * 0.08) // Lv.4 Siege Cannon fires a fast, flatter heavy cannonball!
+          : Math.min(95, 42 + dist * 0.22);
 
       state.projectiles.push({
         id: state.nextEntityId++,
@@ -1006,7 +1362,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         x: fromX,
         y: muzzleY,
         targetX: aimX,
-        targetY: aimY,
+        targetY: kind === 'fireball' ? aimY - (target.flying ? 26 : 8) : aimY,
         targetEnemyId: kind === 'shell' ? null : target.id,
         damage: stats.damage,
         damageType: def.damageType,
@@ -1017,12 +1373,18 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         progress: 0,
         flightDuration,
         elapsed: 0,
-        arcHeight: kind === 'shell' ? Math.min(95, 42 + dist * 0.22) : kind === 'arrow' ? Math.min(26, dist * 0.08) : 0,
+        arcHeight: kind === 'shell' ? shellArc : kind === 'arrow' ? Math.min(26, dist * 0.08) : 0,
         angle: Math.atan2(aimY - muzzleY, aimX - fromX),
       });
     });
 
-    state.events.push({ type: 'projectile_fired', kind, x: tower.x, y: muzzleY });
+    state.events.push({
+      type: 'projectile_fired',
+      kind,
+      x: tower.x,
+      y: muzzleY,
+      isHeavy: variant === 'lv4' || variant === 'fireblast',
+    });
   }
 
   // 5. Projectiles movement & impact
@@ -1083,7 +1445,40 @@ export function stepSimulation(state: GameState, rawDt: number): void {
 
     if (dist <= step + 8) {
       state.projectiles.splice(i, 1);
-      if (target && target.hp > 0) {
+      if (p.kind === 'fireball') {
+        const impactX = target ? target.x : p.targetX;
+        const impactY = target ? target.y : p.targetY;
+        const splashR = p.splashRadius > 0 ? p.splashRadius : 36;
+        const isLargeBlast = p.variant === 'fireblast';
+        state.events.push({
+          type: 'explosion',
+          x: impactX,
+          y: impactY,
+          radius: splashR,
+          isMeteor: false,
+          isFireblast: true,
+        });
+        for (const enemy of state.enemies) {
+          if (enemy.hp <= 0) continue;
+          const d = Math.hypot(enemy.x - impactX, enemy.y - impactY);
+          if (d <= splashR + enemy.radius) {
+            const falloff = target && enemy.id === target.id ? 1.0 : d <= splashR * 0.55 ? 1.0 : 0.72;
+            damageEnemy(state, enemy, p.damage * falloff, 'fire');
+          }
+        }
+        if (p.burnDps && p.burnDuration && (isLargeBlast || state.burnZones.length < 12)) {
+          state.burnZones.push({
+            id: state.nextEntityId++,
+            x: impactX,
+            y: impactY,
+            radius: isLargeBlast ? splashR * 0.74 : Math.max(24, splashR * 0.65),
+            dps: p.burnDps,
+            tickTimer: 0.5,
+            remaining: p.burnDuration,
+            maxDuration: p.burnDuration,
+          });
+        }
+      } else if (target && target.hp > 0) {
         if (p.kind === 'icicle' && p.slowFactor && p.slowDuration) {
           const appliedSlow = p.slowFactor * (1 - target.slowResist);
           target.slowFactor = Math.max(target.slowFactor, appliedSlow);
@@ -1182,8 +1577,8 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         const move = Math.min(dist, SOLDIER_MOVE_SPEED * dt);
         s.x += (dx / dist) * move;
         s.y += (dy / dist) * move;
-      } else if (s.attackCooldown <= 0) {
-        // Unengaged Reinforcement soldiers hurl spears at nearby flying enemies!
+      } else if (s.isTemporary && s.attackCooldown <= 0) {
+        // Temporary Reinforcements militia hurl spears at nearby flying enemies; Barracks infantry strictly CANNOT attack air!
         const flyer = state.enemies.find(
           (e) => e.hp > 0 && e.flying && Math.hypot(e.x - s.x, e.y - s.y) <= SOLDIER_AIR_RANGE,
         );
@@ -1240,18 +1635,27 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     e.attackAnim = Math.max(0, e.attackAnim - dt);
     e.castAnim = Math.max(0, e.castAnim - dt);
     e.attackCooldown = Math.max(0, e.attackCooldown - dt);
-    if (e.slowTimer > 0) {
+    e.rangedAttackCooldown = Math.max(0, e.rangedAttackCooldown - dt);
+    if (e.freezeTimer > 0) {
+      e.freezeTimer = Math.max(0, e.freezeTimer - dt);
+    } else if (e.slowTimer > 0) {
+      // Slow kicks in AFTER the 1.5s Ice Nova freeze finishes!
       e.slowTimer = Math.max(0, e.slowTimer - dt);
       if (e.slowTimer <= 0) e.slowFactor = 0;
     }
+    if (e.stunTimer > 0) {
+      e.stunTimer = Math.max(0, e.stunTimer - dt);
+    }
+
+    const isImmobilized = e.freezeTimer > 0 || e.stunTimer > 0;
 
     const def = ENEMY_DEFS[e.type];
     if (def.regenPerSec && e.hp < e.maxHp) {
       e.hp = Math.min(e.maxHp, e.hp + def.regenPerSec * mapDef.enemyHpMult * dt);
     }
 
-    // Orc Shaman periodic AoE healing pulse!
-    if (def.healAmount && def.healRadius && def.healCooldown) {
+    // Orc Shaman periodic AoE healing pulse (cannot cast while frozen or stunned!)
+    if (!isImmobilized && def.healAmount && def.healRadius && def.healCooldown) {
       e.healCooldown -= dt;
       if (e.healCooldown <= 0) {
         const wounded = state.enemies.filter(
@@ -1271,6 +1675,94 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       }
     }
 
+    // Dragons breathe scorching fire down onto infantry & Sir Gerald as they fly overhead!
+    if (!isImmobilized && def.breathDamage && def.breathRange && def.breathCooldown && e.rangedAttackCooldown <= 0) {
+      let breathTarget: { x: number; y: number } | null = null;
+      let bestDist = def.breathRange;
+      for (const s of state.soldiers) {
+        if (s.hp <= 0) continue;
+        const d = Math.hypot(s.x - e.x, s.y - e.y);
+        if (d <= bestDist) {
+          bestDist = d;
+          breathTarget = { x: s.x, y: s.y };
+        }
+      }
+      if (!breathTarget && state.hero.alive) {
+        const d = Math.hypot(state.hero.x - e.x, state.hero.y - e.y);
+        if (d <= bestDist) {
+          breathTarget = { x: state.hero.x, y: state.hero.y };
+        }
+      }
+      if (breathTarget) {
+        e.rangedAttackCooldown = def.breathCooldown;
+        e.attackAnim = 0.35;
+        e.facing = breathTarget.x >= e.x ? 1 : -1;
+        const bRadius = def.breathRadius ?? 56;
+        for (const s of state.soldiers) {
+          if (s.hp <= 0) continue;
+          if (Math.hypot(s.x - breathTarget.x, s.y - breathTarget.y) <= bRadius) {
+            // Dragon fire breath partially pierces heavy plate armor!
+            damageSoldier(state, s, def.breathDamage, 0.5);
+          }
+        }
+        if (state.hero.alive && Math.hypot(state.hero.x - breathTarget.x, state.hero.y - breathTarget.y) <= bRadius) {
+          damageHero(state, def.breathDamage * 0.85);
+        }
+        state.events.push({
+          type: 'dragon_breath',
+          fromX: e.x,
+          fromY: e.y - 42,
+          toX: breathTarget.x,
+          toY: breathTarget.y,
+          radius: bRadius,
+          isVoid: e.type === 'voiddragon',
+        });
+      }
+    }
+
+    // Flying units (Bats, Gargoyles) & Casters (Shamans, Necromancers) attack nearby infantry!
+    if (
+      !isImmobilized &&
+      def.rangedDamage &&
+      def.rangedRange &&
+      def.rangedCooldown &&
+      e.rangedAttackCooldown <= 0 &&
+      e.engagedBySoldierId === null &&
+      !e.engagedByHero
+    ) {
+      let bestSoldier: SoldierEntity | null = null;
+      let bestDist = def.rangedRange;
+      for (const s of state.soldiers) {
+        if (s.hp <= 0) continue;
+        const d = Math.hypot(s.x - e.x, s.y - e.y);
+        if (d <= bestDist) {
+          bestDist = d;
+          bestSoldier = s;
+        }
+      }
+      if (bestSoldier) {
+        e.rangedAttackCooldown = def.rangedCooldown;
+        e.attackAnim = 0.24;
+        damageSoldier(state, bestSoldier, def.rangedDamage);
+        const boltCol =
+          e.type === 'necromancer'
+            ? 0x4ade80
+            : e.type === 'gargoyle'
+              ? 0xc084fc
+              : e.type === 'shaman'
+                ? 0x86efac
+                : 0xf97316;
+        state.events.push({
+          type: 'enemy_ranged_attack',
+          fromX: e.x,
+          fromY: e.y - (e.flying ? 30 : 12),
+          toX: bestSoldier.x,
+          toY: bestSoldier.y - 8,
+          color: boltCol,
+        });
+      }
+    }
+
     // Flying enemies never get blocked by ground units!
     const blocker =
       !e.flying && e.engagedBySoldierId !== null
@@ -1279,6 +1771,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     const heroBlocking = !e.flying && e.engagedByHero && state.hero.alive && state.hero.engagedEnemyId === e.id;
 
     if (heroBlocking || blocker) {
+      if (isImmobilized) continue;
       const targetX = heroBlocking ? state.hero.x : blocker!.x;
       const targetY = heroBlocking ? state.hero.y : blocker!.y;
       e.facing = targetX >= e.x ? 1 : -1;
@@ -1313,6 +1806,9 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       e.engagedByHero = false;
     }
 
+    // Frozen (1.5s Ice Nova) or Stunned (10% Lightning proc) enemies are stopped on the spot!
+    if (isImmobilized) continue;
+
     const lane = lanes[e.laneIndex];
     const enrageBoost = e.enrageSpeedMult > 1 && e.hp < e.maxHp * 0.5 ? e.enrageSpeedMult : 1;
     const effectiveSpeed = e.speed * enrageBoost * (1 - e.slowFactor);
@@ -1340,8 +1836,10 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
 
     const pos = samplePath(lane, e.pathDistance);
-    e.x = pos.x;
-    e.y = pos.y;
+    const perpX = -pos.dy;
+    const perpY = pos.dx;
+    e.x = pos.x + perpX * e.laneOffset;
+    e.y = pos.y + perpY * e.laneOffset;
     if (Math.abs(pos.dx) > 0.05) {
       e.facing = pos.dx >= 0 ? 1 : -1;
     }
@@ -1558,14 +2056,14 @@ function stepHero(state: GameState, dt: number): void {
             }
           }
           if (kills === 0) awardHeroXp(state, 8 + sweepTargets.length * 3);
-          state.events.push({ type: 'melee_clash', x: (h.x + enemy.x) * 0.5, y: (h.y + enemy.y) * 0.5 });
+          state.events.push({ type: 'melee_clash', x: (h.x + enemy.x) * 0.5, y: (h.y + enemy.y) * 0.5, isHero: true });
         } else {
           h.attackCooldown = 1 / h.attackRate;
           h.attackAnim = 0.22;
           const wasAlive = enemy.hp > 0;
           damageEnemy(state, enemy, h.damage, 'physical');
           awardHeroXp(state, wasAlive && enemy.hp <= 0 ? enemy.bounty * 3 + 10 : 8);
-          state.events.push({ type: 'melee_clash', x: (h.x + enemy.x) * 0.5, y: (h.y + enemy.y) * 0.5 });
+          state.events.push({ type: 'melee_clash', x: (h.x + enemy.x) * 0.5, y: (h.y + enemy.y) * 0.5, isHero: true });
         }
       }
     }

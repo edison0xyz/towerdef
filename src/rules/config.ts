@@ -5,8 +5,10 @@ import type {
   EnemyDefinition,
   EnemyType,
   HeroWeaponSpec,
+  HydraSpecialization,
   MapId,
   TowerDefinition,
+  TowerSpecialization,
   TowerSpecializationDef,
   TowerType,
   WaveDefinition,
@@ -16,7 +18,7 @@ export const GAME_WIDTH = 1280;
 export const GAME_HEIGHT = 720;
 export const SELL_REFUND_RATE = 0.7;
 export const NEXT_WAVE_COUNTDOWN_SECONDS = 15;
-export const ROAD_WIDTH = 46;
+export const ROAD_WIDTH = 62;
 export const CRIT_CHANCE = 0.1;
 export const CRIT_DAMAGE_MULT = 2.0;
 
@@ -52,8 +54,29 @@ export const HERO_LEVEL_STATS = [
   { maxHp: 375, damage: 24, armor: 0.36, cleaveDamage: 60, xpToNext: 210 },
   { maxHp: 460, damage: 31, armor: 0.42, cleaveDamage: 78, xpToNext: 360 },
   { maxHp: 560, damage: 39, armor: 0.48, cleaveDamage: 98, xpToNext: 540 },
-  { maxHp: 680, damage: 48, armor: 0.54, cleaveDamage: 122, xpToNext: 0 },
+  { maxHp: 680, damage: 48, armor: 0.54, cleaveDamage: 122, xpToNext: 720 },
 ] as const;
+
+export function getHeroStatsForLevel(level: number): {
+  maxHp: number;
+  damage: number;
+  armor: number;
+  cleaveDamage: number;
+  xpToNext: number;
+} {
+  const safeLv = Math.max(1, Math.floor(level));
+  if (safeLv <= HERO_LEVEL_STATS.length) {
+    return HERO_LEVEL_STATS[safeLv - 1];
+  }
+  const extra = safeLv - HERO_LEVEL_STATS.length;
+  return {
+    maxHp: 680 + extra * 135,
+    damage: 48 + extra * 11,
+    armor: Math.min(0.7, 0.54 + extra * 0.025),
+    cleaveDamage: 122 + extra * 28,
+    xpToNext: 720 + extra * 240,
+  };
+}
 
 export const HERO_WEAPON_DEFS: Record<
   HeroWeaponSpec,
@@ -135,62 +158,131 @@ export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
       { cost: 150, damage: 38, fireRate: 1.92, range: 248, projectileSpeed: 680 },
     ],
   },
+  barracks: {
+    type: 'barracks',
+    name: 'Barracks',
+    shortName: 'Barracks',
+    description: 'Summons infantry to block & stall ground mobs (Lv.1: 1 → Lv.5: 5) • Ground only',
+    lv4Name: 'Paladin Keep',
+    lv4Description: '4 armored Paladins hold the road • Upgrades to Lv.5 Royal Citadel (5 troops!)',
+    damageType: 'physical',
+    accentColor: 0x3b82f6,
+    canHitFlying: false,
+    levels: [
+      {
+        cost: 70,
+        damage: 10,
+        fireRate: 0,
+        range: 180,
+        soldierCount: 1,
+        soldierHp: 120,
+        soldierDamage: 10,
+        soldierArmor: 0.15,
+        respawnTime: 10.0,
+      },
+      {
+        cost: 100,
+        damage: 16,
+        fireRate: 0,
+        range: 195,
+        soldierCount: 2,
+        soldierHp: 175,
+        soldierDamage: 16,
+        soldierArmor: 0.25,
+        respawnTime: 9.5,
+      },
+      {
+        cost: 140,
+        damage: 23,
+        fireRate: 0,
+        range: 210,
+        soldierCount: 3,
+        soldierHp: 245,
+        soldierDamage: 23,
+        soldierArmor: 0.35,
+        respawnTime: 9.0,
+      },
+      {
+        cost: 195,
+        damage: 32,
+        fireRate: 0,
+        range: 225,
+        soldierCount: 4,
+        soldierHp: 330,
+        soldierDamage: 32,
+        soldierArmor: 0.45,
+        respawnTime: 8.5,
+      },
+      {
+        cost: 260,
+        damage: 44,
+        fireRate: 0,
+        range: 245,
+        soldierCount: 5,
+        soldierHp: 440,
+        soldierDamage: 44,
+        soldierArmor: 0.55,
+        respawnTime: 8.0,
+      },
+    ],
+  },
   ice: {
     type: 'ice',
     name: 'Ice Tower',
     shortName: 'Ice',
-    description: 'Frost Nova AoE + Icicle Spears • Chills & slows all foes',
+    description: 'Frost Nova (5s CD: 1.5s freeze -> slow) • Higher levels add Frost Bolts',
     lv4Name: 'Glacial Sovereign',
-    lv4Description: 'Huge Frost Nova + Twin Icicle Spears • Extended range & deep chill',
+    lv4Description: 'Deep Freeze Nova (5s CD: 1.5s freeze -> slow) + Twin Frost Bolts • Extended range',
     damageType: 'frost',
     accentColor: 0x4cc9f0,
     canHitFlying: true,
     levels: [
       {
         cost: 70,
-        damage: 12,
-        fireRate: 0.46,
-        range: 190,
+        damage: 18,
+        fireRate: 0.2, // Exact 5.0s cooldown on Frost Nova blast
+        range: 192,
+        freezeDuration: 1.5,
         slowFactor: 0.38,
-        slowDuration: 2.5,
-        icicleDamage: 14,
-        icicleFireRate: 0.85,
-        icicleTargetCount: 1,
+        slowDuration: 3.0,
         projectileSpeed: 540,
       },
       {
         cost: 100,
-        damage: 20,
-        fireRate: 0.52,
+        damage: 28,
+        fireRate: 0.2, // Exact 5.0s cooldown on Frost Nova blast
         range: 214,
+        freezeDuration: 1.5,
         slowFactor: 0.46,
-        slowDuration: 3.1,
+        slowDuration: 3.4,
         icicleDamage: 24,
-        icicleFireRate: 0.95,
+        icicleFireRate: 0.96,
         icicleTargetCount: 1,
         projectileSpeed: 580,
       },
       {
         cost: 150,
-        damage: 32,
-        fireRate: 0.57,
+        damage: 42,
+        fireRate: 0.2, // Exact 5.0s cooldown on Frost Nova blast
         range: 238,
+        freezeDuration: 1.5,
         slowFactor: 0.53,
-        slowDuration: 3.6,
-        icicleDamage: 35,
-        icicleFireRate: 1.06,
+        slowDuration: 3.8,
+        icicleDamage: 36,
+        icicleFireRate: 1.08,
         icicleTargetCount: 1,
         projectileSpeed: 620,
       },
       {
         cost: 230,
-        damage: 48,
-        fireRate: 0.64,
+        damage: 62,
+        fireRate: 0.2, // Exact 5.0s cooldown on Frost Nova blast
         range: 268,
+        freezeDuration: 1.5,
         slowFactor: 0.61,
-        slowDuration: 4.2,
-        icicleDamage: 42,
-        icicleFireRate: 1.18,
+        slowDuration: 4.3,
+        icicleDamage: 46,
+        icicleFireRate: 1.2,
         icicleTargetCount: 2,
         projectileSpeed: 680,
       },
@@ -200,26 +292,66 @@ export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
     type: 'mage',
     name: 'Mage Tower',
     shortName: 'Mage',
-    description: 'Chain Lightning • Ignores armor • Jumps across enemies',
+    description: 'Chain Lightning (10% Stun) • Ignores armor • Jumps across enemies',
     lv4Name: 'Storm Archmage',
-    lv4Description: '5-target Chain Lightning (-10% dmg per hop) • Ignores armor',
+    lv4Description: '5-target Thunder Strike (-10%/hop, 10% Stun) • Ignores armor',
     damageType: 'magic',
     accentColor: 0xb166f2,
     canHitFlying: true,
     levels: [
-      { cost: 100, damage: 28, fireRate: 0.72, range: 185, chainCount: 1, chainRadius: 130, chainFalloff: 0.1 },
-      { cost: 130, damage: 49, fireRate: 0.8, range: 205, chainCount: 2, chainRadius: 135, chainFalloff: 0.1 },
-      { cost: 180, damage: 76, fireRate: 0.9, range: 228, chainCount: 3, chainRadius: 145, chainFalloff: 0.1 },
-      { cost: 250, damage: 104, fireRate: 0.98, range: 258, chainCount: 5, chainRadius: 165, chainFalloff: 0.1 },
+      {
+        cost: 100,
+        damage: 28,
+        fireRate: 0.72,
+        range: 185,
+        chainCount: 1,
+        chainRadius: 130,
+        chainFalloff: 0.1,
+        stunChance: 0.1,
+        stunDuration: 1.0,
+      },
+      {
+        cost: 130,
+        damage: 49,
+        fireRate: 0.8,
+        range: 205,
+        chainCount: 2,
+        chainRadius: 135,
+        chainFalloff: 0.1,
+        stunChance: 0.1,
+        stunDuration: 1.0,
+      },
+      {
+        cost: 180,
+        damage: 76,
+        fireRate: 0.9,
+        range: 228,
+        chainCount: 3,
+        chainRadius: 145,
+        chainFalloff: 0.1,
+        stunChance: 0.1,
+        stunDuration: 1.0,
+      },
+      {
+        cost: 250,
+        damage: 104,
+        fireRate: 0.98,
+        range: 258,
+        chainCount: 5,
+        chainRadius: 165,
+        chainFalloff: 0.1,
+        stunChance: 0.1,
+        stunDuration: 1.0,
+      },
     ],
   },
   artillery: {
     type: 'artillery',
     name: 'Artillery',
     shortName: 'Artillery',
-    description: 'Massive ground AoE • Flak blasts clip flyers • Lv.4 hits air!',
-    lv4Name: 'Colossus Mortar',
-    lv4Description: 'Anti-air Flak Mortar + scorching magma craters • Huge splash',
+    description: 'Massive ground AoE • Flak blasts clip flyers • Lv.4 Siege Cannon hits air!',
+    lv4Name: 'Siege Cannon',
+    lv4Description: 'Heavy Siege Cannon firing blazing cannonballs + magma craters • Hits air & ground!',
     damageType: 'explosive',
     accentColor: 0xe88635,
     canHitFlying: false,
@@ -231,25 +363,39 @@ export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
         cost: 260,
         damage: 136,
         fireRate: 0.59,
-        range: 258,
+        range: 262,
         splashRadius: 120,
-        projectileSpeed: 355,
+        projectileSpeed: 470,
         burnDps: 24,
         burnDuration: 3.5,
         canHitFlying: true,
       },
     ],
   },
+  hydra: {
+    type: 'hydra',
+    name: 'Hydra Tower',
+    shortName: 'Hydra',
+    description: 'Fire Tower spitting fireballs • Lv.4: AoE Fireblast or 3-Head Hydra',
+    damageType: 'fire',
+    accentColor: 0xf95738,
+    canHitFlying: true,
+    levels: [
+      { cost: 110, damage: 24, fireRate: 0.92, range: 194, splashRadius: 36, projectileSpeed: 470, burnDps: 7, burnDuration: 2.5 },
+      { cost: 140, damage: 42, fireRate: 1.02, range: 214, splashRadius: 44, projectileSpeed: 500, burnDps: 12, burnDuration: 2.8 },
+      { cost: 185, damage: 66, fireRate: 1.12, range: 236, splashRadius: 52, projectileSpeed: 530, burnDps: 18, burnDuration: 3.0 },
+    ],
+  },
 };
 
-export const TOWER_ORDER: TowerType[] = ['archer', 'ice', 'mage', 'artillery'];
+export const TOWER_ORDER: TowerType[] = ['archer', 'barracks', 'ice', 'mage', 'artillery', 'hydra'];
 
 /**
  * Balanced Level-4 Archer branching specializations (230g each -> 550g total invested):
  * - Volley Marksman (multishot): 29 dmg x 1.52/s x up to 3 distinct targets = 44.1 single / 132.2 triple-target DPS
  * - Repeater Bastion (rapid):    26 dmg x 3.75/s single-target = 97.5 focused DPS (still countered by 68% armor)
  */
-export const ARCHER_SPECIALIZATIONS: Record<ArcherSpecialization, TowerSpecializationDef> = {
+export const ARCHER_SPECIALIZATIONS: Record<ArcherSpecialization, TowerSpecializationDef<ArcherSpecialization>> = {
   multishot: {
     id: 'multishot',
     name: 'Volley Marksman',
@@ -284,160 +430,222 @@ export const ARCHER_SPECIALIZATIONS: Record<ArcherSpecialization, TowerSpecializ
 
 export const ARCHER_SPEC_ORDER: ArcherSpecialization[] = ['multishot', 'rapid'];
 
+/**
+ * Level-4 Hydra Fire Tower branching specializations (250g each -> 685g total invested):
+ * - Inferno Fireblast (fireblast): Massive AoE fireball + scorching inferno ground zone
+ * - Tri-Head Hydra (tri_hydra): 3 independent fire-spitting Hydra turrets attacking enemies separately
+ */
+export const HYDRA_SPECIALIZATIONS: Record<HydraSpecialization, TowerSpecializationDef<HydraSpecialization>> = {
+  fireblast: {
+    id: 'fireblast',
+    name: 'Inferno Fireblast',
+    shortName: 'Fireblast',
+    description: 'Massive AoE Fireblast fireball + scorching lava zone • Incinerates hordes',
+    accentColor: 0xff5a1f,
+    stats: {
+      cost: 250,
+      damage: 118,
+      fireRate: 0.78,
+      range: 258,
+      splashRadius: 116,
+      projectileSpeed: 485,
+      burnDps: 30,
+      burnDuration: 3.6,
+    },
+  },
+  tri_hydra: {
+    id: 'tri_hydra',
+    name: 'Tri-Head Hydra',
+    shortName: 'Tri-Hydra',
+    description: '3 independent fire-spitting turrets that attack enemies separately!',
+    accentColor: 0xffb703,
+    stats: {
+      cost: 250,
+      damage: 46,
+      fireRate: 1.05,
+      range: 256,
+      splashRadius: 34,
+      projectileSpeed: 540,
+      burnDps: 10,
+      burnDuration: 2.5,
+      independentHeads: 3,
+    },
+  },
+};
+
+export const HYDRA_SPEC_ORDER: HydraSpecialization[] = ['fireblast', 'tri_hydra'];
+
+export const TOWER_SPECIALIZATIONS: Record<TowerSpecialization, TowerSpecializationDef> = {
+  ...ARCHER_SPECIALIZATIONS,
+  ...HYDRA_SPECIALIZATIONS,
+};
+
 export const ENEMY_DEFS: Record<EnemyType, EnemyDefinition> = {
   goblin: {
     type: 'goblin',
     name: 'Goblin',
-    maxHp: 74,
+    maxHp: 52,
     speed: 104,
     armor: 0,
-    meleeDamage: 6,
+    meleeDamage: 7,
     meleeRate: 1.0,
-    bounty: 8,
+    bounty: 6,
     livesCost: 1,
     radius: 12,
   },
   spider: {
     type: 'spider',
     name: 'Venom Spider',
-    maxHp: 105,
+    maxHp: 74,
     speed: 116,
     armor: 0,
     magicResist: 0.2,
     meleeDamage: 12,
     meleeRate: 1.3,
-    bounty: 12,
+    bounty: 8,
     livesCost: 1,
     radius: 13,
   },
   orc: {
     type: 'orc',
     name: 'Orc Warrior',
-    maxHp: 225,
+    maxHp: 162,
     speed: 65,
     armor: 0.15,
-    meleeDamage: 15,
+    meleeDamage: 16,
     meleeRate: 0.9,
-    bounty: 13,
+    bounty: 9,
     livesCost: 1,
     radius: 15,
   },
   berserker: {
     type: 'berserker',
     name: 'Orc Berserker',
-    maxHp: 320,
+    maxHp: 230,
     speed: 74,
     armor: 0.12,
     enrageSpeedMult: 1.4,
     meleeDamage: 28,
     meleeRate: 1.15,
-    bounty: 19,
+    bounty: 13,
     livesCost: 1,
     radius: 16,
   },
   bat: {
     type: 'bat',
     name: 'Goblin Bat Rider',
-    maxHp: 115,
+    maxHp: 82,
     speed: 90,
     armor: 0,
     flying: true,
     meleeDamage: 0,
     meleeRate: 0,
-    bounty: 13,
+    rangedDamage: 14,
+    rangedRange: 80,
+    rangedCooldown: 2.1,
+    bounty: 9,
     livesCost: 1,
     radius: 14,
   },
   gargoyle: {
     type: 'gargoyle',
     name: 'Dread Gargoyle',
-    maxHp: 230,
+    maxHp: 168,
     speed: 80,
     armor: 0.15,
     magicResist: 0.45,
     flying: true,
     meleeDamage: 0,
     meleeRate: 0,
-    bounty: 21,
+    rangedDamage: 24,
+    rangedRange: 96,
+    rangedCooldown: 2.2,
+    bounty: 15,
     livesCost: 2,
     radius: 16,
   },
   shaman: {
     type: 'shaman',
     name: 'Orc Shaman',
-    maxHp: 200,
+    maxHp: 145,
     speed: 58,
     armor: 0.1,
-    healAmount: 30,
+    healAmount: 24,
     healRadius: 105,
     healCooldown: 3.1,
     meleeDamage: 10,
     meleeRate: 0.85,
-    bounty: 18,
+    rangedDamage: 14,
+    rangedRange: 105,
+    rangedCooldown: 2.6,
+    bounty: 13,
     livesCost: 1,
     radius: 14,
   },
   necromancer: {
     type: 'necromancer',
     name: 'Shadow Necromancer',
-    maxHp: 280,
+    maxHp: 205,
     speed: 52,
     armor: 0.15,
     magicResist: 0.4,
-    healAmount: 48,
+    healAmount: 38,
     healRadius: 125,
     healCooldown: 2.8,
     meleeDamage: 16,
     meleeRate: 0.9,
-    bounty: 30,
+    rangedDamage: 24,
+    rangedRange: 112,
+    rangedCooldown: 2.5,
+    bounty: 21,
     livesCost: 2,
     radius: 15,
   },
   knight: {
     type: 'knight',
     name: 'Armored Knight',
-    maxHp: 375,
+    maxHp: 270,
     speed: 48,
     armor: 0.68,
     slowResist: 0.35,
-    meleeDamage: 22,
+    meleeDamage: 23,
     meleeRate: 0.85,
-    bounty: 21,
+    bounty: 15,
     livesCost: 2,
     radius: 16,
   },
   minotaur: {
     type: 'minotaur',
     name: 'Minotaur Warlord',
-    maxHp: 580,
+    maxHp: 420,
     speed: 58,
     armor: 0.36,
     slowResist: 0.48,
     enrageSpeedMult: 1.35,
     meleeDamage: 46,
     meleeRate: 0.85,
-    bounty: 42,
+    bounty: 29,
     livesCost: 3,
     radius: 19,
   },
   deathknight: {
     type: 'deathknight',
     name: 'Death Knight',
-    maxHp: 640,
+    maxHp: 460,
     speed: 45,
     armor: 0.72,
     magicResist: 0.25,
     slowResist: 0.55,
-    meleeDamage: 38,
+    meleeDamage: 40,
     meleeRate: 0.9,
-    bounty: 34,
+    bounty: 24,
     livesCost: 3,
     radius: 18,
   },
   dragon: {
     type: 'dragon',
     name: 'Crimson Dragon',
-    maxHp: 620,
+    maxHp: 465,
     speed: 52,
     armor: 0.24,
     magicResist: 0.16,
@@ -445,15 +653,19 @@ export const ENEMY_DEFS: Record<EnemyType, EnemyDefinition> = {
     flying: true,
     meleeDamage: 0,
     meleeRate: 0,
-    bounty: 75,
+    breathDamage: 40,
+    breathRadius: 56,
+    breathRange: 122,
+    breathCooldown: 2.3,
+    bounty: 54,
     livesCost: 4,
     radius: 22,
-    regenPerSec: 8,
+    regenPerSec: 7,
   },
   elderdragon: {
     type: 'elderdragon',
     name: 'Crimson Elder Dragon',
-    maxHp: 8400,
+    maxHp: 7800,
     speed: 38,
     armor: 0.3,
     magicResist: 0.2,
@@ -461,16 +673,20 @@ export const ENEMY_DEFS: Record<EnemyType, EnemyDefinition> = {
     flying: true,
     meleeDamage: 0,
     meleeRate: 0,
+    breathDamage: 72,
+    breathRadius: 68,
+    breathRange: 142,
+    breathCooldown: 2.0,
     bounty: 280,
     livesCost: 20,
     radius: 27,
     isBoss: true,
-    regenPerSec: 16,
+    regenPerSec: 15,
   },
   troll: {
     type: 'troll',
     name: 'Forest Troll',
-    maxHp: 7500,
+    maxHp: 7000,
     speed: 37,
     armor: 0.32,
     slowResist: 0.48,
@@ -480,13 +696,13 @@ export const ENEMY_DEFS: Record<EnemyType, EnemyDefinition> = {
     livesCost: 20,
     radius: 25,
     isBoss: true,
-    regenPerSec: 22,
-    slamSplashRadius: 58,
+    regenPerSec: 20,
+    slamSplashRadius: 62,
   },
   yeti: {
     type: 'yeti',
     name: 'Frost Yeti',
-    maxHp: 8200,
+    maxHp: 7600,
     speed: 41,
     armor: 0.38,
     slowResist: 0.78,
@@ -496,13 +712,13 @@ export const ENEMY_DEFS: Record<EnemyType, EnemyDefinition> = {
     livesCost: 20,
     radius: 25,
     isBoss: true,
-    regenPerSec: 20,
-    slamSplashRadius: 64,
+    regenPerSec: 18,
+    slamSplashRadius: 66,
   },
   golem: {
     type: 'golem',
     name: 'Magma Golem',
-    maxHp: 9000,
+    maxHp: 8400,
     speed: 34,
     armor: 0.56,
     magicResist: 0.25,
@@ -513,13 +729,13 @@ export const ENEMY_DEFS: Record<EnemyType, EnemyDefinition> = {
     livesCost: 20,
     radius: 26,
     isBoss: true,
-    regenPerSec: 24,
-    slamSplashRadius: 72,
+    regenPerSec: 22,
+    slamSplashRadius: 74,
   },
   voiddragon: {
     type: 'voiddragon',
     name: 'Abyssal Void Dragon',
-    maxHp: 10200,
+    maxHp: 9400,
     speed: 36,
     armor: 0.34,
     magicResist: 0.22,
@@ -527,11 +743,15 @@ export const ENEMY_DEFS: Record<EnemyType, EnemyDefinition> = {
     flying: true,
     meleeDamage: 0,
     meleeRate: 0,
+    breathDamage: 86,
+    breathRadius: 74,
+    breathRange: 148,
+    breathCooldown: 1.9,
     bounty: 360,
     livesCost: 20,
     radius: 28,
     isBoss: true,
-    regenPerSec: 18,
+    regenPerSec: 16,
   },
 };
 
@@ -1081,6 +1301,50 @@ export const WAVES_BY_MAP: Record<MapId, WaveDefinition[]> = {
   ],
 };
 
+const HORDE_COUNT_MULT = 1.45;
+const HORDE_SPACING_MULT = 0.72;
+
+function expandWaveForWideLanes(wave: WaveDefinition): WaveDefinition {
+  const expandedGroups = wave.groups.map((g) => {
+    const def = ENEMY_DEFS[g.type];
+    if (def.isBoss) return { ...g };
+    return {
+      ...g,
+      count: Math.max(g.count + 1, Math.round(g.count * HORDE_COUNT_MULT)),
+      spacing: Math.max(0.18, Number((g.spacing * HORDE_SPACING_MULT).toFixed(2))),
+    };
+  });
+
+  // Rebuild accurate mob count summary for skull tooltip while keeping boss callouts crisp
+  const counts = new Map<EnemyType, number>();
+  for (const g of expandedGroups) {
+    counts.set(g.type, (counts.get(g.type) ?? 0) + g.count);
+  }
+  const parts: string[] = [];
+  for (const [type, cnt] of counts.entries()) {
+    const def = ENEMY_DEFS[type];
+    if (def.isBoss) {
+      parts.unshift(`BOSS: ${def.name}${def.flying ? ' (Flying!)' : ''}`);
+    } else {
+      parts.push(`${cnt}× ${def.name}${def.flying ? ' (Air)' : ''}`);
+    }
+  }
+
+  return {
+    ...wave,
+    groups: expandedGroups,
+    preview: parts.slice(0, 5).join(', '),
+  };
+}
+
+const EXPANDED_WAVES_CACHE = new Map<MapId, WaveDefinition[]>();
+
 export function getMapWaves(mapId: MapId): WaveDefinition[] {
-  return WAVES_BY_MAP[mapId] ?? WAVES;
+  let cached = EXPANDED_WAVES_CACHE.get(mapId);
+  if (!cached) {
+    const base = WAVES_BY_MAP[mapId] ?? WAVES;
+    cached = base.map(expandWaveForWideLanes);
+    EXPANDED_WAVES_CACHE.set(mapId, cached);
+  }
+  return cached;
 }

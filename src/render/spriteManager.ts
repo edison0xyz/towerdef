@@ -9,6 +9,11 @@ export const SPRITE_KEYS = [
   'tower-archer-3',
   'tower-archer-4-multishot',
   'tower-archer-4-rapid',
+  'tower-barracks-1',
+  'tower-barracks-2',
+  'tower-barracks-3',
+  'tower-barracks-4',
+  'tower-barracks-5',
   'tower-ice-1',
   'tower-ice-2',
   'tower-ice-3',
@@ -21,6 +26,11 @@ export const SPRITE_KEYS = [
   'tower-artillery-2',
   'tower-artillery-3',
   'tower-artillery-4',
+  'tower-hydra-1',
+  'tower-hydra-2',
+  'tower-hydra-3',
+  'tower-hydra-4-fireblast',
+  'tower-hydra-4-tri_hydra',
   'enemy-goblin',
   'enemy-goblin-2',
   'enemy-spider',
@@ -266,8 +276,8 @@ export class SpriteManager {
 
   private syncTower(tower: TowerEntity, timeSec: number, selected: boolean, popScale: number): void {
     const texKey =
-      tower.type === 'archer' && tower.level === 4 && tower.specialization
-        ? `tower-archer-4-${tower.specialization}`
+      (tower.type === 'archer' || tower.type === 'hydra') && tower.level === 4 && tower.specialization
+        ? `tower-${tower.type}-4-${tower.specialization}`
         : `tower-${tower.type}-${tower.level}`;
     let spr = this.towerSprites.get(tower.id);
     if (!spr) {
@@ -277,7 +287,16 @@ export class SpriteManager {
       spr.setTexture(texKey);
     }
 
-    const baseScale = tower.level === 1 ? 0.54 : tower.level === 2 ? 0.58 : tower.level === 3 ? 0.62 : 0.66;
+    const baseScale =
+      tower.level === 1
+        ? 0.54
+        : tower.level === 2
+          ? 0.58
+          : tower.level === 3
+            ? 0.62
+            : tower.level === 4
+              ? 0.66
+              : 0.69;
     const recoilSq = tower.type === 'artillery' ? tower.fireAnim * 0.11 : tower.fireAnim * 0.04;
     spr.setPosition(tower.x, tower.y + 12);
     spr.setScale(baseScale * popScale * (1 + recoilSq), baseScale * popScale * (1 - recoilSq));
@@ -286,33 +305,48 @@ export class SpriteManager {
     const gg = this.groundFxGraphics;
     gg.fillStyle(0x1b3016, 0.52);
     gg.fillEllipse(tower.x, tower.y + 9, 60 * popScale, 33 * popScale);
-    if (tower.level === 4) {
-      // Every max-upgraded Lv.4 tower gets a rich rotating geometric rune aura (like Mage Tower!)
+    const isMaxAura = tower.type === 'barracks' ? tower.level >= 5 : tower.level >= 4;
+    if (isMaxAura) {
+      // Every max-upgraded tower gets a rich rotating geometric rune aura (like Mage Tower!)
       const flare = tower.fireAnim;
       const isVolley = tower.type === 'archer' && tower.specialization === 'multishot';
       const isRapid = tower.type === 'archer' && tower.specialization === 'rapid';
+      const isFireblast = tower.type === 'hydra' && tower.specialization === 'fireblast';
+      const isTriHydra = tower.type === 'hydra' && tower.specialization === 'tri_hydra';
       const primaryCol =
         isVolley
           ? 0x34d399
           : isRapid
             ? 0xf97316
-            : tower.type === 'ice'
-              ? 0x56d8ff
-              : tower.type === 'mage'
-                ? 0xe879f9
-                : 0xff8b2b;
+            : isFireblast
+              ? 0xff4500
+              : isTriHydra
+                ? 0xffb703
+                : tower.type === 'barracks'
+                  ? 0x3b82f6
+                  : tower.type === 'ice'
+                    ? 0x56d8ff
+                    : tower.type === 'mage'
+                      ? 0x60a5fa
+                      : 0xff8b2b;
       const nodeCol =
         isVolley
           ? 0xa7f3d0
           : isRapid
             ? 0xfef08a
-            : tower.type === 'ice'
-              ? 0xe0fbff
-              : tower.type === 'mage'
-                ? 0xf5d0fe
-                : 0xffe478;
-      const spokes = tower.type === 'mage' || tower.type === 'artillery' ? 8 : 6;
-      const speed = isRapid ? 1.8 : 1.15;
+            : isFireblast
+              ? 0xffd166
+              : isTriHydra
+                ? 0xfff3b0
+                : tower.type === 'barracks'
+                  ? 0xffe478
+                  : tower.type === 'ice'
+                    ? 0xe0fbff
+                    : tower.type === 'mage'
+                      ? 0xe0f2fe
+                      : 0xffe478;
+      const spokes = tower.type === 'mage' || tower.type === 'artillery' || tower.type === 'hydra' ? 8 : 6;
+      const speed = isRapid || isTriHydra ? 1.85 : 1.15;
       const runeRx = (46 + flare * 7) * popScale;
       const runeRy = runeRx * 0.62;
       const runeAlpha = 0.62 + 0.14 * Math.sin(timeSec * 3.8 + tower.id) + flare * 0.25;
@@ -344,6 +378,22 @@ export class SpriteManager {
     if (selected) {
       gg.lineStyle(3, 0xffe478, 0.95);
       gg.strokeEllipse(tower.x, tower.y + 6, 70, 42);
+      if (tower.type === 'barracks' && tower.rallyX !== undefined && tower.rallyY !== undefined) {
+        // Draw blue Kingdom Rush rally flag marker on the road!
+        const rx = tower.rallyX;
+        const ry = tower.rallyY;
+        gg.lineStyle(2.2, 0x60a5fa, 0.85);
+        gg.strokeCircle(rx, ry, 20);
+        gg.fillStyle(0x3b82f6, 0.2);
+        gg.fillCircle(rx, ry, 20);
+        this.unitHudGraphics.lineStyle(2.4, 0xf5efe0, 1);
+        this.unitHudGraphics.beginPath();
+        this.unitHudGraphics.moveTo(rx, ry + 3);
+        this.unitHudGraphics.lineTo(rx, ry - 22);
+        this.unitHudGraphics.strokePath();
+        this.unitHudGraphics.fillStyle(0x3b82f6, 1);
+        this.unitHudGraphics.fillTriangle(rx, ry - 22, rx + 15, ry - 16, rx, ry - 10);
+      }
     }
 
     // Mage Tower (Lv.1-3) rotating arcane rune circle on the ground (Lv.4 uses enhanced max aura above)
@@ -386,6 +436,16 @@ export class SpriteManager {
       gg.fillStyle(0x7be8ff, 0.14 + tower.fireAnim * 0.22);
       gg.fillEllipse(tower.x, tower.y + 7, rx * 2, ry * 2);
       gg.lineStyle(1.8 + tower.fireAnim * 1.5, 0xb8f5ff, 0.55 + tower.fireAnim * 0.35);
+      gg.strokeEllipse(tower.x, tower.y + 7, rx * 2, ry * 2);
+    } else if (tower.type === 'hydra' && tower.level < 4) {
+      // Hydra Fire Tower flickering volcanic heat halo!
+      const lv = tower.level;
+      const pulse = Math.sin(timeSec * 5.2 + tower.id) * 2.5;
+      const rx = (33 + lv * 3 + pulse + tower.fireAnim * 8) * popScale;
+      const ry = rx * 0.62;
+      gg.fillStyle(0xff5a1f, 0.14 + tower.fireAnim * 0.2);
+      gg.fillEllipse(tower.x, tower.y + 7, rx * 2, ry * 2);
+      gg.lineStyle(1.8 + tower.fireAnim * 1.4, 0xffae34, 0.55 + tower.fireAnim * 0.35);
       gg.strokeEllipse(tower.x, tower.y + 7, rx * 2, ry * 2);
     }
 
@@ -454,29 +514,70 @@ export class SpriteManager {
         }
       }
     } else if (tower.type === 'artillery' && tower.fireAnim > 0.45) {
-      // Punchy fiery Artillery muzzle blast + smoke ring!
+      // Punchy fiery Artillery / Lv.4 Siege Cannon muzzle blast + cannon smoke ring!
       const f = (tower.fireAnim - 0.45) / 0.55;
-      const mx = tower.x + Math.cos(tower.aimAngle) * 18;
-      const my = tower.y - 44 + Math.sin(tower.aimAngle) * 10;
-      ug.fillStyle(0xff7b1f, f * 0.88);
-      ug.fillCircle(mx, my, 16 * f);
+      const isCannon = tower.level === 4;
+      const mx = tower.x + (isCannon ? 24 : Math.cos(tower.aimAngle) * 18);
+      const my = tower.y - (isCannon ? 56 : 44) + (isCannon ? -6 : Math.sin(tower.aimAngle) * 10);
+      if (isCannon) {
+        ug.fillStyle(0x524c48, f * 0.52);
+        ug.fillCircle(mx + 6, my - 4, 24 * f);
+      }
+      ug.fillStyle(0xff7b1f, f * 0.9);
+      ug.fillCircle(mx, my, (isCannon ? 22 : 16) * f);
       ug.fillStyle(0xfff4a3, f);
-      ug.fillCircle(mx, my, 8 * f);
+      ug.fillCircle(mx, my, (isCannon ? 11 : 8) * f);
+    } else if (tower.type === 'hydra') {
+      if (tower.specialization === 'tri_hydra' && tower.headFireAnims) {
+        // Independent flame spit flash on each of the 3 Hydra heads!
+        const offsets = [
+          { dx: 0, dy: -54 },
+          { dx: -21, dy: -38 },
+          { dx: 21, dy: -38 },
+        ];
+        tower.headFireAnims.forEach((anim, idx) => {
+          if (anim <= 0.3) return;
+          const f = (anim - 0.3) / 0.7;
+          const off = offsets[idx % offsets.length];
+          const hx = tower.x + off.dx;
+          const hy = tower.y + off.dy;
+          ug.fillStyle(0xff5a1f, f * 0.82);
+          ug.fillCircle(hx, hy, 12 * f);
+          ug.fillStyle(0xfff3a3, f);
+          ug.fillCircle(hx, hy, 5.5 * f);
+        });
+      } else if (tower.fireAnim > 0.35) {
+        const f = (tower.fireAnim - 0.35) / 0.65;
+        const isBlast = tower.specialization === 'fireblast';
+        const hx = tower.x + Math.cos(tower.aimAngle) * 12;
+        const hy = tower.y - (isBlast ? 56 : 48) + Math.sin(tower.aimAngle) * 8;
+        ug.fillStyle(0xff4500, f * 0.85);
+        ug.fillCircle(hx, hy, (isBlast ? 22 : 14) * f);
+        ug.fillStyle(0xfff3a3, f);
+        ug.fillCircle(hx, hy, (isBlast ? 10 : 6.5) * f);
+      }
     }
 
-    const pipSpacing = 8.5;
+    const pipSpacing = tower.level >= 5 ? 7.6 : 8.5;
     const startX = tower.x - ((tower.level - 1) * pipSpacing) / 2;
     for (let i = 0; i < tower.level; i++) {
       const isLv4Pip = i === 3 && tower.specialization;
-      const pipCol = isLv4Pip
-        ? tower.specialization === 'multishot'
-          ? 0x34d399
-          : 0xf97316
-        : 0xffd24c;
+      const isLv5Pip = i === 4;
+      const pipCol = isLv5Pip
+        ? 0x60a5fa
+        : isLv4Pip
+          ? tower.specialization === 'multishot'
+            ? 0x34d399
+            : tower.specialization === 'rapid'
+              ? 0xf97316
+              : tower.specialization === 'fireblast'
+                ? 0xff4500
+                : 0xffb703
+          : 0xffd24c;
       ug.fillStyle(0x21190e, 1);
-      ug.fillCircle(startX + i * pipSpacing, tower.y + 16, isLv4Pip ? 4.8 : 4.2);
+      ug.fillCircle(startX + i * pipSpacing, tower.y + 16, isLv4Pip || isLv5Pip ? 4.8 : 4.2);
       ug.fillStyle(pipCol, 1);
-      ug.fillCircle(startX + i * pipSpacing, tower.y + 16, isLv4Pip ? 3.2 : 2.8);
+      ug.fillCircle(startX + i * pipSpacing, tower.y + 16, isLv4Pip || isLv5Pip ? 3.2 : 2.8);
     }
   }
 
@@ -489,9 +590,10 @@ export class SpriteManager {
 
     const lunge = s.attackAnim > 0 ? Math.sin((s.attackAnim / 0.18) * Math.PI) * 6 * s.facing : 0;
     const tilt = s.attackAnim > 0 ? s.facing * 0.2 * (s.attackAnim / 0.18) : 0;
+    const soldierScale = s.isTemporary ? 0.39 : 0.38 + (s.level - 1) * 0.018;
 
     spr.setPosition(s.x + lunge, s.y + 7);
-    spr.setScale(0.39);
+    spr.setScale(soldierScale);
     spr.setFlipX(s.facing < 0);
     spr.setRotation(tilt);
     spr.setDepth(10 + s.y * 0.01);
@@ -500,17 +602,28 @@ export class SpriteManager {
       spr.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
     } else if (s.isTemporary) {
       spr.setTint(0xffe799).setTintMode(Phaser.TintModes.MULTIPLY);
+    } else if (s.level >= 5) {
+      spr.setTint(0xfff4c2).setTintMode(Phaser.TintModes.MULTIPLY);
+    } else if (s.level >= 4) {
+      spr.setTint(0xdbeafe).setTintMode(Phaser.TintModes.MULTIPLY);
     } else {
       spr.clearTint();
     }
 
     const gg = this.groundFxGraphics;
     gg.fillStyle(0x1b2b18, 0.45);
-    gg.fillEllipse(s.x, s.y + 7, 22, 9);
+    gg.fillEllipse(s.x, s.y + 7, 22 + (s.level - 1) * 1.5, 9 + (s.level - 1) * 0.5);
+
+    if (!s.isTemporary && s.level >= 3) {
+      // Visual armor/rank ring under upgraded Barracks infantry!
+      const rankCol = s.level >= 5 ? 0xffd24c : s.level >= 4 ? 0x60a5fa : 0x93c5fd;
+      gg.lineStyle(s.level >= 5 ? 2.1 : 1.5, rankCol, s.level >= 5 ? 0.85 : 0.62);
+      gg.strokeEllipse(s.x, s.y + 7, 26 + (s.level - 3) * 3, 12 + (s.level - 3) * 1.2);
+    }
 
     if (inspired) {
       gg.lineStyle(1.8, 0xffe066, 0.65);
-      gg.strokeEllipse(s.x, s.y + 7, 28, 13);
+      gg.strokeEllipse(s.x, s.y + 7, 30, 14);
     }
 
     if (s.isTemporary && s.remainingLifetime !== null && s.maxLifetime) {
@@ -623,10 +736,21 @@ export class SpriteManager {
     }
 
     this.drawHealthBar(h.x, h.y - 56, 38, 5, h.hp / h.maxHp, 0x52f282);
-    for (let i = 0; i < h.level; i++) {
-      const px = h.x - ((h.level - 1) * 6) / 2 + i * 6;
-      this.unitHudGraphics.fillStyle(0xffd24c, 1);
-      this.unitHudGraphics.fillCircle(px, h.y - 62, 2.3);
+    const displayPips = Math.min(5, h.level);
+    for (let i = 0; i < displayPips; i++) {
+      const px = h.x - ((displayPips - 1) * 6) / 2 + i * 6;
+      const isOvercharged = h.level > 5;
+      this.unitHudGraphics.fillStyle(isOvercharged ? 0xff7b29 : 0xffd24c, 1);
+      this.unitHudGraphics.fillCircle(px, h.y - 62, isOvercharged ? 2.7 : 2.3);
+    }
+    if (h.level > 5) {
+      // Extra prestige pips above for continuous leveling beyond Lv.5!
+      const extraPips = Math.min(5, h.level - 5);
+      for (let i = 0; i < extraPips; i++) {
+        const px = h.x - ((extraPips - 1) * 6) / 2 + i * 6;
+        this.unitHudGraphics.fillStyle(0xfff08a, 1);
+        this.unitHudGraphics.fillCircle(px, h.y - 67.5, 2.3);
+      }
     }
   }
 
@@ -696,6 +820,10 @@ export class SpriteManager {
     const enraged = e.enrageSpeedMult > 1 && e.hp < e.maxHp * 0.5;
     if (e.hurtFlash > 0) {
       spr.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+    } else if (e.freezeTimer > 0) {
+      spr.setTint(0xb8f4ff).setTintMode(Phaser.TintModes.MULTIPLY);
+    } else if (e.stunTimer > 0) {
+      spr.setTint(0xfff0a3).setTintMode(Phaser.TintModes.MULTIPLY);
     } else if (e.slowTimer > 0) {
       spr.setTint(0x88e8ff).setTintMode(Phaser.TintModes.MULTIPLY);
     } else if (enraged) {
@@ -745,13 +873,43 @@ export class SpriteManager {
       gg.strokeEllipse(e.x, e.y + 8, e.radius * 2.8, e.radius * 1.3);
     }
 
-    if (e.slowTimer > 0) {
+    if (e.freezeTimer > 0) {
+      // Encased in a translucent crystalline ice block (1.5s Frost Nova freeze)!
+      const iceW = e.radius * 2.15;
+      const iceH = e.radius * 2.3;
+      const cy = e.y - flyLift - iceH * 0.35;
+      gg.fillStyle(0x7be8ff, 0.36);
+      gg.fillEllipse(e.x, e.y + 7, e.radius * 2.6, e.radius * 1.25);
+      this.unitHudGraphics.fillStyle(0x6be8ff, 0.32);
+      this.unitHudGraphics.fillRoundedRect(e.x - iceW * 0.5, cy - iceH * 0.45, iceW, iceH, 5);
+      this.unitHudGraphics.lineStyle(2.2, 0xe0fbff, 0.92);
+      this.unitHudGraphics.strokeRoundedRect(e.x - iceW * 0.5, cy - iceH * 0.45, iceW, iceH, 5);
+      // Diagonal ice specular reflection glint
+      this.unitHudGraphics.lineStyle(1.6, 0xffffff, 0.85);
+      this.unitHudGraphics.beginPath();
+      this.unitHudGraphics.moveTo(e.x - iceW * 0.32, cy - iceH * 0.25);
+      this.unitHudGraphics.lineTo(e.x + iceW * 0.12, cy + iceH * 0.18);
+      this.unitHudGraphics.strokePath();
+    } else if (e.slowTimer > 0) {
       gg.lineStyle(1.8, 0x8beeff, 0.78);
       gg.strokeEllipse(e.x, e.y + 7, e.radius * 2.4, e.radius * 1.1);
       const a = timeSec * 4 + e.id;
       this.unitHudGraphics.fillStyle(0xdbf8ff, 0.9);
       this.unitHudGraphics.fillCircle(e.x + Math.cos(a) * (e.radius + 4), e.y - 14 - flyLift + Math.sin(a) * 6, 2.2);
       this.unitHudGraphics.fillCircle(e.x - Math.cos(a) * (e.radius + 4), e.y - 8 - flyLift - Math.sin(a) * 5, 1.8);
+    }
+
+    if (e.stunTimer > 0) {
+      // Crackling electric stun halo & dizzy golden-cyan sparks!
+      const sy = e.y - e.radius * 2.1 - flyLift - 8;
+      const a = timeSec * 10 + e.id;
+      this.unitHudGraphics.lineStyle(2, 0xffe46b, 0.92);
+      this.unitHudGraphics.strokeEllipse(e.x, sy, e.radius * 1.5, 7);
+      for (let k = 0; k < 3; k++) {
+        const ang = a + (k * Math.PI * 2) / 3;
+        this.unitHudGraphics.fillStyle(k % 2 === 0 ? 0xfff3a3 : 0x7dd3fc, 1);
+        this.unitHudGraphics.fillCircle(e.x + Math.cos(ang) * (e.radius * 0.75), sy + Math.sin(ang) * 3.5, 2.4);
+      }
     }
 
     if (e.hp < e.maxHp || e.isBoss || e.type === 'dragon') {

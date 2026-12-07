@@ -403,8 +403,8 @@ function drawRoadDetails(
   pal: BiomePalette,
   rand: () => number,
 ): void {
-  // Smooth dual wheel ruts
-  for (const side of [-8, 8]) {
+  // Smooth dual wheel ruts scaled for wider battlefield lanes
+  for (const side of [-13, 13]) {
     ctx.beginPath();
     for (let d = 18; d < lane.totalLength - 18; d += 12) {
       const pt = samplePath(lane, d);
