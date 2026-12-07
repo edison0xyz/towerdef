@@ -16,6 +16,9 @@ type SfxKey =
   | 'icicle'
   | 'lightning'
   | 'crit'
+  | 'savage'
+  | 'polearm'
+  | 'javelin'
   | 'hero_cleave'
   | 'hero_level'
   | 'victory'
@@ -511,6 +514,89 @@ export class SoundEngine {
     gain.connect(this.sfxBus);
     osc.start(now);
     osc.stop(now + 0.12);
+  }
+
+  public playSavageBlowSlash(hitIndex = 0): void {
+    // Rapid MapleStory Bandit Savage Blow metallic shing-shing-shing rising flurry!
+    if (!this.canTrigger('savage', 28)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const stepPitch = 1 + hitIndex * 0.085 + (Math.random() - 0.5) * 0.03;
+
+    // Sharp metallic blade slice noise burst
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(3400 * stepPitch, now);
+    bp.frequency.exponentialRampToValueAtTime(1600 * stepPitch, now + 0.065);
+    bp.Q.value = 4.2;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.22, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    src.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + 0.08);
+
+    // Bright crisp dagger ring
+    const osc = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(980 * stepPitch, now);
+    osc.frequency.exponentialRampToValueAtTime(1720 * stepPitch, now + 0.055);
+    oGain.gain.setValueAtTime(0.14, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    osc.connect(oGain);
+    oGain.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.075);
+  }
+
+  public playPolearmSweep(): void {
+    if (!this.canTrigger('polearm', 90)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const p = this.pitchJitter(0.06);
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(620 * p, now);
+    bp.frequency.exponentialRampToValueAtTime(1450 * p, now + 0.14);
+    bp.Q.value = 2.0;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.28, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + 0.19);
+  }
+
+  public playJavelinThrow(): void {
+    if (!this.canTrigger('javelin', 55)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus) return;
+    const now = ctx.currentTime;
+    const p = this.pitchJitter(0.08);
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(760 * p, now);
+    osc.frequency.exponentialRampToValueAtTime(340 * p, now + 0.085);
+    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    osc.connect(gain);
+    gain.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.1);
   }
 
   public playHeroCleave(): void {

@@ -5,6 +5,7 @@ export interface Vec2 {
 
 export type TowerType = 'archer' | 'ice' | 'mage' | 'artillery';
 export type ArcherSpecialization = 'multishot' | 'rapid';
+export type HeroWeaponSpec = 'dual_swords' | 'polearm';
 export type EnemyType = 'goblin' | 'orc' | 'bat' | 'shaman' | 'knight' | 'troll' | 'yeti' | 'golem';
 export type DamageType = 'physical' | 'magic' | 'explosive' | 'frost';
 export type TargetingMode = 'first' | 'strongest' | 'closest';
@@ -43,6 +44,7 @@ export interface TowerLevelStats {
   chainFalloff?: number;
   burnDps?: number;
   burnDuration?: number;
+  canHitFlying?: boolean;
 }
 
 export interface TowerSpecializationDef {
@@ -174,8 +176,15 @@ export interface HeroEntity {
   hurtFlash: number;
   attackAnim: number;
   cleaveAnim: number;
+  sweepAnim: number;
   walkPhase: number;
   regenDelay: number;
+  weaponSpec?: HeroWeaponSpec;
+  savageBlowTargetId: number | null;
+  savageBlowRemaining: number;
+  savageBlowTimer: number;
+  savageBlowHitIndex: number;
+  airAttackCooldown: number;
 }
 
 export interface SoldierEntity {
@@ -237,7 +246,7 @@ export interface EnemyEntity {
 
 export interface ProjectileEntity {
   id: number;
-  kind: 'arrow' | 'magic' | 'shell' | 'icicle';
+  kind: 'arrow' | 'magic' | 'shell' | 'icicle' | 'javelin';
   variant?: 'normal' | 'volley' | 'rapid' | 'lv4';
   fromX: number;
   fromY: number;
@@ -298,11 +307,20 @@ export type GameEvent =
   | { type: 'tower_built'; towerId: number; towerType: TowerType; x: number; y: number }
   | { type: 'tower_upgraded'; towerId: number; towerType: TowerType; level: number; x: number; y: number }
   | { type: 'tower_sold'; x: number; y: number; refund: number }
-  | { type: 'projectile_fired'; kind: 'arrow' | 'magic' | 'shell' | 'icicle'; x: number; y: number }
+  | { type: 'projectile_fired'; kind: 'arrow' | 'magic' | 'shell' | 'icicle' | 'javelin'; x: number; y: number }
   | { type: 'chain_lightning'; points: Vec2[]; level: number }
   | { type: 'frost_nova'; x: number; y: number; radius: number; level: number }
   | { type: 'enemy_healed'; x: number; y: number; radius: number; amount: number }
-  | { type: 'damage_dealt'; x: number; y: number; amount: number; damageType: DamageType; resisted: boolean; isCrit: boolean }
+  | {
+      type: 'damage_dealt';
+      x: number;
+      y: number;
+      amount: number;
+      damageType: DamageType;
+      resisted: boolean;
+      isCrit: boolean;
+      stackIndex?: number;
+    }
   | { type: 'melee_clash'; x: number; y: number; heavy?: boolean }
   | { type: 'explosion'; x: number; y: number; radius: number; isMeteor: boolean }
   | { type: 'enemy_killed'; x: number; y: number; enemyType: EnemyType; bounty: number }
@@ -311,6 +329,9 @@ export type GameEvent =
   | { type: 'soldier_died'; x: number; y: number }
   | { type: 'hero_moved'; x: number; y: number }
   | { type: 'hero_cleave'; x: number; y: number; radius: number }
+  | { type: 'hero_savage_slash'; x: number; y: number; hitIndex: number }
+  | { type: 'hero_polearm_sweep'; x: number; y: number; facing: number; radius: number }
+  | { type: 'hero_weapon_chosen'; weapon: HeroWeaponSpec; x: number; y: number }
   | { type: 'hero_leveled_up'; level: number; x: number; y: number }
   | { type: 'hero_died'; x: number; y: number }
   | { type: 'hero_respawned'; x: number; y: number }

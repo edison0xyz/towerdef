@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   buildTower,
   callNextWave,
+  canChooseHeroWeapon,
   canSpecializeTower,
   castMeteorStrike,
   castReinforcements,
+  chooseHeroWeapon,
   commandHeroMove,
   computeDamageAfterArmor,
   createGameState,
@@ -567,4 +569,116 @@ test('Stage-specific waves have distinct titles and unique biome bosses per map'
   assert.notEqual(frostpeakW8.title, calderaW8.title);
   assert.ok(ENEMY_DEFS.yeti.isBoss && (ENEMY_DEFS.yeti.slowResist ?? 0) >= 0.75);
   assert.ok(ENEMY_DEFS.golem.isBoss && ENEMY_DEFS.golem.armor >= 0.5);
+});
+
+test('Sir Gerald Lv3 unlocks Dual Swords (5-hit stacked Savage Blow) or Polearm (3-target sweep)', () => {
+  setSimulationRng(() => 0.9);
+  try {
+    // 1. Dual Swords Savage Blow
+    const s1 = createGameState('highlands', 'normal');
+    assert.equal(canChooseHeroWeapon(s1.hero), false);
+    assert.equal(chooseHeroWeapon(s1, 'dual_swords'), false, 'Cannot choose weapon before Lv3');
+
+    s1.hero.level = 3;
+    assert.equal(canChooseHeroWeapon(s1.hero), true);
+    assert.equal(chooseHeroWeapon(s1, 'dual_swords'), true);
+    assert.equal(s1.hero.weaponSpec, 'dual_swords');
+    assert.equal(chooseHeroWeapon(s1, 'polearm'), false, 'Cannot re-choose weapon after picking');
+
+    const lane = getMapLanes('highlands')[0];
+    const pt = lane.waypoints[25];
+    const near = closestPointOnPath(lane, pt.x, pt.y);
+    s1.hero.x = pt.x;
+    s1.hero.y = pt.y;
+    s1.hero.rallyX = pt.x;
+    s1.hero.rallyY = pt.y;
+    s1.hero.cleaveCooldown = 99;
+    s1.hero.attackCooldown = 0;
+
+    const troll = spawnEnemy(s1, 'troll');
+    troll.pathDistance = near.distance;
+    troll.x = pt.x + 16;
+    troll.y = pt.y;
+
+    drainEvents(s1);
+    const allEvents = [];
+    for (let i = 0; i < 12; i++) {
+      stepSimulation(s1, 0.04);
+      allEvents.push(...drainEvents(s1));
+    }
+    const savageSlashes = allEvents.filter((ev) => ev.type === 'hero_savage_slash');
+    const stackedDmgs = allEvents.filter((ev) => ev.type === 'damage_dealt' && ev.stackIndex !== undefined);
+    assert.equal(savageSlashes.length, 5, 'Dual Swords should deliver a 5-hit Savage Blow flurry');
+    assert.deepEqual(
+      stackedDmgs.map((ev) => (ev.type === 'damage_dealt' ? ev.stackIndex : -1)),
+      [0, 1, 2, 3, 4],
+      'Savage Blow damage numbers should stack with indices 0..4',
+    );
+
+    // 2. Polearm 3-target sweep
+    const s2 = createGameState('highlands', 'normal');
+    s2.hero.level = 3;
+    assert.equal(chooseHeroWeapon(s2, 'polearm'), true);
+    s2.hero.x = pt.x;
+    s2.hero.y = pt.y;
+    s2.hero.rallyX = pt.x;
+    s2.hero.rallyY = pt.y;
+    s2.hero.cleaveCooldown = 99;
+    s2.hero.attackCooldown = 0;
+
+    const orcs = Array.from({ length: 4 }, (_, i) => {
+      const o = spawnEnemy(s2, 'orc');
+      o.pathDistance = near.distance + i * 8;
+      o.x = pt.x + 12 + i * 6;
+      o.y = pt.y;
+      return o;
+    });
+
+    drainEvents(s2);
+    stepSimulation(s2, 0.04);
+    const poleEvents = drainEvents(s2);
+    assert.ok(poleEvents.some((ev) => ev.type === 'hero_polearm_sweep'));
+    const damagedCount = orcs.filter((o) => o.hp < o.maxHp).length;
+    assert.equal(damagedCount, 3, 'Polearm sweep should hit up to 3 enemies at once');
+  } finally {
+    setSimulationRng(() => Math.random());
+  }
+});
+
+test('Anti-air balance: Lv4 Artillery, Hero Javelin, and Reinforcement Spears can attack flying Bats', () => {
+  const state = createGameState('highlands', 'normal');
+  state.gold = 3000;
+  const lane = getMapLanes('highlands')[0];
+  const plot = getMapDef('highlands').plots[0];
+  const near = closestPointOnPath(lane, plot.x, plot.y);
+
+  // 1. Lv4 Colossus Mortar fires Flak Shells at flying bats
+  const art = buildTower(state, plot.id, 'artillery')!;
+  upgradeTower(state, art.id);
+  upgradeTower(state, art.id);
+  upgradeTower(state, art.id);
+  assert.equal(art.level, 4);
+
+  const bat = spawnEnemy(state, 'bat');
+  bat.pathDistance = near.distance;
+  bat.x = near.x;
+  bat.y = near.y;
+
+  // Put Hero and Reinforcements nearby as well
+  state.hero.x = near.x - 40;
+  state.hero.y = near.y;
+  state.hero.rallyX = near.x - 40;
+  state.hero.rallyY = near.y;
+  state.hero.airAttackCooldown = 0;
+  assert.equal(castReinforcements(state, near.x + 30, near.y), true);
+
+  art.cooldown = 0;
+  stepSimulation(state, 0.02);
+
+  assert.ok(
+    state.projectiles.some((p) => p.kind === 'shell'),
+    'Lv4 Artillery should fire Flak Shells at flying Bat Riders',
+  );
+  const javelins = state.projectiles.filter((p) => p.kind === 'javelin');
+  assert.ok(javelins.length >= 2, 'Hero and Reinforcement Soldiers should throw anti-air javelins at flying Bats');
 });

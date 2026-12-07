@@ -7,6 +7,7 @@ import {
   GAME_HEIGHT,
   GAME_WIDTH,
   getMapWaves,
+  HERO_AIR_RANGE,
   HERO_AURA_DAMAGE_MULT,
   HERO_AURA_RADIUS,
   HERO_CLEAVE_COOLDOWN,
@@ -20,9 +21,16 @@ import {
   METEOR_FALL_DURATION,
   METEOR_RADIUS,
   NEXT_WAVE_COUNTDOWN_SECONDS,
+  POLEARM_DAMAGE_MULT,
+  POLEARM_MAX_TARGETS,
+  POLEARM_SWEEP_RADIUS,
   REINFORCEMENTS_COOLDOWN,
   REINFORCEMENTS_DURATION,
+  SAVAGE_BLOW_DAMAGE_MULT,
+  SAVAGE_BLOW_HITS,
+  SAVAGE_BLOW_INTERVAL,
   SELL_REFUND_RATE,
+  SOLDIER_AIR_RANGE,
   TOWER_DEFS,
 } from './config.ts';
 import { getMapDef, getMapLanes } from './maps.ts';
@@ -35,6 +43,7 @@ import type {
   EnemyType,
   GameState,
   HeroEntity,
+  HeroWeaponSpec,
   MapId,
   SoldierEntity,
   TargetingMode,
@@ -99,9 +108,28 @@ function createInitialHero(id: number, spawn: Vec2): HeroEntity {
     hurtFlash: 0,
     attackAnim: 0,
     cleaveAnim: 0,
+    sweepAnim: 0,
     walkPhase: 0,
     regenDelay: 0,
+    savageBlowTargetId: null,
+    savageBlowRemaining: 0,
+    savageBlowTimer: 0,
+    savageBlowHitIndex: 0,
+    airAttackCooldown: 0,
   };
+}
+
+export function canChooseHeroWeapon(hero: HeroEntity): boolean {
+  return hero.level >= 3 && !hero.weaponSpec;
+}
+
+export function chooseHeroWeapon(state: GameState, weapon: HeroWeaponSpec): boolean {
+  if (state.status !== 'playing') return false;
+  const h = state.hero;
+  if (!canChooseHeroWeapon(h)) return false;
+  h.weaponSpec = weapon;
+  state.events.push({ type: 'hero_weapon_chosen', weapon, x: h.x, y: h.y });
+  return true;
 }
 
 export function createGameState(mapId: MapId = 'highlands', difficulty: DifficultyId = 'normal'): GameState {
@@ -572,6 +600,7 @@ function damageEnemy(
   rawDamage: number,
   damageType: DamageType,
   allowCrit = true,
+  stackIndex?: number,
 ): void {
   if (enemy.hp <= 0) return;
   const { damage: postArmor, resisted } = computeDamageAfterArmor(rawDamage, damageType, enemy.armor);
@@ -586,6 +615,7 @@ function damageEnemy(
     damageType,
     resisted,
     isCrit,
+    stackIndex,
   });
 
   if (enemy.hp <= 0) {
@@ -908,13 +938,14 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
 
     const maxTargets = stats.multiTargetCount ?? 1;
+    const towerCanHitFlying = stats.canHitFlying ?? def.canHitFlying;
     const targets = selectTowerTargets(
       state.enemies,
       tower.x,
       tower.y,
       stats.range,
       tower.targeting,
-      def.canHitFlying,
+      towerCanHitFlying,
       maxTargets,
       lanes,
     );
@@ -1003,11 +1034,13 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         state.projectiles.splice(i, 1);
         state.events.push({ type: 'explosion', x: p.targetX, y: p.targetY, radius: p.splashRadius, isMeteor: false });
         for (const enemy of state.enemies) {
-          if (enemy.hp <= 0 || enemy.flying) continue; // Artillery hits ground enemies only!
+          if (enemy.hp <= 0) continue;
           const d = Math.hypot(enemy.x - p.targetX, enemy.y - p.targetY);
           if (d <= p.splashRadius + enemy.radius) {
             const falloff = d <= p.splashRadius * 0.5 ? 1 : 0.7;
-            damageEnemy(state, enemy, p.damage * falloff, p.damageType);
+            // Lv.4 Colossus Mortar Flak Shells deal full blast damage to flying mobs; Lv.1-3 flak clips air for 60%
+            const airMult = enemy.flying ? (p.variant === 'lv4' ? 1.0 : 0.6) : 1.0;
+            damageEnemy(state, enemy, p.damage * falloff * airMult, p.damageType);
           }
         }
         if (p.burnDps && p.burnDuration) {
@@ -1138,6 +1171,41 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         const move = Math.min(dist, SOLDIER_MOVE_SPEED * dt);
         s.x += (dx / dist) * move;
         s.y += (dy / dist) * move;
+      } else if (s.attackCooldown <= 0) {
+        // Unengaged Reinforcement soldiers hurl spears at nearby flying enemies!
+        const flyer = state.enemies.find(
+          (e) => e.hp > 0 && e.flying && Math.hypot(e.x - s.x, e.y - s.y) <= SOLDIER_AIR_RANGE,
+        );
+        if (flyer) {
+          s.attackCooldown = 1 / s.attackRate;
+          s.attackAnim = 0.18;
+          s.facing = flyer.x >= s.x ? 1 : -1;
+          const boostedDmg = isSoldierInspiredByHero(state, s) ? s.damage * HERO_AURA_DAMAGE_MULT : s.damage;
+          const speed = 520;
+          const d = Math.hypot(flyer.x - s.x, flyer.y - 26 - (s.y - 12));
+          state.projectiles.push({
+            id: state.nextEntityId++,
+            kind: 'javelin',
+            variant: 'normal',
+            fromX: s.x,
+            fromY: s.y - 12,
+            x: s.x,
+            y: s.y - 12,
+            targetX: flyer.x,
+            targetY: flyer.y - 26,
+            targetEnemyId: flyer.id,
+            damage: boostedDmg,
+            damageType: 'physical',
+            splashRadius: 0,
+            speed,
+            progress: 0,
+            flightDuration: Math.max(0.12, d / speed),
+            elapsed: 0,
+            arcHeight: 0,
+            angle: Math.atan2(flyer.y - 26 - (s.y - 12), flyer.x - s.x),
+          });
+          state.events.push({ type: 'projectile_fired', kind: 'javelin', x: s.x, y: s.y - 12 });
+        }
       }
       s.regenDelay = Math.max(0, s.regenDelay - dt);
       if (s.regenDelay <= 0 && s.hp < s.maxHp) {
@@ -1307,6 +1375,8 @@ function stepHero(state: GameState, dt: number): void {
       h.rallyX = mapDef.heroSpawn.x;
       h.rallyY = mapDef.heroSpawn.y;
       h.engagedEnemyId = null;
+      h.savageBlowRemaining = 0;
+      h.savageBlowTargetId = null;
       state.events.push({ type: 'hero_respawned', x: h.x, y: h.y });
     }
     return;
@@ -1315,8 +1385,46 @@ function stepHero(state: GameState, dt: number): void {
   h.hurtFlash = Math.max(0, h.hurtFlash - dt);
   h.attackAnim = Math.max(0, h.attackAnim - dt);
   h.cleaveAnim = Math.max(0, h.cleaveAnim - dt);
+  h.sweepAnim = Math.max(0, h.sweepAnim - dt);
   h.attackCooldown = Math.max(0, h.attackCooldown - dt);
   h.cleaveCooldown = Math.max(0, h.cleaveCooldown - dt);
+  h.airAttackCooldown = Math.max(0, h.airAttackCooldown - dt);
+
+  // Process ongoing Dual-Sword Savage Blow multi-hit flurry!
+  if (h.savageBlowRemaining > 0) {
+    h.savageBlowTimer -= dt;
+    while (h.savageBlowRemaining > 0 && h.savageBlowTimer <= 0) {
+      let target =
+        h.savageBlowTargetId !== null
+          ? state.enemies.find((e) => e.id === h.savageBlowTargetId && e.hp > 0)
+          : undefined;
+      if (!target) {
+        // Carry remaining flurry hits onto the closest adjacent enemy within melee reach!
+        target = state.enemies.find(
+          (e) => e.hp > 0 && !e.flying && Math.hypot(e.x - h.x, e.y - h.y) <= e.radius + MELEE_ENGAGE_DISTANCE + 24,
+        );
+        h.savageBlowTargetId = target ? target.id : null;
+      }
+      if (!target) {
+        h.savageBlowRemaining = 0;
+        break;
+      }
+      h.attackAnim = 0.14;
+      h.facing = target.x >= h.x ? 1 : -1;
+      const hitIdx = h.savageBlowHitIndex;
+      const wasAlive = target.hp > 0;
+      damageEnemy(state, target, h.damage * SAVAGE_BLOW_DAMAGE_MULT, 'physical', true, hitIdx);
+      state.events.push({ type: 'hero_savage_slash', x: target.x, y: target.y - 6, hitIndex: hitIdx });
+      if (wasAlive && target.hp <= 0) {
+        awardHeroXp(state, target.bounty * 3 + 8);
+      } else if (hitIdx === 0) {
+        awardHeroXp(state, 9);
+      }
+      h.savageBlowHitIndex += 1;
+      h.savageBlowRemaining -= 1;
+      h.savageBlowTimer += SAVAGE_BLOW_INTERVAL;
+    }
+  }
 
   const distToRally = Math.hypot(h.rallyX - h.x, h.rallyY - h.y);
   if (distToRally > 32 && h.engagedEnemyId === null) {
@@ -1386,7 +1494,7 @@ function stepHero(state: GameState, dt: number): void {
         state.events.push({ type: 'hero_cleave', x: h.x, y: h.y, radius: h.cleaveRadius });
         let hits = 0;
         for (const other of state.enemies) {
-          if (other.hp <= 0 || other.flying) continue;
+          if (other.hp <= 0) continue; // Radiant Cleave shockwave also clips flying enemies!
           if (Math.hypot(other.x - h.x, other.y - h.y) <= h.cleaveRadius + other.radius) {
             const wasAlive = other.hp > 0;
             damageEnemy(state, other, h.cleaveDamage, 'magic');
@@ -1395,13 +1503,58 @@ function stepHero(state: GameState, dt: number): void {
           }
         }
         awardHeroXp(state, 12 + hits * 8);
-      } else if (h.attackCooldown <= 0) {
-        h.attackCooldown = 1 / h.attackRate;
-        h.attackAnim = 0.22;
-        const wasAlive = enemy.hp > 0;
-        damageEnemy(state, enemy, h.damage, 'physical');
-        awardHeroXp(state, wasAlive && enemy.hp <= 0 ? enemy.bounty * 3 + 10 : 8);
-        state.events.push({ type: 'melee_clash', x: (h.x + enemy.x) * 0.5, y: (h.y + enemy.y) * 0.5 });
+      } else if (h.attackCooldown <= 0 && h.savageBlowRemaining === 0) {
+        if (h.weaponSpec === 'dual_swords') {
+          // MapleStory Bandit Savage Blow: rapid 5-hit flurry with vertically stacked damage!
+          h.attackCooldown = 0.88;
+          h.attackAnim = 0.16;
+          h.savageBlowTargetId = enemy.id;
+          h.savageBlowRemaining = SAVAGE_BLOW_HITS;
+          h.savageBlowHitIndex = 0;
+          h.savageBlowTimer = 0;
+        } else if (h.weaponSpec === 'polearm') {
+          // Polearm Halberd Sweep: hits up to 3 enemies (including overhead flying foes!)
+          h.attackCooldown = 1 / h.attackRate;
+          h.attackAnim = 0.24;
+          h.sweepAnim = 0.28;
+          state.events.push({
+            type: 'hero_polearm_sweep',
+            x: h.x,
+            y: h.y,
+            facing: h.facing,
+            radius: POLEARM_SWEEP_RADIUS,
+          });
+          const sweepTargets: EnemyEntity[] = [enemy];
+          const others = state.enemies
+            .filter(
+              (other) =>
+                other.hp > 0 &&
+                other.id !== enemy.id &&
+                Math.hypot(other.x - h.x, other.y - h.y) <= POLEARM_SWEEP_RADIUS + other.radius,
+            )
+            .sort((a, b) => Math.hypot(a.x - h.x, a.y - h.y) - Math.hypot(b.x - h.x, b.y - h.y));
+          for (const extra of others.slice(0, POLEARM_MAX_TARGETS - 1)) {
+            sweepTargets.push(extra);
+          }
+          let kills = 0;
+          for (const t of sweepTargets) {
+            const wasAlive = t.hp > 0;
+            damageEnemy(state, t, h.damage * POLEARM_DAMAGE_MULT, 'physical');
+            if (wasAlive && t.hp <= 0) {
+              kills += 1;
+              awardHeroXp(state, t.bounty * 3 + 8);
+            }
+          }
+          if (kills === 0) awardHeroXp(state, 8 + sweepTargets.length * 3);
+          state.events.push({ type: 'melee_clash', x: (h.x + enemy.x) * 0.5, y: (h.y + enemy.y) * 0.5 });
+        } else {
+          h.attackCooldown = 1 / h.attackRate;
+          h.attackAnim = 0.22;
+          const wasAlive = enemy.hp > 0;
+          damageEnemy(state, enemy, h.damage, 'physical');
+          awardHeroXp(state, wasAlive && enemy.hp <= 0 ? enemy.bounty * 3 + 10 : 8);
+          state.events.push({ type: 'melee_clash', x: (h.x + enemy.x) * 0.5, y: (h.y + enemy.y) * 0.5 });
+        }
       }
     }
   } else {
@@ -1413,6 +1566,42 @@ function stepHero(state: GameState, dt: number): void {
       h.y += (dy / distToRally) * move;
       h.facing = dx >= 0 ? 1 : -1;
       h.walkPhase += dt * 10;
+    } else if (h.airAttackCooldown <= 0) {
+      // Unengaged Sir Gerald hurls Holy Javelins (or swift dual-blades) at nearby flying enemies!
+      const flyer = state.enemies
+        .filter((e) => e.hp > 0 && e.flying && Math.hypot(e.x - h.x, e.y - h.y) <= HERO_AIR_RANGE)
+        .sort((a, b) => b.pathDistance - a.pathDistance)[0];
+      if (flyer) {
+        const isDual = h.weaponSpec === 'dual_swords';
+        h.airAttackCooldown = isDual ? 0.55 : 0.95;
+        h.attackAnim = 0.18;
+        h.facing = flyer.x >= h.x ? 1 : -1;
+        const speed = isDual ? 660 : 580;
+        const d = Math.hypot(flyer.x - h.x, flyer.y - 26 - (h.y - 22));
+        state.projectiles.push({
+          id: state.nextEntityId++,
+          kind: 'javelin',
+          variant: isDual ? 'rapid' : 'lv4',
+          fromX: h.x,
+          fromY: h.y - 22,
+          x: h.x,
+          y: h.y - 22,
+          targetX: flyer.x,
+          targetY: flyer.y - 26,
+          targetEnemyId: flyer.id,
+          damage: isDual ? Math.round(h.damage * 0.85) : Math.round(h.damage * 1.15),
+          damageType: 'physical',
+          splashRadius: 0,
+          speed,
+          progress: 0,
+          flightDuration: Math.max(0.12, d / speed),
+          elapsed: 0,
+          arcHeight: 0,
+          angle: Math.atan2(flyer.y - 26 - (h.y - 22), flyer.x - h.x),
+        });
+        awardHeroXp(state, 5);
+        state.events.push({ type: 'projectile_fired', kind: 'javelin', x: h.x, y: h.y - 22 });
+      }
     }
     h.regenDelay = Math.max(0, h.regenDelay - dt);
     if (h.regenDelay <= 0 && h.hp < h.maxHp) {

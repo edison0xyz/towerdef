@@ -4,6 +4,7 @@ import type {
   DifficultyId,
   EnemyDefinition,
   EnemyType,
+  HeroWeaponSpec,
   MapId,
   TowerDefinition,
   TowerSpecializationDef,
@@ -35,12 +36,42 @@ export const HERO_CLEAVE_RADIUS = 68;
 export const HERO_RESPAWN_SECONDS = 15;
 
 export const HERO_LEVEL_STATS = [
-  { maxHp: 300, damage: 18, armor: 0.3, cleaveDamage: 44, xpToNext: 130 },
-  { maxHp: 375, damage: 24, armor: 0.36, cleaveDamage: 60, xpToNext: 240 },
-  { maxHp: 460, damage: 31, armor: 0.42, cleaveDamage: 78, xpToNext: 380 },
-  { maxHp: 560, damage: 39, armor: 0.48, cleaveDamage: 98, xpToNext: 560 },
+  { maxHp: 300, damage: 18, armor: 0.3, cleaveDamage: 44, xpToNext: 110 },
+  { maxHp: 375, damage: 24, armor: 0.36, cleaveDamage: 60, xpToNext: 210 },
+  { maxHp: 460, damage: 31, armor: 0.42, cleaveDamage: 78, xpToNext: 360 },
+  { maxHp: 560, damage: 39, armor: 0.48, cleaveDamage: 98, xpToNext: 540 },
   { maxHp: 680, damage: 48, armor: 0.54, cleaveDamage: 122, xpToNext: 0 },
 ] as const;
+
+export const HERO_WEAPON_DEFS: Record<
+  HeroWeaponSpec,
+  { id: HeroWeaponSpec; name: string; shortName: string; description: string; accentColor: number }
+> = {
+  dual_swords: {
+    id: 'dual_swords',
+    name: 'Dual Swords',
+    shortName: 'Dual Swords',
+    description: 'Savage Blow: rapid 5-hit flurry with stacked damage & swift anti-air blades',
+    accentColor: 0xf43f5e,
+  },
+  polearm: {
+    id: 'polearm',
+    name: 'Polearm Halberd',
+    shortName: 'Polearm',
+    description: 'Sweeping Reach: strikes up to 3 enemies at once (clips flying foes!)',
+    accentColor: 0x38bdf8,
+  },
+};
+
+export const HERO_WEAPON_ORDER: HeroWeaponSpec[] = ['dual_swords', 'polearm'];
+export const SAVAGE_BLOW_HITS = 5;
+export const SAVAGE_BLOW_INTERVAL = 0.065;
+export const SAVAGE_BLOW_DAMAGE_MULT = 0.42;
+export const POLEARM_MAX_TARGETS = 3;
+export const POLEARM_SWEEP_RADIUS = 80;
+export const POLEARM_DAMAGE_MULT = 1.05;
+export const HERO_AIR_RANGE = 170;
+export const SOLDIER_AIR_RANGE = 145;
 
 export const DIFFICULTIES: Record<DifficultyId, DifficultyConfig> = {
   normal: {
@@ -174,9 +205,9 @@ export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
     type: 'artillery',
     name: 'Artillery',
     shortName: 'Artillery',
-    description: 'Massive ground AoE • Ground targets only',
+    description: 'Massive ground AoE • Flak blasts clip flyers • Lv.4 hits air!',
     lv4Name: 'Colossus Mortar',
-    lv4Description: 'Colossal siege shells + scorching magma craters • Huge splash',
+    lv4Description: 'Anti-air Flak Mortar + scorching magma craters • Huge splash',
     damageType: 'explosive',
     accentColor: 0xe88635,
     canHitFlying: false,
@@ -193,6 +224,7 @@ export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
         projectileSpeed: 355,
         burnDps: 24,
         burnDuration: 3.5,
+        canHitFlying: true,
       },
     ],
   },

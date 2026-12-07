@@ -13,12 +13,12 @@ A streamlined, immediately playable 2D browser tower defense game built with **T
   - **Archer Tower (70g)**: Fast physical arrows (ground & flying). Branches at **Lv.4** into **Volley Marksman** (3-target multishot) or **Repeater Bastion** (blistering rapid fire).
   - **Ice Tower (70g)**: Extended-range **Frost Nova** AoE slow + homing **Icicle Spears** that chill targets. Upgrades at **Lv.4** to **Glacial Sovereign** (268 range + twin Icicle Spears).
   - **Mage Tower (100g)**: Armor-ignoring **Chain Lightning** that jumps across enemies (`1 → 2 → 3` hops at Lv.1–3, and **5 enemies** at **Lv.4 Storm Archmage**), reducing damage by 10% per hop.
-  - **Artillery (120g)**: Parabolic explosive shells with AoE splash damage (ground only). Upgrades at **Lv.4** to **Colossus Mortar** with colossal splash and scorching magma craters.
-- **10% Critical Hit System**: Every attack has a 10% chance to land a **2× Critical Hit** with MapleStory-style crimson-pink gradient starburst popups.
-- **Per-Tower Targeting**: Toggle `First` / `Strongest` / `Closest` on every tower.
-- **Controllable Paladin Hero — Sir Gerald (`H`)**: Click Sir Gerald or press `H` to command him anywhere on the battlefield. Levels up (`Lv 1 → Lv 5`) in combat, inspires nearby allied soldiers with his golden **Valor Aura (+20% damage)**, automatically unleashes armor-ignoring **Radiant Cleave** AoE, and respawns after 15s if defeated.
+  - **Artillery (120g)**: Parabolic explosive shells with AoE splash damage (flak blasts clip flyers). Upgrades at **Lv.4** to **Colossus Mortar** with anti-air Flak targeting, colossal splash, and scorching magma craters.
+- **10% Critical Hit System**: Every attack has a 10% chance to land a **2× Critical Hit** with MapleStory-style chunky gradient numbers (crimson-pink starburst for crits, bold orange-yellow for normal hits).
+- **Per-Tower Targeting & Max-Level Auras**: Toggle `First` / `Strongest` / `Closest` on every tower; Lv.4 max towers radiate rotating ground rune auras with golden level-up upgrade animations.
+- **Controllable Paladin Hero — Sir Gerald (`H`)**: Click Sir Gerald or press `H` to command him anywhere on the battlefield. Levels up (`Lv 1 → Lv 5`) in combat, inspires nearby allied soldiers with his golden **Valor Aura (+20% damage)**, unleashes **Radiant Cleave** AoE, hurls anti-air **Holy Javelins** at flying foes, and at **Lv.3** chooses between **Dual Swords** (rapid 5-hit **Savage Blow** flurry with stacked damage) or **Polearm Halberd** (sweeps up to 3 enemies including flyers).
 - **Global Player Spells**:
-  - **Reinforcements (`1`, 15s CD)**: Drops 2 temporary soldiers for 12s anywhere on the road.
+  - **Reinforcements (`1`, 15s CD)**: Drops 2 temporary spear-throwing soldiers for 12s anywhere on the road (can throw spears at flying enemies when unengaged).
   - **Meteor Strike (`2`, 40s CD)**: Calls down a fiery AoE blast anywhere on the road.
 - **Early Wave Calls & Pooled VFX**: Click the red skull at the cave entrance (or press `Space`) to call the next wave early for bonus gold and spell cooldown reduction. Pooled floating text & crit popups keep heavy late-game waves smooth.
 
