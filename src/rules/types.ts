@@ -4,21 +4,35 @@ export interface Vec2 {
 }
 
 export type TowerType = 'archer' | 'ice' | 'mage' | 'artillery';
-export type EnemyType = 'goblin' | 'orc' | 'knight' | 'troll';
+export type EnemyType = 'goblin' | 'orc' | 'bat' | 'shaman' | 'knight' | 'troll';
 export type DamageType = 'physical' | 'magic' | 'explosive' | 'frost';
+export type TargetingMode = 'first' | 'strongest' | 'closest';
 export type SpellType = 'reinforcements' | 'meteor';
 export type GameStatus = 'playing' | 'victory' | 'defeat';
+export type MapId = 'highlands' | 'frostpeak' | 'caldera';
+export type BiomeType = 'meadow' | 'snow' | 'volcanic';
+export type DifficultyId = 'normal' | 'veteran' | 'heroic';
+
+export interface DifficultyConfig {
+  id: DifficultyId;
+  name: string;
+  description: string;
+  lives: number;
+  hpMult: number;
+  speedMult: number;
+  scoreMult: number;
+  color: string;
+}
 
 export interface TowerLevelStats {
-  cost: number; // build cost for level 1, upgrade cost for levels 2 & 3
+  cost: number;
   damage: number;
-  fireRate: number; // attacks per second (0 for barracks)
-  range: number; // attack range or barracks rally radius
+  fireRate: number;
+  range: number;
   splashRadius?: number;
   projectileSpeed?: number;
-  // Ice Tower-specific
-  slowFactor?: number; // 0..0.6 speed reduction
-  slowDuration?: number; // seconds
+  slowFactor?: number;
+  slowDuration?: number;
 }
 
 export interface TowerDefinition {
@@ -28,6 +42,7 @@ export interface TowerDefinition {
   description: string;
   damageType: DamageType;
   accentColor: number;
+  canHitFlying: boolean;
   levels: [TowerLevelStats, TowerLevelStats, TowerLevelStats];
 }
 
@@ -35,10 +50,15 @@ export interface EnemyDefinition {
   type: EnemyType;
   name: string;
   maxHp: number;
-  speed: number; // px / s
-  armor: number; // 0..0.9 physical reduction
+  speed: number;
+  armor: number;
+  slowResist?: number; // 0..0.9 reduction to incoming slow factor
+  flying?: boolean;
+  healAmount?: number;
+  healRadius?: number;
+  healCooldown?: number;
   meleeDamage: number;
-  meleeRate: number; // attacks / s
+  meleeRate: number;
   bounty: number;
   livesCost: number;
   radius: number;
@@ -50,12 +70,13 @@ export interface EnemyDefinition {
 export interface WaveGroup {
   type: EnemyType;
   count: number;
-  spacing: number; // seconds between spawns
-  delayBefore?: number; // pause before this group begins
+  spacing: number;
+  delayBefore?: number;
+  laneIndex?: number; // optional lane override for multi-lane maps; defaults to alternating
 }
 
 export interface WaveDefinition {
-  index: number; // 1-based
+  index: number;
   title: string;
   preview: string;
   groups: WaveGroup[];
@@ -68,17 +89,34 @@ export interface PlotConfig {
   y: number;
 }
 
+export interface MapDefinition {
+  id: MapId;
+  stageNumber: number;
+  name: string;
+  subtitle: string;
+  biome: BiomeType;
+  startingGold: number;
+  controlLanes: Vec2[][]; // control points smoothed via Catmull-Rom spline
+  plots: PlotConfig[];
+  heroSpawn: Vec2;
+  caves: Vec2[];
+  castlePos: Vec2;
+  streams: Vec2[][];
+  natureProps: { x: number; y: number; key: string; scale: number; flip?: boolean }[];
+}
+
 export interface TowerEntity {
   id: number;
   plotId: string;
   type: TowerType;
   level: 1 | 2 | 3;
+  targeting: TargetingMode;
   x: number;
   y: number;
   totalInvested: number;
   cooldown: number;
   maxCooldown: number;
-  fireAnim: number; // 0..1 recoil/release decay
+  fireAnim: number;
   aimAngle: number;
 }
 
@@ -118,7 +156,7 @@ export interface HeroEntity {
 
 export interface SoldierEntity {
   id: number;
-  towerId: number | null; // null if from Reinforcements spell
+  towerId: number | null;
   slotIndex: number;
   x: number;
   y: number;
@@ -134,7 +172,7 @@ export interface SoldierEntity {
   isTemporary: boolean;
   remainingLifetime: number | null;
   maxLifetime: number | null;
-  facing: number; // 1 right, -1 left
+  facing: number;
   hurtFlash: number;
   attackAnim: number;
   regenDelay: number;
@@ -144,6 +182,7 @@ export interface SoldierEntity {
 export interface EnemyEntity {
   id: number;
   type: EnemyType;
+  laneIndex: number;
   x: number;
   y: number;
   pathDistance: number;
@@ -151,6 +190,10 @@ export interface EnemyEntity {
   maxHp: number;
   speed: number;
   armor: number;
+  slowResist: number;
+  flying: boolean;
+  healCooldown: number;
+  castAnim: number;
   meleeDamage: number;
   meleeRate: number;
   attackCooldown: number;
@@ -182,7 +225,7 @@ export interface ProjectileEntity {
   damageType: DamageType;
   splashRadius: number;
   speed: number;
-  progress: number; // 0..1 for arcing shells
+  progress: number;
   flightDuration: number;
   elapsed: number;
   arcHeight: number;
@@ -201,6 +244,7 @@ export interface PendingMeteor {
 
 export interface SpawnTask {
   type: EnemyType;
+  laneIndex: number;
   timeRemaining: number;
 }
 
@@ -216,6 +260,7 @@ export type GameEvent =
   | { type: 'tower_sold'; x: number; y: number; refund: number }
   | { type: 'projectile_fired'; kind: 'arrow' | 'magic' | 'shell'; x: number; y: number }
   | { type: 'frost_nova'; x: number; y: number; radius: number; level: number }
+  | { type: 'enemy_healed'; x: number; y: number; radius: number; amount: number }
   | { type: 'damage_dealt'; x: number; y: number; amount: number; damageType: DamageType; resisted: boolean }
   | { type: 'melee_clash'; x: number; y: number; heavy?: boolean }
   | { type: 'explosion'; x: number; y: number; radius: number; isMeteor: boolean }
@@ -234,6 +279,8 @@ export type GameEvent =
   | { type: 'game_ended'; status: 'victory' | 'defeat'; score: number; stars: number };
 
 export interface GameState {
+  mapId: MapId;
+  difficulty: DifficultyId;
   status: GameStatus;
   paused: boolean;
   speedMultiplier: 1 | 2;
@@ -242,11 +289,11 @@ export interface GameState {
   maxLives: number;
   score: number;
   enemiesKilled: number;
-  currentWave: number; // 0 before wave 1 starts, 1..8 during waves
+  currentWave: number;
   totalWaves: number;
   waveInProgress: boolean;
   spawningActive: boolean;
-  waveCountdown: number | null; // null when wave 1 hasn't been started yet or during final wave
+  waveCountdown: number | null;
   waveCountdownMax: number;
   canCallNextWave: boolean;
   spawnQueue: SpawnTask[];
@@ -262,10 +309,19 @@ export interface GameState {
   events: GameEvent[];
 }
 
+export interface MapRecord {
+  bestScore: number;
+  bestWave: number;
+  bestStars: number;
+}
+
 export interface PersistedProgress {
   bestScore: number;
   bestWave: number;
   bestStars: number;
   victories: number;
   muted: boolean;
+  lastMapId: MapId;
+  lastDifficulty: DifficultyId;
+  mapRecords: Record<MapId, MapRecord>;
 }

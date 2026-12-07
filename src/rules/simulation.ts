@@ -1,5 +1,5 @@
 import {
-  BUILD_PLOTS,
+  DIFFICULTIES,
   ENEMY_DEFS,
   GAME_HEIGHT,
   GAME_WIDTH,
@@ -11,51 +11,51 @@ import {
   HERO_LEVEL_STATS,
   HERO_MOVE_SPEED,
   HERO_RESPAWN_SECONDS,
-  HERO_SPAWN_POS,
   METEOR_COOLDOWN,
   METEOR_DAMAGE,
   METEOR_FALL_DURATION,
   METEOR_RADIUS,
   NEXT_WAVE_COUNTDOWN_SECONDS,
-  PATH_WAYPOINTS,
   REINFORCEMENTS_COOLDOWN,
   REINFORCEMENTS_DURATION,
   SELL_REFUND_RATE,
-  STARTING_GOLD,
-  STARTING_LIVES,
   TOWER_DEFS,
   WAVES,
 } from './config.ts';
-import { buildRoadPath, closestPointOnPath, samplePath } from './path.ts';
+import { getMapDef, getMapLanes } from './maps.ts';
+import { closestPointOnAnyLane, samplePath } from './path.ts';
 import type {
   DamageType,
+  DifficultyId,
   EnemyEntity,
   EnemyType,
   GameState,
   HeroEntity,
+  MapId,
   SoldierEntity,
+  TargetingMode,
   TowerEntity,
   TowerType,
   Vec2,
 } from './types.ts';
 
-export const ROAD_PATH = buildRoadPath(PATH_WAYPOINTS);
-
 const SOLDIER_MOVE_SPEED = 115;
 const SOLDIER_INTERCEPT_RADIUS = 58;
 const MELEE_ENGAGE_DISTANCE = 20;
 const SOLDIER_REGEN_DELAY = 3.5;
-const SOLDIER_REGEN_RATE = 0.14; // 14% max HP per sec out of combat
+const SOLDIER_REGEN_RATE = 0.14;
 
-function createInitialHero(id: number): HeroEntity {
+const TARGETING_CYCLE: TargetingMode[] = ['first', 'strongest', 'closest'];
+
+function createInitialHero(id: number, spawn: Vec2): HeroEntity {
   const lv1 = HERO_LEVEL_STATS[0];
   return {
     id,
     name: 'Sir Gerald',
-    x: HERO_SPAWN_POS.x,
-    y: HERO_SPAWN_POS.y,
-    rallyX: HERO_SPAWN_POS.x,
-    rallyY: HERO_SPAWN_POS.y,
+    x: spawn.x,
+    y: spawn.y,
+    rallyX: spawn.x,
+    rallyY: spawn.y,
     hp: lv1.maxHp,
     maxHp: lv1.maxHp,
     damage: lv1.damage,
@@ -84,14 +84,18 @@ function createInitialHero(id: number): HeroEntity {
   };
 }
 
-export function createGameState(): GameState {
+export function createGameState(mapId: MapId = 'highlands', difficulty: DifficultyId = 'normal'): GameState {
+  const mapDef = getMapDef(mapId);
+  const diff = DIFFICULTIES[difficulty];
   return {
+    mapId,
+    difficulty,
     status: 'playing',
     paused: false,
     speedMultiplier: 1,
-    gold: STARTING_GOLD,
-    lives: STARTING_LIVES,
-    maxLives: STARTING_LIVES,
+    gold: mapDef.startingGold,
+    lives: diff.lives,
+    maxLives: diff.lives,
     score: 0,
     enemiesKilled: 0,
     currentWave: 0,
@@ -106,7 +110,7 @@ export function createGameState(): GameState {
     nextEntityId: 2,
     towers: [],
     soldiers: [],
-    hero: createInitialHero(1),
+    hero: createInitialHero(1, mapDef.heroSpawn),
     enemies: [],
     projectiles: [],
     pendingMeteors: [],
@@ -164,17 +168,13 @@ export function computeDamageAfterArmor(rawDamage: number, damageType: DamageTyp
 
 function getSoldierFormationOffset(slotIndex: number, count: number): Vec2 {
   if (count <= 1) return { x: 0, y: 0 };
-  if (count === 2) {
-    return slotIndex === 0 ? { x: -13, y: -7 } : { x: 13, y: 7 };
-  }
-  const angles = [-Math.PI / 2, (5 * Math.PI) / 6, Math.PI / 6];
-  const a = angles[slotIndex % 3];
-  return { x: Math.cos(a) * 16, y: Math.sin(a) * 13 };
+  return slotIndex === 0 ? { x: -13, y: -7 } : { x: 13, y: 7 };
 }
 
 export function buildTower(state: GameState, plotId: string, type: TowerType): TowerEntity | null {
   if (state.status !== 'playing') return null;
-  const plot = BUILD_PLOTS.find((p) => p.id === plotId);
+  const mapDef = getMapDef(state.mapId);
+  const plot = mapDef.plots.find((p) => p.id === plotId);
   if (!plot) return null;
   if (getTowerByPlot(state, plotId)) return null;
 
@@ -188,6 +188,7 @@ export function buildTower(state: GameState, plotId: string, type: TowerType): T
     plotId: plot.id,
     type,
     level: 1,
+    targeting: 'first',
     x: plot.x,
     y: plot.y,
     totalInvested: cost,
@@ -197,7 +198,6 @@ export function buildTower(state: GameState, plotId: string, type: TowerType): T
     aimAngle: 0,
   };
   state.towers.push(tower);
-
   state.events.push({ type: 'tower_built', towerId: tower.id, towerType: type, x: tower.x, y: tower.y });
   return tower;
 }
@@ -225,6 +225,14 @@ export function upgradeTower(state: GameState, towerId: number): boolean {
   return true;
 }
 
+export function cycleTowerTargeting(state: GameState, towerId: number): TargetingMode | null {
+  const tower = state.towers.find((t) => t.id === towerId);
+  if (!tower) return null;
+  const nextIdx = (TARGETING_CYCLE.indexOf(tower.targeting) + 1) % TARGETING_CYCLE.length;
+  tower.targeting = TARGETING_CYCLE[nextIdx];
+  return tower.targeting;
+}
+
 export function sellTower(state: GameState, towerId: number): number {
   if (state.status !== 'playing') return 0;
   const idx = state.towers.findIndex((t) => t.id === towerId);
@@ -233,7 +241,6 @@ export function sellTower(state: GameState, towerId: number): number {
   const tower = state.towers[idx];
   const refund = getSellRefund(tower);
   state.gold += refund;
-
   state.towers.splice(idx, 1);
   state.events.push({ type: 'tower_sold', x: tower.x, y: tower.y, refund });
   return refund;
@@ -262,8 +269,8 @@ export function castReinforcements(state: GameState, clickX: number, clickY: num
   const spell = state.spells.reinforcements;
   if (spell.cooldownRemaining > 0) return false;
 
-  const snapped = closestPointOnPath(ROAD_PATH, clickX, clickY);
-  // Require clicking reasonably near the road
+  const lanes = getMapLanes(state.mapId);
+  const snapped = closestPointOnAnyLane(lanes, clickX, clickY);
   if (snapped.distToPoint > 95) return false;
 
   spell.cooldownRemaining = spell.maxCooldown;
@@ -278,9 +285,9 @@ export function castReinforcements(state: GameState, clickX: number, clickY: num
       y: snapped.y + offset.y,
       rallyX: snapped.x + offset.x,
       rallyY: snapped.y + offset.y,
-      hp: 115,
-      maxHp: 115,
-      damage: 11,
+      hp: 120,
+      maxHp: 120,
+      damage: 12,
       armor: 0.15,
       attackRate: 1.15,
       attackCooldown: 0,
@@ -307,8 +314,9 @@ export function castMeteorStrike(state: GameState, clickX: number, clickY: numbe
   const spell = state.spells.meteor;
   if (spell.cooldownRemaining > 0) return false;
 
-  const snapped = closestPointOnPath(ROAD_PATH, clickX, clickY);
-  if (snapped.distToPoint > 130) return false;
+  const lanes = getMapLanes(state.mapId);
+  const snapped = closestPointOnAnyLane(lanes, clickX, clickY);
+  if (snapped.distToPoint > 135) return false;
 
   spell.cooldownRemaining = spell.maxCooldown;
   state.pendingMeteors.push({
@@ -335,8 +343,7 @@ export function callNextWave(state: GameState): { started: boolean; bonusGold: n
     const skipped = state.waveCountdown;
     earlyBonusGold = Math.max(5, Math.round(skipped * 1.5));
     state.gold += earlyBonusGold;
-    state.score += earlyBonusGold * 3;
-    // Reduce active spell cooldowns by skipped seconds!
+    state.score += Math.round(earlyBonusGold * 3 * DIFFICULTIES[state.difficulty].scoreMult);
     state.spells.reinforcements.cooldownRemaining = Math.max(
       0,
       state.spells.reinforcements.cooldownRemaining - skipped,
@@ -351,6 +358,7 @@ export function callNextWave(state: GameState): { started: boolean; bonusGold: n
 function startWaveInternal(state: GameState, waveNumber: number, earlyBonusGold: number): void {
   const waveDef = WAVES[waveNumber - 1];
   if (!waveDef) return;
+  const laneCount = getMapLanes(state.mapId).length;
 
   state.currentWave = waveNumber;
   state.waveInProgress = true;
@@ -359,13 +367,18 @@ function startWaveInternal(state: GameState, waveNumber: number, earlyBonusGold:
   state.canCallNextWave = false;
 
   let cursor = 0.2;
+  let globalSpawnCounter = 0;
   for (const group of waveDef.groups) {
     if (group.delayBefore) cursor += group.delayBefore;
     for (let i = 0; i < group.count; i++) {
+      const laneIndex =
+        group.laneIndex !== undefined ? group.laneIndex % laneCount : globalSpawnCounter % laneCount;
       state.spawnQueue.push({
         type: group.type,
+        laneIndex,
         timeRemaining: cursor,
       });
+      globalSpawnCounter += 1;
       cursor += group.spacing;
     }
   }
@@ -373,19 +386,30 @@ function startWaveInternal(state: GameState, waveNumber: number, earlyBonusGold:
   state.events.push({ type: 'wave_started', wave: waveNumber, earlyBonusGold });
 }
 
-export function spawnEnemy(state: GameState, type: EnemyType): EnemyEntity {
+export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): EnemyEntity {
   const def = ENEMY_DEFS[type];
-  const start = samplePath(ROAD_PATH, 0);
+  const diff = DIFFICULTIES[state.difficulty];
+  const lanes = getMapLanes(state.mapId);
+  const safeLane = laneIndex % lanes.length;
+  const start = samplePath(lanes[safeLane], 0);
+  const scaledHp = Math.round(def.maxHp * diff.hpMult);
+  const scaledSpeed = def.speed * diff.speedMult;
+
   const enemy: EnemyEntity = {
     id: state.nextEntityId++,
     type,
+    laneIndex: safeLane,
     x: start.x,
     y: start.y,
     pathDistance: 0,
-    hp: def.maxHp,
-    maxHp: def.maxHp,
-    speed: def.speed,
+    hp: scaledHp,
+    maxHp: scaledHp,
+    speed: scaledSpeed,
     armor: def.armor,
+    slowResist: def.slowResist ?? 0,
+    flying: Boolean(def.flying),
+    healCooldown: def.healCooldown ? def.healCooldown * 0.7 : 0,
+    castAnim: 0,
     meleeDamage: def.meleeDamage,
     meleeRate: def.meleeRate,
     attackCooldown: 0.3,
@@ -483,7 +507,7 @@ function damageEnemy(state: GameState, enemy: EnemyEntity, rawDamage: number, da
   state.events.push({
     type: 'damage_dealt',
     x: enemy.x,
-    y: enemy.y - enemy.radius - 6,
+    y: enemy.y - enemy.radius - (enemy.flying ? 26 : 6),
     amount: damage,
     damageType,
     resisted,
@@ -496,9 +520,10 @@ function damageEnemy(state: GameState, enemy: EnemyEntity, rawDamage: number, da
 
 function killEnemy(state: GameState, enemy: EnemyEntity): void {
   releaseEnemyEngagement(state, enemy);
+  const diff = DIFFICULTIES[state.difficulty];
   state.gold += enemy.bounty;
   state.enemiesKilled += 1;
-  state.score += enemy.bounty * 10 + (enemy.isBoss ? 1500 : 0);
+  state.score += Math.round((enemy.bounty * 10 + (enemy.isBoss ? 1500 : 0)) * diff.scoreMult);
   state.events.push({
     type: 'enemy_killed',
     x: enemy.x,
@@ -521,28 +546,59 @@ function damageSoldier(state: GameState, soldier: SoldierEntity, rawDamage: numb
   }
 }
 
-/**
- * Selects the furthest-along-path enemy within `range` ("first" targeting priority).
- */
-export function selectFirstTarget(enemies: EnemyEntity[], originX: number, originY: number, range: number): EnemyEntity | null {
+export function selectTowerTarget(
+  enemies: EnemyEntity[],
+  originX: number,
+  originY: number,
+  range: number,
+  mode: TargetingMode = 'first',
+  canHitFlying = true,
+  lanes?: { totalLength: number }[],
+): EnemyEntity | null {
   let best: EnemyEntity | null = null;
+  let bestScore = -Infinity;
   const rangeSq = range * range;
+
   for (const enemy of enemies) {
     if (enemy.hp <= 0) continue;
+    if (enemy.flying && !canHitFlying) continue;
     const dx = enemy.x - originX;
     const dy = enemy.y - originY;
-    if (dx * dx + dy * dy <= rangeSq) {
-      if (!best || enemy.pathDistance > best.pathDistance) {
-        best = enemy;
-      }
+    const dSq = dx * dx + dy * dy;
+    if (dSq > rangeSq) continue;
+
+    let score = 0;
+    if (mode === 'first') {
+      // Normalized progress ratio works cleanly across dual lanes of different lengths!
+      const len = lanes?.[enemy.laneIndex]?.totalLength ?? 1;
+      score = lanes ? enemy.pathDistance / Math.max(1, len) : enemy.pathDistance;
+    } else if (mode === 'strongest') {
+      score = enemy.hp * 1000 + enemy.pathDistance * 0.01;
+    } else {
+      score = -dSq;
+    }
+
+    if (!best || score > bestScore) {
+      best = enemy;
+      bestScore = score;
     }
   }
   return best;
 }
 
-export function computeStars(lives: number): number {
-  if (lives >= 18) return 3;
-  if (lives >= 10) return 2;
+export function selectFirstTarget(
+  enemies: EnemyEntity[],
+  originX: number,
+  originY: number,
+  range: number,
+): EnemyEntity | null {
+  return selectTowerTarget(enemies, originX, originY, range, 'first', true);
+}
+
+export function computeStars(lives: number, maxLives: number): number {
+  const ratio = maxLives > 0 ? lives / maxLives : 0;
+  if (ratio >= 0.85) return 3;
+  if (ratio >= 0.45) return 2;
   return 1;
 }
 
@@ -552,6 +608,8 @@ export function stepSimulation(state: GameState, rawDt: number): void {
   const dt = Math.min(rawDt, 0.1) * state.speedMultiplier;
   if (dt <= 0) return;
 
+  const lanes = getMapLanes(state.mapId);
+  const diff = DIFFICULTIES[state.difficulty];
   state.elapsedTime += dt;
 
   // 1. Spell cooldowns
@@ -565,12 +623,11 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       if (state.spawnQueue[i].timeRemaining <= 0) {
         const task = state.spawnQueue[i];
         state.spawnQueue.splice(i, 1);
-        spawnEnemy(state, task.type);
+        spawnEnemy(state, task.type, task.laneIndex);
       }
     }
     if (state.spawnQueue.length === 0) {
       state.spawningActive = false;
-      // Allow early-calling the next wave once this wave finishes spawning!
       if (state.currentWave < state.totalWaves) {
         state.canCallNextWave = true;
         state.waveCountdown = state.waveCountdownMax;
@@ -578,7 +635,6 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
   }
 
-  // Wave countdown auto-start for Waves 2..8
   if (state.waveCountdown !== null && state.currentWave < state.totalWaves) {
     state.waveCountdown -= dt;
     if (state.waveCountdown <= 0) {
@@ -586,7 +642,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
   }
 
-  // 3. Pending Meteor Strikes
+  // 3. Pending Meteor Strikes (hits ground & flying!)
   for (let i = state.pendingMeteors.length - 1; i >= 0; i--) {
     const m = state.pendingMeteors[i];
     m.elapsed += dt;
@@ -606,6 +662,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
 
   // 4. Tower attacks (Archer, Ice Frost Nova, Mage, Artillery)
   for (const tower of state.towers) {
+    const def = TOWER_DEFS[tower.type];
     const stats = getTowerStats(tower);
 
     tower.cooldown = Math.max(0, tower.cooldown - dt);
@@ -613,7 +670,6 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     if (tower.cooldown > 0) continue;
 
     if (tower.type === 'ice') {
-      // Ice Tower unleashes a Frost Nova AoE pulse whenever any enemy enters range!
       const inRange = state.enemies.filter(
         (e) => e.hp > 0 && Math.hypot(e.x - tower.x, e.y - tower.y) <= stats.range + e.radius,
       );
@@ -623,19 +679,28 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       tower.cooldown = tower.maxCooldown;
       tower.fireAnim = 1.0;
 
-      const slowFactor = stats.slowFactor ?? 0.4;
-      const slowDuration = stats.slowDuration ?? 2.6;
+      const baseSlow = stats.slowFactor ?? 0.38;
+      const slowDuration = stats.slowDuration ?? 2.5;
       state.events.push({ type: 'frost_nova', x: tower.x, y: tower.y, radius: stats.range, level: tower.level });
 
       for (const e of inRange) {
-        e.slowFactor = Math.max(e.slowFactor, slowFactor);
-        e.slowTimer = Math.max(e.slowTimer, slowDuration);
+        const appliedSlow = baseSlow * (1 - e.slowResist);
+        e.slowFactor = Math.max(e.slowFactor, appliedSlow);
+        e.slowTimer = Math.max(e.slowTimer, slowDuration * (1 - e.slowResist * 0.35));
         damageEnemy(state, e, stats.damage, 'frost');
       }
       continue;
     }
 
-    const target = selectFirstTarget(state.enemies, tower.x, tower.y, stats.range);
+    const target = selectTowerTarget(
+      state.enemies,
+      tower.x,
+      tower.y,
+      stats.range,
+      tower.targeting,
+      def.canHitFlying,
+      lanes,
+    );
     if (!target) continue;
 
     tower.maxCooldown = 1 / stats.fireRate;
@@ -645,17 +710,17 @@ export function stepSimulation(state: GameState, rawDt: number): void {
 
     const kind = tower.type === 'archer' ? 'arrow' : tower.type === 'mage' ? 'magic' : 'shell';
     const speed = stats.projectileSpeed ?? 420;
-    const muzzleY = tower.y - 20;
+    const muzzleY = tower.y - 24;
     const dist = Math.hypot(target.x - tower.x, target.y - muzzleY);
     const flightDuration = Math.max(0.18, dist / speed);
 
-    // Lead slightly for artillery shells against unengaged moving enemies
     let aimX = target.x;
     let aimY = target.y;
     if (kind === 'shell' && target.engagedBySoldierId === null && !target.engagedByHero) {
       const effSpeed = target.speed * (1 - target.slowFactor);
-      const leadDist = Math.min(ROAD_PATH.totalLength, target.pathDistance + effSpeed * flightDuration * 0.65);
-      const leadPt = samplePath(ROAD_PATH, leadDist);
+      const lane = lanes[target.laneIndex];
+      const leadDist = Math.min(lane.totalLength, target.pathDistance + effSpeed * flightDuration * 0.65);
+      const leadPt = samplePath(lane, leadDist);
       aimX = leadPt.x;
       aimY = leadPt.y;
     }
@@ -671,7 +736,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       targetY: aimY,
       targetEnemyId: kind === 'shell' ? null : target.id,
       damage: stats.damage,
-      damageType: TOWER_DEFS[tower.type].damageType,
+      damageType: def.damageType,
       splashRadius: stats.splashRadius ?? 0,
       speed,
       progress: 0,
@@ -704,7 +769,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         state.projectiles.splice(i, 1);
         state.events.push({ type: 'explosion', x: p.targetX, y: p.targetY, radius: p.splashRadius, isMeteor: false });
         for (const enemy of state.enemies) {
-          if (enemy.hp <= 0) continue;
+          if (enemy.hp <= 0 || enemy.flying) continue; // Artillery hits ground enemies only!
           const d = Math.hypot(enemy.x - p.targetX, enemy.y - p.targetY);
           if (d <= p.splashRadius + enemy.radius) {
             const falloff = d <= p.splashRadius * 0.5 ? 1 : 0.7;
@@ -715,11 +780,10 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       continue;
     }
 
-    // Homing arrow / magic bolt
     const target = p.targetEnemyId !== null ? state.enemies.find((e) => e.id === p.targetEnemyId && e.hp > 0) : null;
     if (target) {
       p.targetX = target.x;
-      p.targetY = target.y - 6;
+      p.targetY = target.y - (target.flying ? 26 : 6);
     }
     const dx = p.targetX - p.x;
     const dy = p.targetY - p.y;
@@ -738,7 +802,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
   }
 
-  // 6. Soldiers movement, interception, melee combat, regen & temporary expiry
+  // 6. Soldiers movement, interception (ground only!), melee combat, regen & temporary expiry
   for (let i = state.soldiers.length - 1; i >= 0; i--) {
     const s = state.soldiers[i];
     if (s.hp <= 0) {
@@ -758,14 +822,12 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       }
     }
 
-    // Verify existing engagement
     let enemy = s.engagedEnemyId !== null ? state.enemies.find((e) => e.id === s.engagedEnemyId && e.hp > 0) : undefined;
     if (!enemy) {
       s.engagedEnemyId = null;
-      // Search for nearest unengaged enemy near rally point (prefer furthest along path)
       let candidate: EnemyEntity | undefined;
       for (const e of state.enemies) {
-        if (e.hp <= 0 || e.engagedBySoldierId !== null || e.engagedByHero) continue;
+        if (e.hp <= 0 || e.flying || e.engagedBySoldierId !== null || e.engagedByHero) continue;
         const dFromRally = Math.hypot(e.x - s.rallyX, e.y - s.rallyY);
         if (dFromRally <= SOLDIER_INTERCEPT_RADIUS) {
           if (!candidate || e.pathDistance > candidate.pathDistance) {
@@ -773,10 +835,9 @@ export function stepSimulation(state: GameState, rawDt: number): void {
           }
         }
       }
-      // If no unengaged enemy is nearby, assist against a boss or enemy engaged nearby
       if (!candidate) {
         for (const e of state.enemies) {
-          if (e.hp <= 0) continue;
+          if (e.hp <= 0 || e.flying) continue;
           const dFromRally = Math.hypot(e.x - s.rallyX, e.y - s.rallyY);
           if (dFromRally <= SOLDIER_INTERCEPT_RADIUS * 0.85 && e.isBoss) {
             candidate = e;
@@ -818,7 +879,6 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         }
       }
     } else {
-      // Return to rally formation & regenerate HP
       const dx = s.rallyX - s.x;
       const dy = s.rallyY - s.y;
       const dist = Math.hypot(dx, dy);
@@ -835,10 +895,10 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
   }
 
-  // 6b. Hero movement, interception, melee, Radiant Cleave AoE & respawn
+  // 6b. Hero movement, ground interception, sword combat, Radiant Cleave & respawn
   stepHero(state, dt);
 
-  // 7. Enemies movement, boss regen, melee retaliation & leaks
+  // 7. Enemies movement, Shaman healing pulse, boss regen, melee retaliation & leaks
   for (let i = state.enemies.length - 1; i >= 0; i--) {
     const e = state.enemies[i];
     if (e.hp <= 0) {
@@ -848,6 +908,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
 
     e.hurtFlash = Math.max(0, e.hurtFlash - dt);
     e.attackAnim = Math.max(0, e.attackAnim - dt);
+    e.castAnim = Math.max(0, e.castAnim - dt);
     e.attackCooldown = Math.max(0, e.attackCooldown - dt);
     if (e.slowTimer > 0) {
       e.slowTimer = Math.max(0, e.slowTimer - dt);
@@ -859,9 +920,33 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       e.hp = Math.min(e.maxHp, e.hp + def.regenPerSec * dt);
     }
 
+    // Orc Shaman periodic AoE healing pulse!
+    if (def.healAmount && def.healRadius && def.healCooldown) {
+      e.healCooldown -= dt;
+      if (e.healCooldown <= 0) {
+        const wounded = state.enemies.filter(
+          (other) => other.hp > 0 && other.hp < other.maxHp && Math.hypot(other.x - e.x, other.y - e.y) <= def.healRadius!,
+        );
+        if (wounded.length > 0) {
+          e.healCooldown = def.healCooldown;
+          e.castAnim = 0.45;
+          const amount = Math.round(def.healAmount * diff.hpMult);
+          for (const ally of wounded) {
+            ally.hp = Math.min(ally.maxHp, ally.hp + amount);
+          }
+          state.events.push({ type: 'enemy_healed', x: e.x, y: e.y, radius: def.healRadius, amount });
+        } else {
+          e.healCooldown = 0.5;
+        }
+      }
+    }
+
+    // Flying enemies never get blocked by ground units!
     const blocker =
-      e.engagedBySoldierId !== null ? state.soldiers.find((s) => s.id === e.engagedBySoldierId && s.hp > 0) : undefined;
-    const heroBlocking = e.engagedByHero && state.hero.alive && state.hero.engagedEnemyId === e.id;
+      !e.flying && e.engagedBySoldierId !== null
+        ? state.soldiers.find((s) => s.id === e.engagedBySoldierId && s.hp > 0)
+        : undefined;
+    const heroBlocking = !e.flying && e.engagedByHero && state.hero.alive && state.hero.engagedEnemyId === e.id;
 
     if (heroBlocking || blocker) {
       const targetX = heroBlocking ? state.hero.x : blocker!.x;
@@ -873,7 +958,6 @@ export function stepSimulation(state: GameState, rawDt: number): void {
           e.attackCooldown = 1 / e.meleeRate;
           e.attackAnim = 0.22;
           if (def.slamSplashRadius) {
-            // Forest Troll heavy slam hits all nearby soldiers AND the Hero!
             for (const s of state.soldiers) {
               if (s.hp <= 0) continue;
               if (Math.hypot(s.x - e.x, s.y - e.y) <= def.slamSplashRadius) {
@@ -893,26 +977,25 @@ export function stepSimulation(state: GameState, rawDt: number): void {
           }
         }
       }
-      // Enemy is stalled while engaged!
       continue;
     } else {
       e.engagedBySoldierId = null;
       e.engagedByHero = false;
     }
 
-    // Advance along road with exact distance carryover around corners (chilled by Ice Tower slow!)
+    const lane = lanes[e.laneIndex];
     const effectiveSpeed = e.speed * (1 - e.slowFactor);
     e.pathDistance += effectiveSpeed * dt;
     e.walkPhase += dt * (effectiveSpeed * 0.14);
 
-    if (e.pathDistance >= ROAD_PATH.totalLength) {
-      // Leaked into Castle Gate!
+    if (e.pathDistance >= lane.totalLength) {
       state.enemies.splice(i, 1);
       state.lives = Math.max(0, state.lives - e.livesCost);
+      const endPt = lane.waypoints[lane.waypoints.length - 1];
       state.events.push({
         type: 'enemy_leaked',
-        x: ROAD_PATH.waypoints[ROAD_PATH.waypoints.length - 1].x,
-        y: ROAD_PATH.waypoints[ROAD_PATH.waypoints.length - 1].y,
+        x: endPt.x,
+        y: endPt.y,
         enemyType: e.type,
         livesLost: e.livesCost,
       });
@@ -925,7 +1008,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       continue;
     }
 
-    const pos = samplePath(ROAD_PATH, e.pathDistance);
+    const pos = samplePath(lane, e.pathDistance);
     e.x = pos.x;
     e.y = pos.y;
     if (Math.abs(pos.dx) > 0.05) {
@@ -933,7 +1016,6 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
   }
 
-  // Cleanup any dead soldiers from melee retaliation
   for (let i = state.soldiers.length - 1; i >= 0; i--) {
     if (state.soldiers[i].hp <= 0) {
       state.soldiers.splice(i, 1);
@@ -946,14 +1028,14 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     const waveDef = WAVES[state.currentWave - 1];
     if (waveDef) {
       state.gold += waveDef.clearBonus;
-      state.score += waveDef.clearBonus * 10 + state.lives * 15;
+      state.score += Math.round((waveDef.clearBonus * 10 + state.lives * 15) * diff.scoreMult);
       state.events.push({ type: 'wave_cleared', wave: state.currentWave, bonusGold: waveDef.clearBonus });
     }
 
     if (state.currentWave >= state.totalWaves) {
       state.status = 'victory';
-      const stars = computeStars(state.lives);
-      state.score += state.lives * 120 + state.gold * 2;
+      const stars = computeStars(state.lives, state.maxLives);
+      state.score += Math.round((state.lives * 120 + state.gold * 2) * diff.scoreMult);
       state.events.push({ type: 'game_ended', status: 'victory', score: state.score, stars });
     }
   }
@@ -961,6 +1043,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
 
 function stepHero(state: GameState, dt: number): void {
   const h = state.hero;
+  const mapDef = getMapDef(state.mapId);
 
   if (!h.alive) {
     h.respawnTimer -= dt;
@@ -968,10 +1051,10 @@ function stepHero(state: GameState, dt: number): void {
       h.alive = true;
       h.respawnTimer = 0;
       h.hp = h.maxHp;
-      h.x = HERO_SPAWN_POS.x;
-      h.y = HERO_SPAWN_POS.y;
-      h.rallyX = HERO_SPAWN_POS.x;
-      h.rallyY = HERO_SPAWN_POS.y;
+      h.x = mapDef.heroSpawn.x;
+      h.y = mapDef.heroSpawn.y;
+      h.rallyX = mapDef.heroSpawn.x;
+      h.rallyY = mapDef.heroSpawn.y;
       h.engagedEnemyId = null;
       state.events.push({ type: 'hero_respawned', x: h.x, y: h.y });
     }
@@ -985,7 +1068,6 @@ function stepHero(state: GameState, dt: number): void {
   h.cleaveCooldown = Math.max(0, h.cleaveCooldown - dt);
 
   const distToRally = Math.hypot(h.rallyX - h.x, h.rallyY - h.y);
-  // If actively marching to a distant commanded position, sprint there first
   if (distToRally > 32 && h.engagedEnemyId === null) {
     const move = Math.min(distToRally, HERO_MOVE_SPEED * dt);
     const dx = h.rallyX - h.x;
@@ -1001,16 +1083,16 @@ function stepHero(state: GameState, dt: number): void {
     return;
   }
 
-  // Verify or acquire melee engagement near Hero's rally position
-  let enemy = h.engagedEnemyId !== null ? state.enemies.find((e) => e.id === h.engagedEnemyId && e.hp > 0) : undefined;
+  // Hero engages GROUND enemies only (cannot block flying Bat Riders!)
+  let enemy =
+    h.engagedEnemyId !== null ? state.enemies.find((e) => e.id === h.engagedEnemyId && e.hp > 0 && !e.flying) : undefined;
   if (!enemy) {
     h.engagedEnemyId = null;
     let candidate: EnemyEntity | undefined;
     for (const e of state.enemies) {
-      if (e.hp <= 0 || e.engagedByHero) continue;
+      if (e.hp <= 0 || e.flying || e.engagedByHero) continue;
       const d = Math.hypot(e.x - h.rallyX, e.y - h.rallyY);
       if (d <= HERO_INTERCEPT_RADIUS) {
-        // Prioritize unengaged enemies or bosses, furthest along the road
         const candUnengaged = candidate && candidate.engagedBySoldierId === null;
         const thisUnengaged = e.engagedBySoldierId === null;
         if (
@@ -1046,7 +1128,6 @@ function stepHero(state: GameState, dt: number): void {
     }
 
     if (Math.hypot(enemy.x - h.x, enemy.y - h.y) <= enemy.radius + MELEE_ENGAGE_DISTANCE + 4) {
-      // Automatic Radiant Cleave AoE (magic/holy damage ignoring armor!) when ready
       if (h.cleaveCooldown <= 0) {
         h.cleaveCooldown = h.cleaveMaxCooldown;
         h.cleaveAnim = 0.35;
@@ -1054,7 +1135,7 @@ function stepHero(state: GameState, dt: number): void {
         state.events.push({ type: 'hero_cleave', x: h.x, y: h.y, radius: h.cleaveRadius });
         let hits = 0;
         for (const other of state.enemies) {
-          if (other.hp <= 0) continue;
+          if (other.hp <= 0 || other.flying) continue;
           if (Math.hypot(other.x - h.x, other.y - h.y) <= h.cleaveRadius + other.radius) {
             const wasAlive = other.hp > 0;
             damageEnemy(state, other, h.cleaveDamage, 'magic');
@@ -1065,7 +1146,7 @@ function stepHero(state: GameState, dt: number): void {
         awardHeroXp(state, 12 + hits * 8);
       } else if (h.attackCooldown <= 0) {
         h.attackCooldown = 1 / h.attackRate;
-        h.attackAnim = 0.2;
+        h.attackAnim = 0.22;
         const wasAlive = enemy.hp > 0;
         damageEnemy(state, enemy, h.damage, 'physical');
         awardHeroXp(state, wasAlive && enemy.hp <= 0 ? enemy.bounty * 3 + 10 : 8);
@@ -1073,7 +1154,6 @@ function stepHero(state: GameState, dt: number): void {
       }
     }
   } else {
-    // Settle back on rally point & regenerate
     if (distToRally > 2) {
       const dx = h.rallyX - h.x;
       const dy = h.rallyY - h.y;

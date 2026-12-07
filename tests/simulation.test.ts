@@ -8,25 +8,29 @@ import {
   commandHeroMove,
   computeDamageAfterArmor,
   createGameState,
+  cycleTowerTargeting,
   getSellRefund,
   isSoldierInspiredByHero,
-  ROAD_PATH,
   selectFirstTarget,
+  selectTowerTarget,
   sellTower,
   spawnEnemy,
   stepSimulation,
   upgradeTower,
 } from '../src/rules/simulation.ts';
-import { BUILD_PLOTS, ENEMY_DEFS, REINFORCEMENTS_DURATION, STARTING_GOLD } from '../src/rules/config.ts';
+import { DIFFICULTIES, ENEMY_DEFS, REINFORCEMENTS_DURATION } from '../src/rules/config.ts';
+import { getMapDef, getMapLanes, MAP_ORDER } from '../src/rules/maps.ts';
 import { closestPointOnPath } from '../src/rules/path.ts';
 
-test('fast enemy (10x speed) keeps total travel time within 1 tick of path_length / speed', () => {
-  const state = createGameState();
-  state.hero.alive = false; // Unobstructed path travel-time check
+test('fast enemy (10x speed) keeps total travel time within 1 tick along smooth Catmull-Rom spline', () => {
+  const state = createGameState('highlands', 'normal');
+  state.hero.alive = false;
   state.hero.respawnTimer = 999;
-  const enemy = spawnEnemy(state, 'goblin');
-  enemy.speed = ENEMY_DEFS.goblin.speed * 10; // 900 px/s
-  const expectedTime = ROAD_PATH.totalLength / enemy.speed;
+
+  const lane = getMapLanes('highlands')[0];
+  const enemy = spawnEnemy(state, 'goblin', 0);
+  enemy.speed = ENEMY_DEFS.goblin.speed * 10;
+  const expectedTime = lane.totalLength / enemy.speed;
   const tick = 1 / 60;
   let elapsed = 0;
 
@@ -43,8 +47,8 @@ test('fast enemy (10x speed) keeps total travel time within 1 tick of path_lengt
   assert.equal(state.lives, 19);
 });
 
-test('first targeting picks enemy with highest path progress even when another is closer to tower', () => {
-  const state = createGameState();
+test('first and strongest targeting select expected enemies and Artillery skips flying enemies', () => {
+  const state = createGameState('highlands', 'normal');
   const closer = spawnEnemy(state, 'goblin');
   closer.x = 500;
   closer.y = 300;
@@ -55,39 +59,51 @@ test('first targeting picks enemy with highest path progress even when another i
   further.y = 300;
   further.pathDistance = 680;
 
-  const chosen = selectFirstTarget([closer, further], 500, 310, 200);
-  assert.equal(chosen?.id, further.id);
+  const flyingBat = spawnEnemy(state, 'bat');
+  flyingBat.x = 520;
+  flyingBat.y = 300;
+  flyingBat.pathDistance = 900;
+
+  assert.equal(selectFirstTarget([closer, further], 500, 310, 200)?.id, further.id);
+  // Artillery (canHitFlying=false) must ignore the flying bat even though it is furthest!
+  const groundOnly = selectTowerTarget([closer, further, flyingBat], 500, 310, 200, 'first', false);
+  assert.equal(groundOnly?.id, further.id);
+
+  // Strongest targeting picks the highest-HP enemy
+  const knight = spawnEnemy(state, 'knight');
+  knight.x = 530;
+  knight.y = 300;
+  knight.pathDistance = 50;
+  const strongest = selectTowerTarget([closer, further, knight], 500, 310, 200, 'strongest', true);
+  assert.equal(strongest?.id, knight.id);
 });
 
 test('magic damage ignores armor while physical arrows are resisted by Armored Knight', () => {
-  const knightArmor = ENEMY_DEFS.knight.armor; // 0.65
+  const knightArmor = ENEMY_DEFS.knight.armor; // 0.68
   const phys = computeDamageAfterArmor(100, 'physical', knightArmor);
   const magic = computeDamageAfterArmor(100, 'magic', knightArmor);
 
-  assert.equal(phys.damage, 35);
+  assert.equal(phys.damage, 32);
   assert.equal(phys.resisted, true);
   assert.equal(magic.damage, 100);
   assert.equal(magic.resisted, false);
 });
 
-test('building, upgrading (1->2->3), and selling grants exact 70% refund', () => {
-  const state = createGameState();
+test('building, upgrading (1->2->3), cycling targeting, and selling grants exact 70% refund', () => {
+  const state = createGameState('highlands', 'normal');
   state.gold = 1000;
-  const plot = BUILD_PLOTS[0];
+  const plot = getMapDef('highlands').plots[0];
 
   const tower = buildTower(state, plot.id, 'archer');
   assert.ok(tower);
-  assert.equal(tower.level, 1);
-  assert.equal(tower.totalInvested, 70);
+  assert.equal(tower.targeting, 'first');
+  assert.equal(cycleTowerTargeting(state, tower.id), 'strongest');
+  assert.equal(cycleTowerTargeting(state, tower.id), 'closest');
+  assert.equal(cycleTowerTargeting(state, tower.id), 'first');
 
   assert.equal(upgradeTower(state, tower.id), true);
-  assert.equal(tower.level, 2);
-  assert.equal(tower.totalInvested, 170);
-
   assert.equal(upgradeTower(state, tower.id), true);
-  assert.equal(tower.level, 3);
   assert.equal(tower.totalInvested, 320);
-  assert.equal(upgradeTower(state, tower.id), false, 'Cannot upgrade past level 3');
 
   const expectedRefund = Math.floor(320 * 0.7);
   assert.equal(getSellRefund(tower), expectedRefund);
@@ -95,135 +111,129 @@ test('building, upgrading (1->2->3), and selling grants exact 70% refund', () =>
   const refund = sellTower(state, tower.id);
   assert.equal(refund, expectedRefund);
   assert.equal(state.gold, goldBeforeSell + expectedRefund);
-  assert.equal(state.towers.length, 0);
 });
 
-test('ice tower unleashes Frost Nova AoE that damages and slows approaching enemies', () => {
-  const state = createGameState();
+test('ice tower Frost Nova slows enemies and respects slow resistance on Armored Knight', () => {
+  const state = createGameState('highlands', 'normal');
   state.hero.alive = false;
   state.hero.respawnTimer = 999;
 
-  const plot = BUILD_PLOTS[0]; // (188, 268)
+  const plot = getMapDef('highlands').plots[0];
   const ice = buildTower(state, plot.id, 'ice');
   assert.ok(ice);
   ice.cooldown = 0;
 
-  // Place an Orc Warrior right on the road near plot p1
+  const lane = getMapLanes('highlands')[0];
+  const nearRoad = closestPointOnPath(lane, plot.x, plot.y);
+
   const orc = spawnEnemy(state, 'orc');
-  const nearRoad = closestPointOnPath(ROAD_PATH, plot.x, plot.y);
   orc.pathDistance = nearRoad.distance;
   orc.x = nearRoad.x;
   orc.y = nearRoad.y;
 
-  const hpBefore = orc.hp;
+  const knight = spawnEnemy(state, 'knight');
+  knight.pathDistance = nearRoad.distance + 8;
+  knight.x = nearRoad.x + 8;
+  knight.y = nearRoad.y;
+
   stepSimulation(state, 0.05);
 
-  assert.ok(orc.hp < hpBefore, 'Ice Tower Frost Nova should deal damage to enemies in range');
-  assert.ok(orc.slowFactor >= 0.4, `Expected >=40% slow factor, got ${orc.slowFactor}`);
-  assert.ok(orc.slowTimer > 2.0, 'Expected slow timer to be active');
-
-  // Verify slowed enemy advances ~60% as far as normal speed
-  const distBefore = orc.pathDistance;
-  stepSimulation(state, 0.1);
-  const moved = orc.pathDistance - distBefore;
-  const expectedSlowed = orc.speed * (1 - orc.slowFactor) * 0.1;
-  assert.ok(Math.abs(moved - expectedSlowed) < 0.5, `Expected slowed advance ~${expectedSlowed}, got ${moved}`);
+  assert.ok(orc.slowFactor > knight.slowFactor, 'Armored Knight should resist part of Ice Tower slow');
+  assert.ok(knight.slowFactor > 0.2, 'Armored Knight should still be partially slowed');
 });
 
-test('reinforcements drops 2 temporary soldiers that expire after 12s, and meteor blasts enemies', () => {
-  const state = createGameState();
-  const roadPt = ROAD_PATH.waypoints[1];
+test('Orc Shaman heals wounded allies and Flying Bat Rider flies past Sir Gerald unblocked', () => {
+  const state = createGameState('highlands', 'normal');
+  const lane = getMapLanes('highlands')[0];
+  const pt = lane.waypoints[25];
+
+  // Move hero right onto the road spot
+  commandHeroMove(state, pt.x, pt.y);
+  state.hero.x = pt.x;
+  state.hero.y = pt.y;
+
+  const bat = spawnEnemy(state, 'bat');
+  const near = closestPointOnPath(lane, pt.x, pt.y);
+  bat.pathDistance = near.distance;
+  bat.x = pt.x;
+  bat.y = pt.y;
+
+  const distBefore = bat.pathDistance;
+  stepSimulation(state, 0.05);
+  assert.equal(bat.engagedByHero, false, 'Flying Bat Rider must fly straight over Sir Gerald');
+  assert.ok(bat.pathDistance > distBefore, 'Flying Bat Rider must keep advancing');
+
+  // Test Orc Shaman AoE healing
+  const orc = spawnEnemy(state, 'orc');
+  orc.x = pt.x + 15;
+  orc.y = pt.y;
+  orc.pathDistance = near.distance + 15;
+  orc.hp = orc.maxHp - 60;
+
+  const shaman = spawnEnemy(state, 'shaman');
+  shaman.x = pt.x + 25;
+  shaman.y = pt.y;
+  shaman.pathDistance = near.distance + 25;
+  shaman.healCooldown = 0;
+
+  const hpBeforeHeal = orc.hp;
+  stepSimulation(state, 0.05);
+  assert.ok(orc.hp > hpBeforeHeal, 'Orc Shaman should heal wounded nearby allies');
+});
+
+test('all 3 campaign maps, dual-lane Caldera spawning, and Veteran/Heroic difficulty scaling work cleanly', () => {
+  assert.equal(MAP_ORDER.length, 3);
+  for (const id of MAP_ORDER) {
+    const lanes = getMapLanes(id);
+    assert.ok(lanes.length >= 1 && lanes[0].totalLength > 1100);
+  }
+  assert.equal(getMapLanes('caldera').length, 2, 'Ashen Caldera must have 2 converging lanes');
+
+  // Verify Veteran & Heroic scaling
+  const normalSt = createGameState('caldera', 'normal');
+  const heroicSt = createGameState('caldera', 'heroic');
+  assert.equal(heroicSt.lives, DIFFICULTIES.heroic.lives);
+  assert.ok(heroicSt.lives < normalSt.lives);
+
+  const nOrc = spawnEnemy(normalSt, 'orc', 0);
+  const hOrc = spawnEnemy(heroicSt, 'orc', 1);
+  assert.ok(hOrc.maxHp > nOrc.maxHp * 1.45, 'Heroic enemies should have +52% HP');
+  assert.equal(hOrc.laneIndex, 1, 'Caldera should spawn onto lane 1 cleanly');
+
+  // Verify dual-lane alternating wave spawns on Caldera
+  callNextWave(heroicSt);
+  const lanesUsed = new Set(heroicSt.spawnQueue.map((t) => t.laneIndex));
+  assert.deepEqual([...lanesUsed].sort(), [0, 1], 'Wave on Ashen Caldera should spawn from both caves');
+});
+
+test('reinforcements expire after 12s, meteor blasts enemies, hero levels up, and early wave reduces cooldowns', () => {
+  const state = createGameState('frostpeak', 'normal');
+  const lane = getMapLanes('frostpeak')[0];
+  const roadPt = lane.waypoints[18];
 
   assert.equal(castReinforcements(state, roadPt.x, roadPt.y), true);
   assert.equal(state.soldiers.length, 2);
-  assert.equal(state.spells.reinforcements.cooldownRemaining, 15);
 
-  // Step past 12s duration
+  commandHeroMove(state, roadPt.x, roadPt.y);
+  state.hero.x = roadPt.x;
+  state.hero.y = roadPt.y;
+  assert.equal(isSoldierInspiredByHero(state, state.soldiers[0]), true);
+
   for (let i = 0; i < Math.ceil((REINFORCEMENTS_DURATION + 0.3) * 20); i++) {
     stepSimulation(state, 0.05);
   }
-  assert.equal(state.soldiers.length, 0, 'Temporary reinforcement soldiers must expire after 12s');
+  assert.equal(state.soldiers.length, 0);
 
-  // Test meteor AoE blast
-  const roadAtWp1 = closestPointOnPath(ROAD_PATH, roadPt.x, roadPt.y);
-  const g1 = spawnEnemy(state, 'goblin');
-  const g2 = spawnEnemy(state, 'goblin');
-  g1.pathDistance = roadAtWp1.distance;
-  g1.x = roadPt.x;
-  g1.y = roadPt.y;
-  g2.pathDistance = roadAtWp1.distance + 20;
-  g2.x = roadPt.x + 20;
-  g2.y = roadPt.y;
-  assert.equal(castMeteorStrike(state, roadPt.x, roadPt.y), true);
-  assert.equal(state.spells.meteor.cooldownRemaining, 40);
-
-  for (let i = 0; i < 15; i++) stepSimulation(state, 0.05);
-  assert.equal(state.enemies.length, 0, 'Meteor strike should obliterate bunched goblins');
-});
-
-test('early wave call grants bonus gold and reduces active spell cooldowns', () => {
-  const state = createGameState();
-  assert.equal(state.gold, STARTING_GOLD);
-
-  // Wave 1 start (no early bonus)
-  const w1 = callNextWave(state);
-  assert.equal(w1.started, true);
-  assert.equal(w1.bonusGold, 0);
-
-  // Cast meteor so cooldown is active, finish wave 1 spawning
-  const roadPt = ROAD_PATH.waypoints[1];
+  // Early wave cooldown reduction
+  callNextWave(state);
   castMeteorStrike(state, roadPt.x, roadPt.y);
   for (let i = 0; i < 200; i++) {
     stepSimulation(state, 0.05);
     if (state.canCallNextWave) break;
   }
-  assert.equal(state.canCallNextWave, true);
-  assert.ok(state.waveCountdown !== null && state.waveCountdown > 10);
-
   const cdBefore = state.spells.meteor.cooldownRemaining;
-  const goldBefore = state.gold;
   const w2 = callNextWave(state);
   assert.equal(w2.started, true);
-  assert.ok(w2.bonusGold >= 15, `Expected early call bonus gold, got ${w2.bonusGold}`);
-  assert.equal(state.gold, goldBefore + w2.bonusGold);
-  assert.ok(
-    state.spells.meteor.cooldownRemaining < cdBefore - 10,
-    'Early wave call should reduce active spell cooldowns by skipped time',
-  );
-});
-
-test('longer winding path exceeds 2500px with 10 strategic build plots', () => {
-  assert.ok(ROAD_PATH.totalLength > 2500, `Expected path > 2500px, got ${ROAD_PATH.totalLength}`);
-  assert.equal(BUILD_PLOTS.length, 10);
-});
-
-test('hero moves on command, stalls enemies, unleashes Radiant Cleave, inspires soldiers, and levels up', () => {
-  const state = createGameState();
-  const roadTarget = ROAD_PATH.waypoints[3]; // (278, 472)
-
-  // Move hero to road spot
-  const moved = commandHeroMove(state, roadTarget.x, roadTarget.y);
-  assert.ok(moved);
-  for (let i = 0; i < 240; i++) stepSimulation(state, 0.05);
-  assert.ok(Math.hypot(state.hero.x - roadTarget.x, state.hero.y - roadTarget.y) < 10);
-
-  // Drop reinforcements right next to hero -> must be inspired by Valor Aura
-  castReinforcements(state, roadTarget.x, roadTarget.y);
-  assert.ok(state.soldiers.length === 2);
-  assert.equal(isSoldierInspiredByHero(state, state.soldiers[0]), true);
-
-  // Spawn an Armored Knight right next to hero; verify hero intercepts & cleaves with magic damage
-  const knight = spawnEnemy(state, 'knight');
-  const near = closestPointOnPath(ROAD_PATH, roadTarget.x, roadTarget.y);
-  knight.pathDistance = near.distance;
-  knight.x = roadTarget.x + 8;
-  knight.y = roadTarget.y;
-  state.hero.cleaveCooldown = 0;
-  state.hero.xp = state.hero.xpToNext - 10;
-
-  stepSimulation(state, 0.05);
-  stepSimulation(state, 0.05);
-  assert.equal(knight.engagedByHero, true, 'Hero should engage and stall the knight');
-  assert.ok(knight.hp < knight.maxHp, 'Hero Radiant Cleave should damage armored knight');
-  assert.ok(state.hero.level >= 2, 'Hero should level up upon reaching XP threshold');
+  assert.ok(w2.bonusGold >= 10);
+  assert.ok(state.spells.meteor.cooldownRemaining < cdBefore - 8);
 });

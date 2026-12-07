@@ -1,133 +1,132 @@
 import type {
+  DifficultyConfig,
+  DifficultyId,
   EnemyDefinition,
   EnemyType,
-  PlotConfig,
   TowerDefinition,
   TowerType,
-  Vec2,
   WaveDefinition,
 } from './types.ts';
 
 export const GAME_WIDTH = 1280;
 export const GAME_HEIGHT = 720;
-export const STARTING_GOLD = 240;
-export const STARTING_LIVES = 20;
 export const SELL_REFUND_RATE = 0.7;
-export const NEXT_WAVE_COUNTDOWN_SECONDS = 16;
+export const NEXT_WAVE_COUNTDOWN_SECONDS = 15;
 export const ROAD_WIDTH = 46;
 
 export const REINFORCEMENTS_COOLDOWN = 15;
 export const REINFORCEMENTS_DURATION = 12;
 export const METEOR_COOLDOWN = 40;
-export const METEOR_DAMAGE = 185;
-export const METEOR_RADIUS = 96;
+export const METEOR_DAMAGE = 210;
+export const METEOR_RADIUS = 102;
 export const METEOR_FALL_DURATION = 0.45;
 
-export const HERO_MOVE_SPEED = 152;
+export const HERO_MOVE_SPEED = 154;
 export const HERO_INTERCEPT_RADIUS = 76;
 export const HERO_AURA_RADIUS = 118;
 export const HERO_AURA_DAMAGE_MULT = 1.2;
-export const HERO_CLEAVE_COOLDOWN = 7.0;
+export const HERO_CLEAVE_COOLDOWN = 7.2;
 export const HERO_CLEAVE_RADIUS = 68;
-export const HERO_RESPAWN_SECONDS = 14;
-export const HERO_SPAWN_POS: Vec2 = { x: 1098, y: 364 };
+export const HERO_RESPAWN_SECONDS = 15;
 
 export const HERO_LEVEL_STATS = [
-  { maxHp: 300, damage: 18, armor: 0.3, cleaveDamage: 42, xpToNext: 120 },
-  { maxHp: 375, damage: 24, armor: 0.36, cleaveDamage: 58, xpToNext: 220 },
-  { maxHp: 460, damage: 31, armor: 0.42, cleaveDamage: 76, xpToNext: 360 },
-  { maxHp: 560, damage: 39, armor: 0.48, cleaveDamage: 96, xpToNext: 540 },
-  { maxHp: 680, damage: 48, armor: 0.54, cleaveDamage: 120, xpToNext: 0 },
+  { maxHp: 300, damage: 18, armor: 0.3, cleaveDamage: 44, xpToNext: 130 },
+  { maxHp: 375, damage: 24, armor: 0.36, cleaveDamage: 60, xpToNext: 240 },
+  { maxHp: 460, damage: 31, armor: 0.42, cleaveDamage: 78, xpToNext: 380 },
+  { maxHp: 560, damage: 39, armor: 0.48, cleaveDamage: 98, xpToNext: 560 },
+  { maxHp: 680, damage: 48, armor: 0.54, cleaveDamage: 122, xpToNext: 0 },
 ] as const;
 
-export const PATH_WAYPOINTS: Vec2[] = [
-  { x: 72, y: 162 },
-  { x: 230, y: 162 },
-  { x: 278, y: 204 },
-  { x: 278, y: 472 },
-  { x: 322, y: 526 },
-  { x: 430, y: 526 },
-  { x: 476, y: 472 },
-  { x: 476, y: 210 },
-  { x: 522, y: 152 },
-  { x: 648, y: 152 },
-  { x: 696, y: 206 },
-  { x: 696, y: 514 },
-  { x: 744, y: 568 },
-  { x: 862, y: 568 },
-  { x: 912, y: 514 },
-  { x: 912, y: 232 },
-  { x: 962, y: 184 },
-  { x: 1054, y: 196 },
-  { x: 1098, y: 252 },
-  { x: 1098, y: 364 },
-  { x: 1186, y: 394 },
-];
+export const DIFFICULTIES: Record<DifficultyId, DifficultyConfig> = {
+  normal: {
+    id: 'normal',
+    name: 'Normal',
+    description: '20 Lives • Balanced challenge',
+    lives: 20,
+    hpMult: 1.0,
+    speedMult: 1.0,
+    scoreMult: 1.0,
+    color: '#6ee787',
+  },
+  veteran: {
+    id: 'veteran',
+    name: 'Veteran',
+    description: '15 Lives • +28% HP • +10% Speed • 1.3× Score',
+    lives: 15,
+    hpMult: 1.28,
+    speedMult: 1.1,
+    scoreMult: 1.3,
+    color: '#ffb74d',
+  },
+  heroic: {
+    id: 'heroic',
+    name: 'Heroic',
+    description: '10 Lives • +52% HP • +16% Speed • 1.7× Score',
+    lives: 10,
+    hpMult: 1.52,
+    speedMult: 1.16,
+    scoreMult: 1.7,
+    color: '#ff6b6b',
+  },
+};
 
-export const BUILD_PLOTS: PlotConfig[] = [
-  { id: 'p1', x: 188, y: 268 }, // Inside first bend (clear of cave skull)
-  { id: 'p2', x: 190, y: 428 }, // West of lower leg 1
-  { id: 'p3', x: 378, y: 422 }, // Lower-left U-bend interior
-  { id: 'p4', x: 378, y: 256 }, // Upper-left interior between leg 1 & 2
-  { id: 'p5', x: 586, y: 256 }, // Upper-center inverted-U interior
-  { id: 'p6', x: 586, y: 444 }, // Lower-center between leg 2 & 3
-  { id: 'p7', x: 804, y: 466 }, // Lower-right U-bend interior
-  { id: 'p8', x: 804, y: 290 }, // Mid-right interior between leg 3 & 4
-  { id: 'p9', x: 1006, y: 294 }, // Upper-right final bend interior
-  { id: 'p10', x: 1012, y: 474 }, // Outer final gate defense
-];
+export const DIFFICULTY_ORDER: DifficultyId[] = ['normal', 'veteran', 'heroic'];
 
 export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
   archer: {
     type: 'archer',
     name: 'Archer Tower',
     shortName: 'Archer',
-    description: 'Fast arrows • High single-target DPS',
+    description: 'Fast arrows • Hits ground & flying',
     damageType: 'physical',
     accentColor: 0x62b850,
+    canHitFlying: true,
     levels: [
-      { cost: 70, damage: 12, fireRate: 1.45, range: 195, projectileSpeed: 540 },
-      { cost: 100, damage: 22, fireRate: 1.65, range: 215, projectileSpeed: 600 },
-      { cost: 150, damage: 36, fireRate: 1.9, range: 240, projectileSpeed: 660 },
+      { cost: 70, damage: 13, fireRate: 1.48, range: 200, projectileSpeed: 560 },
+      { cost: 100, damage: 23, fireRate: 1.68, range: 222, projectileSpeed: 620 },
+      { cost: 150, damage: 38, fireRate: 1.92, range: 248, projectileSpeed: 680 },
     ],
   },
   ice: {
     type: 'ice',
     name: 'Ice Tower',
     shortName: 'Ice',
-    description: 'Frost Nova AoE • Chills & slows enemies',
+    description: 'Frost Nova AoE • Chills & slows all foes',
     damageType: 'frost',
     accentColor: 0x4cc9f0,
+    canHitFlying: true,
     levels: [
-      { cost: 70, damage: 14, fireRate: 0.5, range: 165, slowFactor: 0.4, slowDuration: 2.6 },
-      { cost: 100, damage: 24, fireRate: 0.55, range: 185, slowFactor: 0.48, slowDuration: 3.2 },
-      { cost: 150, damage: 40, fireRate: 0.62, range: 208, slowFactor: 0.56, slowDuration: 3.8 },
+      { cost: 70, damage: 14, fireRate: 0.48, range: 162, slowFactor: 0.38, slowDuration: 2.5 },
+      { cost: 100, damage: 24, fireRate: 0.54, range: 182, slowFactor: 0.46, slowDuration: 3.1 },
+      { cost: 150, damage: 40, fireRate: 0.6, range: 204, slowFactor: 0.54, slowDuration: 3.6 },
     ],
   },
   mage: {
     type: 'mage',
     name: 'Mage Tower',
     shortName: 'Mage',
-    description: 'Arcane bolts • Ignores enemy armor',
+    description: 'Arcane bolts • Ignores armor • Hits flying',
     damageType: 'magic',
     accentColor: 0xb166f2,
+    canHitFlying: true,
     levels: [
-      { cost: 100, damage: 28, fireRate: 0.72, range: 178, projectileSpeed: 390 },
-      { cost: 130, damage: 50, fireRate: 0.8, range: 198, projectileSpeed: 430 },
-      { cost: 180, damage: 82, fireRate: 0.9, range: 220, projectileSpeed: 470 },
+      { cost: 100, damage: 30, fireRate: 0.72, range: 180, projectileSpeed: 400 },
+      { cost: 130, damage: 54, fireRate: 0.8, range: 200, projectileSpeed: 440 },
+      { cost: 180, damage: 88, fireRate: 0.9, range: 224, projectileSpeed: 480 },
     ],
   },
   artillery: {
     type: 'artillery',
     name: 'Artillery',
     shortName: 'Artillery',
-    description: 'Explosive shells • AoE splash damage',
+    description: 'Massive ground AoE • Ground targets only',
     damageType: 'explosive',
     accentColor: 0xe88635,
+    canHitFlying: false,
     levels: [
-      { cost: 120, damage: 28, fireRate: 0.44, range: 185, splashRadius: 68, projectileSpeed: 290 },
-      { cost: 150, damage: 48, fireRate: 0.48, range: 205, splashRadius: 78, projectileSpeed: 310 },
-      { cost: 200, damage: 80, fireRate: 0.54, range: 228, splashRadius: 92, projectileSpeed: 330 },
+      { cost: 120, damage: 32, fireRate: 0.43, range: 188, splashRadius: 72, projectileSpeed: 295 },
+      { cost: 150, damage: 54, fireRate: 0.47, range: 208, splashRadius: 82, projectileSpeed: 315 },
+      { cost: 200, damage: 88, fireRate: 0.53, range: 230, splashRadius: 96, projectileSpeed: 335 },
     ],
   },
 };
@@ -138,10 +137,10 @@ export const ENEMY_DEFS: Record<EnemyType, EnemyDefinition> = {
   goblin: {
     type: 'goblin',
     name: 'Goblin',
-    maxHp: 60,
-    speed: 94,
+    maxHp: 74,
+    speed: 104,
     armor: 0,
-    meleeDamage: 5,
+    meleeDamage: 6,
     meleeRate: 1.0,
     bounty: 8,
     livesCost: 1,
@@ -150,125 +149,164 @@ export const ENEMY_DEFS: Record<EnemyType, EnemyDefinition> = {
   orc: {
     type: 'orc',
     name: 'Orc Warrior',
-    maxHp: 180,
-    speed: 60,
+    maxHp: 225,
+    speed: 65,
     armor: 0.15,
-    meleeDamage: 14,
+    meleeDamage: 15,
     meleeRate: 0.9,
     bounty: 13,
     livesCost: 1,
     radius: 15,
   },
+  bat: {
+    type: 'bat',
+    name: 'Goblin Bat Rider',
+    maxHp: 135,
+    speed: 96,
+    armor: 0,
+    flying: true,
+    meleeDamage: 0,
+    meleeRate: 0,
+    bounty: 13,
+    livesCost: 1,
+    radius: 14,
+  },
+  shaman: {
+    type: 'shaman',
+    name: 'Orc Shaman',
+    maxHp: 200,
+    speed: 58,
+    armor: 0.1,
+    healAmount: 30,
+    healRadius: 105,
+    healCooldown: 3.1,
+    meleeDamage: 10,
+    meleeRate: 0.85,
+    bounty: 18,
+    livesCost: 1,
+    radius: 14,
+  },
   knight: {
     type: 'knight',
     name: 'Armored Knight',
-    maxHp: 295,
-    speed: 44,
-    armor: 0.65,
-    meleeDamage: 19,
+    maxHp: 375,
+    speed: 48,
+    armor: 0.68,
+    slowResist: 0.35,
+    meleeDamage: 22,
     meleeRate: 0.85,
-    bounty: 20,
+    bounty: 21,
     livesCost: 2,
     radius: 16,
   },
   troll: {
     type: 'troll',
     name: 'Forest Troll',
-    maxHp: 3250,
-    speed: 34,
-    armor: 0.25,
-    meleeDamage: 58,
-    meleeRate: 0.62,
-    bounty: 160,
+    maxHp: 4400,
+    speed: 37,
+    armor: 0.28,
+    slowResist: 0.5,
+    meleeDamage: 68,
+    meleeRate: 0.65,
+    bounty: 180,
     livesCost: 20,
     radius: 25,
     isBoss: true,
-    regenPerSec: 10,
-    slamSplashRadius: 54,
+    regenPerSec: 15,
+    slamSplashRadius: 58,
   },
 };
 
 export const WAVES: WaveDefinition[] = [
   {
     index: 1,
-    title: 'Goblin Scouts',
-    preview: '10× Goblin (Fast)',
-    groups: [{ type: 'goblin', count: 10, spacing: 0.8 }],
-    clearBonus: 22,
+    title: 'Goblin Rush',
+    preview: '12× Goblin (Fast)',
+    groups: [{ type: 'goblin', count: 12, spacing: 0.68 }],
+    clearBonus: 20,
   },
   {
     index: 2,
-    title: 'Raiding Party',
-    preview: '8× Goblin, 5× Orc Warrior',
+    title: 'Shaman Warband',
+    preview: '10× Goblin, 6× Orc Warrior, 2× Orc Shaman (Healer!)',
     groups: [
-      { type: 'goblin', count: 8, spacing: 0.68 },
-      { type: 'orc', count: 5, spacing: 1.25, delayBefore: 1.3 },
+      { type: 'goblin', count: 10, spacing: 0.55 },
+      { type: 'orc', count: 6, spacing: 1.05, delayBefore: 1.0 },
+      { type: 'shaman', count: 2, spacing: 1.6, delayBefore: 0.4 },
     ],
     clearBonus: 26,
   },
   {
     index: 3,
-    title: 'Goblin Swarm',
-    preview: '18× Goblin, 7× Orc Warrior',
+    title: 'Sky Raiders',
+    preview: '8× Bat Rider (FLYING!), 16× Goblin, 5× Orc',
     groups: [
-      { type: 'goblin', count: 18, spacing: 0.38 },
-      { type: 'orc', count: 7, spacing: 0.95, delayBefore: 1.4 },
+      { type: 'bat', count: 8, spacing: 0.9 },
+      { type: 'goblin', count: 16, spacing: 0.34, delayBefore: 1.0 },
+      { type: 'orc', count: 5, spacing: 0.9, delayBefore: 0.8 },
     ],
     clearBonus: 32,
   },
   {
     index: 4,
-    title: 'Iron Vanguard',
-    preview: '5× Armored Knight (High Armor!), 12× Goblin',
+    title: 'Iron Phalanx',
+    preview: '6× Armored Knight (68% Armor), 3× Shaman, 12× Goblin',
     groups: [
-      { type: 'knight', count: 5, spacing: 1.5 },
-      { type: 'goblin', count: 12, spacing: 0.48, delayBefore: 1.3 },
+      { type: 'knight', count: 6, spacing: 1.3 },
+      { type: 'shaman', count: 3, spacing: 1.4, delayBefore: 0.6 },
+      { type: 'goblin', count: 12, spacing: 0.42, delayBefore: 1.0 },
     ],
     clearBonus: 38,
   },
   {
     index: 5,
-    title: 'Warband Charge',
-    preview: '13× Orc, 18× Goblin, 6× Armored Knight',
+    title: 'Wings & Axes',
+    preview: '12× Bat Rider (Flying), 13× Orc, 4× Shaman, 6× Knight',
     groups: [
-      { type: 'orc', count: 13, spacing: 0.82 },
-      { type: 'goblin', count: 18, spacing: 0.34, delayBefore: 1.1 },
-      { type: 'knight', count: 6, spacing: 1.25, delayBefore: 1.2 },
+      { type: 'orc', count: 13, spacing: 0.72 },
+      { type: 'bat', count: 12, spacing: 0.65, delayBefore: 0.9 },
+      { type: 'shaman', count: 4, spacing: 1.2, delayBefore: 0.5 },
+      { type: 'knight', count: 6, spacing: 1.15, delayBefore: 0.9 },
     ],
-    clearBonus: 44,
+    clearBonus: 46,
   },
   {
     index: 6,
-    title: 'Steel Phalanx',
-    preview: '10× Armored Knight, 11× Orc, 16× Goblin',
+    title: 'Relentless Siege',
+    preview: '11× Armored Knight, 12× Bat Rider, 5× Shaman, 18× Goblin',
     groups: [
-      { type: 'knight', count: 10, spacing: 1.1 },
-      { type: 'orc', count: 11, spacing: 0.78, delayBefore: 1.0 },
-      { type: 'goblin', count: 16, spacing: 0.32, delayBefore: 1.0 },
+      { type: 'knight', count: 11, spacing: 0.95 },
+      { type: 'shaman', count: 5, spacing: 1.1, delayBefore: 0.5 },
+      { type: 'bat', count: 12, spacing: 0.58, delayBefore: 0.8 },
+      { type: 'goblin', count: 18, spacing: 0.26, delayBefore: 0.7 },
     ],
-    clearBonus: 50,
+    clearBonus: 54,
   },
   {
     index: 7,
-    title: 'Siege Prelude',
-    preview: '24× Goblin, 15× Orc, 11× Armored Knight',
+    title: 'Dark Tide',
+    preview: '16× Bat Rider, 16× Orc, 12× Knight, 6× Shaman, 24× Goblin',
     groups: [
-      { type: 'goblin', count: 24, spacing: 0.28 },
-      { type: 'orc', count: 15, spacing: 0.68, delayBefore: 1.2 },
-      { type: 'knight', count: 11, spacing: 1.0, delayBefore: 1.1 },
+      { type: 'goblin', count: 24, spacing: 0.24 },
+      { type: 'bat', count: 16, spacing: 0.5, delayBefore: 0.8 },
+      { type: 'orc', count: 16, spacing: 0.58, delayBefore: 0.8 },
+      { type: 'knight', count: 12, spacing: 0.9, delayBefore: 0.8 },
+      { type: 'shaman', count: 6, spacing: 1.0, delayBefore: 0.4 },
     ],
-    clearBonus: 60,
+    clearBonus: 65,
   },
   {
     index: 8,
     title: 'Wrath of the Forest Troll',
-    preview: 'BOSS: Forest Troll + 12× Orc, 10× Knight, 24× Goblin',
+    preview: 'BOSS: Forest Troll + 6× Shaman, 14× Bat Rider, 12× Knight, 22× Goblin',
     groups: [
-      { type: 'orc', count: 12, spacing: 0.7 },
-      { type: 'troll', count: 1, spacing: 2.0, delayBefore: 1.6 },
-      { type: 'knight', count: 10, spacing: 1.0, delayBefore: 1.8 },
-      { type: 'goblin', count: 24, spacing: 0.28, delayBefore: 1.2 },
+      { type: 'orc', count: 12, spacing: 0.6 },
+      { type: 'troll', count: 1, spacing: 2.0, delayBefore: 1.2 },
+      { type: 'shaman', count: 6, spacing: 1.1, delayBefore: 0.5 },
+      { type: 'bat', count: 14, spacing: 0.55, delayBefore: 1.0 },
+      { type: 'knight', count: 12, spacing: 0.9, delayBefore: 1.0 },
+      { type: 'goblin', count: 22, spacing: 0.24, delayBefore: 0.9 },
     ],
-    clearBonus: 100,
+    clearBonus: 120,
   },
 ];
