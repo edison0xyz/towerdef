@@ -7,7 +7,7 @@ import {
   TOWER_ORDER,
   WAVES,
 } from '../rules/config.ts';
-import { getSellRefund, getTowerStats, getUpgradeCost } from '../rules/simulation.ts';
+import { getSellRefund, getUpgradeCost } from '../rules/simulation.ts';
 import { loadProgress } from '../rules/storage.ts';
 import type { GameState, SpellType, TowerEntity, TowerType } from '../rules/types.ts';
 import type { BattleScene } from './BattleScene.ts';
@@ -38,6 +38,7 @@ export class HudScene extends Phaser.Scene {
   private heroLevelText!: Phaser.GameObjects.Text;
   private heroCdText!: Phaser.GameObjects.Text;
   private heroPortraitImg!: Phaser.GameObjects.Image;
+  private meteorIconImg!: Phaser.GameObjects.Image;
   private modeHintText!: Phaser.GameObjects.Text;
 
   // Next-wave skull at Goblin Cave entrance
@@ -337,6 +338,7 @@ export class HudScene extends Phaser.Scene {
 
     this.reinforceCdText = makeSpellZone(58, 654, 'reinforcements', 'Reinforce', '1');
     this.meteorCdText = makeSpellZone(150, 654, 'meteor', 'Meteor', '2');
+    this.meteorIconImg = this.add.image(150, 654, 'fx-meteor').setScale(0.32).setDepth(102);
 
     // Hero Portrait button (bottom-left dock, hotkey [H])
     const hx = 244;
@@ -441,14 +443,8 @@ export class HudScene extends Phaser.Scene {
         this.spellGraphics.lineTo(x - 14, y + 10);
         this.spellGraphics.strokePath();
       } else {
-        // Blazing meteor fireball
-        this.spellGraphics.fillStyle(ready ? 0xff4d1a : 0x664036, 0.45);
-        this.spellGraphics.fillCircle(x, y, 22);
-        this.spellGraphics.fillStyle(ready ? 0xff7724 : 0x755246, 1);
-        this.spellGraphics.fillCircle(x + 3, y + 3, 13);
-        this.spellGraphics.fillTriangle(x - 18, y - 18, x + 10, y - 6, x - 6, y + 10);
-        this.spellGraphics.fillStyle(ready ? 0xfff08a : 0x998c72, 1);
-        this.spellGraphics.fillCircle(x + 4, y + 4, 6.5);
+        // Hand-painted meteor sprite icon
+        this.meteorIconImg.setAlpha(ready ? 1 : 0.45);
       }
 
       // Cooldown curtain overlay
@@ -516,10 +512,6 @@ export class HudScene extends Phaser.Scene {
     } else if (mode.kind === 'hero_move') {
       this.modeHintText
         .setText('Click anywhere on the battlefield to move Sir Gerald (Hero)  •  Right-click or ESC to cancel')
-        .setVisible(true);
-    } else if (mode.kind === 'rally_pick') {
-      this.modeHintText
-        .setText('Click on the road inside the blue circle to set Barracks Rally Point  •  ESC to cancel')
         .setVisible(true);
     } else {
       this.modeHintText.setVisible(false);
@@ -863,8 +855,8 @@ export class HudScene extends Phaser.Scene {
           const nextStats = def.levels[tower.level as 1 | 2];
           this.battle.setPreviewRange(cx, cy, nextStats.range, 0x7ef28d);
           const statDesc =
-            tower.type === 'barracks'
-              ? `${nextStats.soldierCount} soldiers • ${nextStats.soldierHp} HP • ${nextStats.soldierDamage} dmg`
+            tower.type === 'ice'
+              ? `Dmg ${nextStats.damage} • Slow ${Math.round((nextStats.slowFactor ?? 0.4) * 100)}% • Range ${nextStats.range}`
               : `Dmg ${nextStats.damage} • Range ${nextStats.range}`;
           this.showRadialTooltip(cx, cy + 104, `Upgrade to Lv.${tower.level + 1} (${upgradeCost}g) — ${statDesc}`);
         }
@@ -927,59 +919,6 @@ export class HudScene extends Phaser.Scene {
         ev.stopPropagation();
         this.battle.consumeUiClick();
         this.battle.actionSellTower(tower.id);
-      });
-      this.radialContainer.add([btnG, label, zone]);
-    }
-
-    // 3. RALLY FLAG button (right side — Barracks only!)
-    if (tower.type === 'barracks') {
-      const bx = cx + ringRadius;
-      const by = cy;
-      const btnG = this.add.graphics();
-      const drawBtn = (hover: boolean) => {
-        btnG.clear();
-        btnG.fillStyle(hover ? 0x26486e : 0x1d314a, 1);
-        btnG.fillCircle(bx, by, 23);
-        btnG.lineStyle(hover ? 3 : 2, 0x62c5ff, 1);
-        btnG.strokeCircle(bx, by, 23);
-        // Flag icon
-        btnG.lineStyle(2.2, 0xf2e3b8, 1);
-        btnG.beginPath();
-        btnG.moveTo(bx - 5, by + 8);
-        btnG.lineTo(bx - 5, by - 9);
-        btnG.strokePath();
-        btnG.fillStyle(0x62c5ff, 1);
-        btnG.fillTriangle(bx - 5, by - 9, bx + 9, by - 4, bx - 5, by + 1);
-      };
-      drawBtn(false);
-
-      const label = this.add
-        .text(bx, by + 20, 'Rally', {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-          fontSize: '11px',
-          fontStyle: 'bold',
-          color: '#8cd8ff',
-          backgroundColor: 'rgba(18,24,32,0.95)',
-          padding: { x: 5, y: 1 },
-        })
-        .setOrigin(0.5);
-
-      const zone = this.add.zone(bx, by, 52, 52).setInteractive({ useHandCursor: true });
-      zone.on('pointerover', () => {
-        drawBtn(true);
-        const stats = getTowerStats(tower);
-        this.battle.setPreviewRange(cx, cy, stats.range, 0x62c5ff);
-        this.showRadialTooltip(cx, cy + 104, 'Set Rally Point — reposition militia along the road');
-      });
-      zone.on('pointerout', () => {
-        drawBtn(false);
-        this.battle.clearPreviewRange();
-        this.radialTooltip.setVisible(false);
-      });
-      zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
-        ev.stopPropagation();
-        this.battle.consumeUiClick();
-        this.battle.beginRallyPick(tower.id);
       });
       this.radialContainer.add([btnG, label, zone]);
     }

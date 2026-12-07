@@ -18,23 +18,17 @@ import {
   getTowerStats,
   ROAD_PATH,
   sellTower,
-  setBarracksRallyPoint,
   stepSimulation,
   upgradeTower,
 } from '../rules/simulation.ts';
 import { closestPointOnPath } from '../rules/path.ts';
-import type { GameState, SpellType, TowerEntity, TowerType } from '../rules/types.ts';
+import type { GameState, SpellType, TowerType } from '../rules/types.ts';
 import {
   drawAnimatedMapAccents,
   drawBattlefieldMap,
   type MapAnimatedLayers,
 } from '../render/mapRenderer.ts';
-import {
-  drawBuildPlot,
-  drawPendingMeteor,
-  drawProjectile,
-  drawRallyFlag,
-} from '../render/entityRenderer.ts';
+import { drawProjectile } from '../render/entityRenderer.ts';
 import { preloadGameSprites, SpriteManager } from '../render/spriteManager.ts';
 import { EffectsManager } from '../render/effectsManager.ts';
 import { soundEngine } from '../audio/soundEngine.ts';
@@ -44,7 +38,6 @@ export type InteractionMode =
   | { kind: 'idle' }
   | { kind: 'plot_menu'; plotId: string }
   | { kind: 'tower_menu'; towerId: number }
-  | { kind: 'rally_pick'; towerId: number }
   | { kind: 'hero_move' }
   | { kind: 'spell_target'; spell: SpellType };
 
@@ -57,9 +50,7 @@ export class BattleScene extends Phaser.Scene {
   private mapLayers!: MapAnimatedLayers;
   private spriteManager!: SpriteManager;
   private castleDamageFlash = 0;
-  private plotGraphics!: Phaser.GameObjects.Graphics;
   private rangeGraphics!: Phaser.GameObjects.Graphics;
-  private flagGraphics!: Phaser.GameObjects.Graphics;
   private projectileGraphics!: Phaser.GameObjects.Graphics;
   private reticleGraphics!: Phaser.GameObjects.Graphics;
   private effects!: EffectsManager;
@@ -86,8 +77,6 @@ export class BattleScene extends Phaser.Scene {
     this.mapLayers = drawBattlefieldMap(this);
 
     this.rangeGraphics = this.add.graphics().setDepth(6);
-    this.plotGraphics = this.add.graphics().setDepth(8);
-    this.flagGraphics = this.add.graphics().setDepth(17);
     this.spriteManager = new SpriteManager(this);
     this.projectileGraphics = this.add.graphics().setDepth(26);
     this.reticleGraphics = this.add.graphics().setDepth(30);
@@ -145,16 +134,6 @@ export class BattleScene extends Phaser.Scene {
         const dest = commandHeroMove(this.state, x, y);
         if (dest) {
           this.effects.spawnBuildDust(dest.x, dest.y, 0xffe46b);
-          this.clearInteraction();
-          this.events.emit('ui-changed');
-        }
-        return;
-      }
-
-      if (this.interactionMode.kind === 'rally_pick') {
-        const res = setBarracksRallyPoint(this.state, this.interactionMode.towerId, x, y);
-        if (res) {
-          this.effects.spawnBuildDust(res.x, res.y, 0x7fd4ff);
           this.clearInteraction();
           this.events.emit('ui-changed');
         }
@@ -272,12 +251,6 @@ export class BattleScene extends Phaser.Scene {
     return false;
   }
 
-  public beginRallyPick(towerId: number): void {
-    this.interactionMode = { kind: 'rally_pick', towerId };
-    this.previewRange = null;
-    this.events.emit('ui-changed');
-  }
-
   public beginHeroMove(): void {
     if (this.state.status !== 'playing' || !this.state.hero.alive) return;
     if (this.interactionMode.kind === 'hero_move') {
@@ -362,6 +335,10 @@ export class BattleScene extends Phaser.Scene {
         if (ev.kind === 'arrow') soundEngine.playArrowTwang();
         else if (ev.kind === 'magic') soundEngine.playMagicBolt();
         else soundEngine.playCannonFire();
+        break;
+      case 'frost_nova':
+        this.effects.spawnFrostNova(ev.x, ev.y, ev.radius, ev.level);
+        soundEngine.playFrostNova();
         break;
       case 'damage_dealt':
         this.effects.spawnDamageNumber(ev.x, ev.y, ev.amount, ev.damageType, ev.resisted);
@@ -459,58 +436,37 @@ export class BattleScene extends Phaser.Scene {
       this.castleDamageFlash,
     );
 
-    // 1. Range circles (hovered preview, selected tower, or rally radius)
+    // 1. Range circles (hovered preview or selected tower)
     this.rangeGraphics.clear();
     if (this.previewRange) {
       this.drawRangeCircle(this.previewRange.x, this.previewRange.y, this.previewRange.radius, this.previewRange.color);
-    } else if (this.interactionMode.kind === 'tower_menu' || this.interactionMode.kind === 'rally_pick') {
+    } else if (this.interactionMode.kind === 'tower_menu') {
       const targetTowerId = this.interactionMode.towerId;
       const tower = this.state.towers.find((t) => t.id === targetTowerId);
       if (tower) {
         const stats = getTowerStats(tower);
-        const color =
-          this.interactionMode.kind === 'rally_pick' ? 0x5bc0ff : TOWER_DEFS[tower.type].accentColor;
-        this.drawRangeCircle(tower.x, tower.y, stats.range, color);
+        this.drawRangeCircle(tower.x, tower.y, stats.range, TOWER_DEFS[tower.type].accentColor);
       }
     }
 
-    // 2. Empty build plots
-    this.plotGraphics.clear();
-    for (const plot of BUILD_PLOTS) {
-      if (getTowerByPlot(this.state, plot.id)) continue;
-      const isSelected = this.interactionMode.kind === 'plot_menu' && this.interactionMode.plotId === plot.id;
-      const isHovered = this.hoveredPlotId === plot.id;
-      drawBuildPlot(this.plotGraphics, plot.x, plot.y, isHovered, isSelected);
-    }
-
-    // 3. Hand-painted Y-sorted sprites (towers, soldiers, hero, enemies, landmarks) + rally flags
-    const selectedTowerId =
-      this.interactionMode.kind === 'tower_menu' || this.interactionMode.kind === 'rally_pick'
-        ? this.interactionMode.towerId
-        : null;
+    // 2. Hand-painted Y-sorted sprites (build plots, towers, soldiers, hero, enemies, landmarks, meteors)
+    const selectedPlotId = this.interactionMode.kind === 'plot_menu' ? this.interactionMode.plotId : null;
+    const selectedTowerId = this.interactionMode.kind === 'tower_menu' ? this.interactionMode.towerId : null;
     this.spriteManager.sync(
       this.state,
       timeSec,
+      this.hoveredPlotId,
+      selectedPlotId,
       selectedTowerId,
       this.interactionMode.kind === 'hero_move',
       (id) => this.effects.getTowerPopScale(id),
       this.castleDamageFlash,
     );
 
-    this.flagGraphics.clear();
-    for (const tower of this.state.towers) {
-      if (tower.type === 'barracks' && tower.rallyPoint) {
-        drawRallyFlag(this.flagGraphics, tower.rallyPoint.x, tower.rallyPoint.y, timeSec, tower.id === selectedTowerId);
-      }
-    }
-
-    // 4. Projectiles & falling meteors
+    // 3. Projectiles
     this.projectileGraphics.clear();
     for (const p of this.state.projectiles) {
       drawProjectile(this.projectileGraphics, p);
-    }
-    for (const m of this.state.pendingMeteors) {
-      drawPendingMeteor(this.projectileGraphics, m);
     }
 
     // 5. Targeting reticle for spells or rally point picking
@@ -542,17 +498,6 @@ export class BattleScene extends Phaser.Scene {
       this.reticleGraphics.strokePath();
       this.reticleGraphics.fillStyle(0xc82c32, 1);
       this.reticleGraphics.fillTriangle(px, py - 18, px + 14, py - 13, px, py - 8);
-    } else if (this.interactionMode.kind === 'rally_pick') {
-      const targetTowerId = this.interactionMode.towerId;
-      const tower: TowerEntity | undefined = this.state.towers.find((t) => t.id === targetTowerId);
-      if (!tower) return;
-      const near = closestPointOnPath(ROAD_PATH, px, py);
-      const stats = getTowerStats(tower);
-      const valid = Math.hypot(near.x - tower.x, near.y - tower.y) <= stats.range + 10;
-      const color = valid ? 0x62c5ff : 0xffaa44;
-      this.reticleGraphics.lineStyle(2.5, color, 0.9);
-      this.reticleGraphics.strokeCircle(near.x, near.y, 18 + Math.sin(timeSec * 8) * 2);
-      drawRallyFlag(this.reticleGraphics, near.x, near.y, timeSec, true);
     } else if (this.interactionMode.kind === 'spell_target') {
       const isMeteor = this.interactionMode.spell === 'meteor';
       const near = closestPointOnPath(ROAD_PATH, px, py);

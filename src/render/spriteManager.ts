@@ -1,14 +1,15 @@
 import Phaser from 'phaser';
 import type { EnemyEntity, GameState, HeroEntity, SoldierEntity, TowerEntity } from '../rules/types.ts';
-import { isSoldierInspiredByHero } from '../rules/simulation.ts';
+import { BUILD_PLOTS } from '../rules/config.ts';
+import { getTowerByPlot, isSoldierInspiredByHero } from '../rules/simulation.ts';
 
 export const SPRITE_KEYS = [
   'tower-archer-1',
   'tower-archer-2',
   'tower-archer-3',
-  'tower-barracks-1',
-  'tower-barracks-2',
-  'tower-barracks-3',
+  'tower-ice-1',
+  'tower-ice-2',
+  'tower-ice-3',
   'tower-mage-1',
   'tower-mage-2',
   'tower-mage-3',
@@ -16,13 +17,27 @@ export const SPRITE_KEYS = [
   'tower-artillery-2',
   'tower-artillery-3',
   'enemy-goblin',
+  'enemy-goblin-2',
   'enemy-orc',
+  'enemy-orc-2',
   'enemy-knight',
+  'enemy-knight-2',
   'enemy-troll',
+  'enemy-troll-2',
   'ally-soldier',
   'ally-hero',
+  'ally-hero-walk',
+  'ally-hero-slash',
+  'ally-hero-cleave',
   'landmark-cave',
   'landmark-castle',
+  'prop-tree-pine',
+  'prop-tree-oak',
+  'prop-rock-moss',
+  'prop-rock-slate',
+  'prop-plot',
+  'fx-meteor',
+  'fx-explosion',
 ] as const;
 
 export function preloadGameSprites(scene: Phaser.Scene): void {
@@ -35,9 +50,11 @@ export function preloadGameSprites(scene: Phaser.Scene): void {
 
 export class SpriteManager {
   private scene: Phaser.Scene;
+  private plotSprites = new Map<string, Phaser.GameObjects.Image>();
   private towerSprites = new Map<number, Phaser.GameObjects.Image>();
   private enemySprites = new Map<number, Phaser.GameObjects.Image>();
   private soldierSprites = new Map<number, Phaser.GameObjects.Image>();
+  private meteorSprites = new Map<number, Phaser.GameObjects.Image>();
   private heroSprite: Phaser.GameObjects.Image;
   private caveSprite: Phaser.GameObjects.Image;
   private castleSprite: Phaser.GameObjects.Image;
@@ -48,12 +65,22 @@ export class SpriteManager {
   constructor(scene: Phaser.Scene) {
     this.scene = scene;
 
-    // Ground-plane layer under sprites (contact shadows, Mage rune circles, Valor Aura, selection rings)
+    // Ground-plane layer under sprites (contact shadows, Mage/Ice aura rings, Valor Aura, plot hover)
     this.groundFxGraphics = scene.add.graphics().setDepth(9);
-    // Above-entity layer for health bars, archer bow draw overlay, muzzle flashes, level pips
+    // Above-entity layer for health bars, archer bow draw overlay, muzzle flashes, frost crystals, level pips
     this.unitHudGraphics = scene.add.graphics().setDepth(24);
 
-    // Landmarks (hand-painted Cave & Castle)
+    // Hand-painted carved stone build plots
+    for (const plot of BUILD_PLOTS) {
+      const spr = scene.add
+        .image(plot.x, plot.y + 2, 'prop-plot')
+        .setOrigin(0.5, 0.5)
+        .setScale(0.42)
+        .setDepth(7);
+      this.plotSprites.set(plot.id, spr);
+    }
+
+    // Hand-painted landmarks (Goblin Cave & Royal Castle Gatehouse)
     this.caveSprite = scene.add
       .image(66, 202, 'landmark-cave')
       .setOrigin(0.5, 0.88)
@@ -73,6 +100,8 @@ export class SpriteManager {
   public sync(
     state: GameState,
     timeSec: number,
+    hoveredPlotId: string | null,
+    selectedPlotId: string | null,
     selectedTowerId: number | null,
     heroSelected: boolean,
     getTowerPopScale: (towerId: number) => number,
@@ -81,11 +110,27 @@ export class SpriteManager {
     this.groundFxGraphics.clear();
     this.unitHudGraphics.clear();
 
-    // Subtle Castle Gate tint flash on enemy leak (Phaser 4 native tint)
     if (castleDamageFlash > 0) {
       this.castleSprite.setTint(0xff6b5c);
     } else {
       this.castleSprite.clearTint();
+    }
+
+    // 0. Empty carved stone build plots
+    for (const plot of BUILD_PLOTS) {
+      const spr = this.plotSprites.get(plot.id);
+      if (!spr) continue;
+      const occupied = Boolean(getTowerByPlot(state, plot.id));
+      spr.setVisible(!occupied);
+      if (!occupied) {
+        const isSelected = selectedPlotId === plot.id;
+        const isHovered = hoveredPlotId === plot.id;
+        spr.setScale(isSelected ? 0.46 : isHovered ? 0.45 : 0.42);
+        if (isSelected || isHovered) {
+          this.groundFxGraphics.lineStyle(isSelected ? 3 : 2, isSelected ? 0xffe478 : 0xf5df9b, 0.92);
+          this.groundFxGraphics.strokeEllipse(plot.x, plot.y + 1, 66, 48);
+        }
+      }
     }
 
     // 1. Towers
@@ -101,7 +146,7 @@ export class SpriteManager {
       }
     }
 
-    // 2. Soldiers
+    // 2. Soldiers (from Reinforcements spell)
     const activeSoldierIds = new Set<number>();
     for (const soldier of state.soldiers) {
       activeSoldierIds.add(soldier.id);
@@ -115,19 +160,53 @@ export class SpriteManager {
       }
     }
 
-    // 3. Hero (Sir Gerald)
+    // 3. Hero (Sir Gerald with sword-fighting animations!)
     this.syncHero(state.hero, timeSec, heroSelected);
 
-    // 4. Enemies
+    // 4. Monsters (multi-pose walking + chilled frost visuals!)
     const activeEnemyIds = new Set<number>();
     for (const enemy of state.enemies) {
       activeEnemyIds.add(enemy.id);
-      this.syncEnemy(enemy);
+      this.syncEnemy(enemy, timeSec);
     }
     for (const [id, spr] of this.enemySprites.entries()) {
       if (!activeEnemyIds.has(id)) {
         spr.destroy();
         this.enemySprites.delete(id);
+      }
+    }
+
+    // 5. Hand-painted Falling Meteors
+    const activeMeteorIds = new Set<number>();
+    for (const m of state.pendingMeteors) {
+      activeMeteorIds.add(m.id);
+      const t = Math.min(1, m.elapsed / m.duration);
+      const startX = m.targetX - 210;
+      const startY = m.targetY - 410;
+      const curX = startX + (m.targetX - startX) * t;
+      const curY = startY + (m.targetY - startY) * t;
+
+      let spr = this.meteorSprites.get(m.id);
+      if (!spr) {
+        spr = this.scene.add.image(curX, curY, 'fx-meteor').setDepth(34);
+        this.meteorSprites.set(m.id, spr);
+      }
+      spr.setPosition(curX, curY);
+      spr.setScale(0.45 + t * 0.45);
+
+      // Fiery pulsing telegraph danger zone on the ground
+      this.groundFxGraphics.fillStyle(0xff4f1f, 0.14 + t * 0.25);
+      this.groundFxGraphics.fillCircle(m.targetX, m.targetY, m.radius * (0.35 + 0.65 * t));
+      this.groundFxGraphics.lineStyle(3, 0xffa03c, 0.9);
+      this.groundFxGraphics.strokeCircle(m.targetX, m.targetY, m.radius);
+      // Dark growing meteor shadow on impact spot
+      this.groundFxGraphics.fillStyle(0x140e0a, 0.22 + t * 0.35);
+      this.groundFxGraphics.fillEllipse(m.targetX, m.targetY + 4, 24 + t * 44, 12 + t * 22);
+    }
+    for (const [id, spr] of this.meteorSprites.entries()) {
+      if (!activeMeteorIds.has(id)) {
+        spr.destroy();
+        this.meteorSprites.delete(id);
       }
     }
   }
@@ -143,19 +222,17 @@ export class SpriteManager {
     }
 
     const baseScale = tower.level === 1 ? 0.54 : tower.level === 2 ? 0.58 : 0.62;
-    // Slight recoil squash on Artillery/Mage firing!
-    const recoilSq = tower.type === 'artillery' ? tower.fireAnim * 0.08 : tower.fireAnim * 0.03;
+    const recoilSq = tower.type === 'artillery' ? tower.fireAnim * 0.11 : tower.fireAnim * 0.04;
     spr.setPosition(tower.x, tower.y + 12);
     spr.setScale(baseScale * popScale * (1 + recoilSq), baseScale * popScale * (1 - recoilSq));
     spr.setDepth(10 + tower.y * 0.01);
 
-    // Ground contact shadow + selection ring
     const gg = this.groundFxGraphics;
     gg.fillStyle(0x1b3016, 0.52);
-    gg.fillEllipse(tower.x, tower.y + 9, 58 * popScale, 32 * popScale);
+    gg.fillEllipse(tower.x, tower.y + 9, 60 * popScale, 33 * popScale);
     if (selected) {
       gg.lineStyle(3, 0xffe478, 0.95);
-      gg.strokeEllipse(tower.x, tower.y + 6, 66, 38);
+      gg.strokeEllipse(tower.x, tower.y + 6, 68, 40);
     }
 
     // Mage Tower rotating arcane rune circle on the ground!
@@ -189,9 +266,18 @@ export class SpriteManager {
         gg.fillStyle(0xf5d0fe, runeAlpha);
         gg.fillCircle(x1, y1, 2.2 + flare * 1.2);
       }
+    } else if (tower.type === 'ice') {
+      // Ice Tower subtle shimmering frost halo on the ground!
+      const lv = tower.level;
+      const pulse = Math.sin(timeSec * 3.2 + tower.id) * 2.5;
+      const rx = (34 + lv * 3 + pulse + tower.fireAnim * 10) * popScale;
+      const ry = rx * 0.62;
+      gg.fillStyle(0x7be8ff, 0.14 + tower.fireAnim * 0.22);
+      gg.fillEllipse(tower.x, tower.y + 7, rx * 2, ry * 2);
+      gg.lineStyle(1.8 + tower.fireAnim * 1.5, 0xb8f5ff, 0.55 + tower.fireAnim * 0.35);
+      gg.strokeEllipse(tower.x, tower.y + 7, rx * 2, ry * 2);
     }
 
-    // Archer Tower live arrow-draw bow overlay perched atop the parapet!
     const ug = this.unitHudGraphics;
     if (tower.type === 'archer') {
       const chargeRatio = tower.maxCooldown > 0 ? 1 - Math.min(1, tower.cooldown / tower.maxCooldown) : 1;
@@ -242,18 +328,17 @@ export class SpriteManager {
         ug.fillStyle(0xe2ebf2, 1);
         ug.fillCircle(tipX, tipY, 1.9);
       }
-    } else if (tower.type === 'artillery' && tower.fireAnim > 0.5) {
-      // Artillery muzzle flash burst
-      const f = (tower.fireAnim - 0.5) / 0.5;
+    } else if (tower.type === 'artillery' && tower.fireAnim > 0.45) {
+      // Punchy fiery Artillery muzzle blast + smoke ring!
+      const f = (tower.fireAnim - 0.45) / 0.55;
       const mx = tower.x + Math.cos(tower.aimAngle) * 18;
-      const my = tower.y - 42 + Math.sin(tower.aimAngle) * 10;
-      ug.fillStyle(0xff9b29, f * 0.85);
-      ug.fillCircle(mx, my, 12 * f);
+      const my = tower.y - 44 + Math.sin(tower.aimAngle) * 10;
+      ug.fillStyle(0xff7b1f, f * 0.88);
+      ug.fillCircle(mx, my, 16 * f);
       ug.fillStyle(0xfff4a3, f);
-      ug.fillCircle(mx, my, 6 * f);
+      ug.fillCircle(mx, my, 8 * f);
     }
 
-    // Gold level pips neatly underneath base
     const pipSpacing = 8.5;
     const startX = tower.x - ((tower.level - 1) * pipSpacing) / 2;
     for (let i = 0; i < tower.level; i++) {
@@ -271,12 +356,11 @@ export class SpriteManager {
       this.soldierSprites.set(s.id, spr);
     }
 
-    const scale = s.level === 3 ? 0.42 : s.level === 2 ? 0.40 : 0.38;
-    const lunge = s.attackAnim > 0 ? Math.sin((s.attackAnim / 0.18) * Math.PI) * 5 * s.facing : 0;
-    const tilt = s.attackAnim > 0 ? s.facing * 0.18 * (s.attackAnim / 0.18) : 0;
+    const lunge = s.attackAnim > 0 ? Math.sin((s.attackAnim / 0.18) * Math.PI) * 6 * s.facing : 0;
+    const tilt = s.attackAnim > 0 ? s.facing * 0.2 * (s.attackAnim / 0.18) : 0;
 
     spr.setPosition(s.x + lunge, s.y + 7);
-    spr.setScale(scale);
+    spr.setScale(0.39);
     spr.setFlipX(s.facing < 0);
     spr.setRotation(tilt);
     spr.setDepth(10 + s.y * 0.01);
@@ -315,19 +399,43 @@ export class SpriteManager {
     this.heroSprite.setVisible(h.alive);
     if (!h.alive) return;
 
-    const bob = Math.abs(Math.sin(h.walkPhase)) * 3;
-    const lunge = h.attackAnim > 0 ? Math.sin((h.attackAnim / 0.2) * Math.PI) * 7 * h.facing : 0;
-    const tilt =
-      h.cleaveAnim > 0
-        ? Math.sin((h.cleaveAnim / 0.35) * Math.PI * 2) * 0.25
-        : h.attackAnim > 0
-          ? h.facing * 0.2 * (h.attackAnim / 0.2)
-          : Math.sin(h.walkPhase) * 0.05;
+    const moving = Math.hypot(h.rallyX - h.x, h.rallyY - h.y) > 4;
 
-    this.heroSprite.setPosition(h.x + lunge, h.y + 8 - bob);
-    this.heroSprite.setScale(0.52);
+    // Choose dynamic hand-painted sword-fighting / stride pose!
+    let poseKey = 'ally-hero';
+    let scale = 0.52;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    if (h.cleaveAnim > 0) {
+      poseKey = 'ally-hero-cleave';
+      scale = 0.58;
+      const leap = Math.sin((h.cleaveAnim / 0.35) * Math.PI) * 12;
+      offsetY = -leap;
+      offsetX = h.facing * 6;
+    } else if (h.attackAnim > 0) {
+      poseKey = 'ally-hero-slash';
+      scale = 0.58;
+      const lunge = Math.sin((h.attackAnim / 0.2) * Math.PI) * 9;
+      offsetX = h.facing * lunge;
+    } else if (moving) {
+      const stepFrame = Math.floor(h.walkPhase / 1.8) % 2;
+      poseKey = stepFrame === 0 ? 'ally-hero' : 'ally-hero-walk';
+      scale = stepFrame === 0 ? 0.52 : 0.54;
+      offsetY = -Math.abs(Math.sin(h.walkPhase)) * 3.5;
+    } else {
+      // Subtle heroic idle breathing motion
+      scale = 0.52 + Math.sin(timeSec * 3.2) * 0.008;
+    }
+
+    if (this.heroSprite.texture.key !== poseKey) {
+      this.heroSprite.setTexture(poseKey);
+    }
+
+    this.heroSprite.setPosition(h.x + offsetX, h.y + 8 + offsetY);
+    this.heroSprite.setScale(scale);
     this.heroSprite.setFlipX(h.facing < 0);
-    this.heroSprite.setRotation(tilt);
+    this.heroSprite.setRotation(moving && h.attackAnim <= 0 ? Math.sin(h.walkPhase) * 0.05 : 0);
     this.heroSprite.setDepth(10 + h.y * 0.01);
 
     if (h.hurtFlash > 0) {
@@ -347,9 +455,9 @@ export class SpriteManager {
     }
 
     gg.fillStyle(0x1b2b18, 0.52);
-    gg.fillEllipse(h.x, h.y + 9, 30, 12);
+    gg.fillEllipse(h.x, h.y + 9, 32, 13);
 
-    // Radiant Cleave golden holy arc
+    // Extra radiant golden ring burst during Radiant Cleave
     if (h.cleaveAnim > 0) {
       const prog = 1 - h.cleaveAnim / 0.35;
       const arcR = h.cleaveRadius * (0.45 + prog * 0.55);
@@ -359,31 +467,35 @@ export class SpriteManager {
       this.unitHudGraphics.fillCircle(h.x, h.y - 6, arcR * 0.85);
     }
 
-    // Hero HP bar + gold level pips
-    this.drawHealthBar(h.x, h.y - 54, 38, 5, h.hp / h.maxHp, 0x52f282);
+    this.drawHealthBar(h.x, h.y - 56, 38, 5, h.hp / h.maxHp, 0x52f282);
     for (let i = 0; i < h.level; i++) {
       const px = h.x - ((h.level - 1) * 6) / 2 + i * 6;
       this.unitHudGraphics.fillStyle(0xffd24c, 1);
-      this.unitHudGraphics.fillCircle(px, h.y - 60, 2.3);
+      this.unitHudGraphics.fillCircle(px, h.y - 62, 2.3);
     }
   }
 
-  private syncEnemy(e: EnemyEntity): void {
-    const texKey = `enemy-${e.type}`;
+  private syncEnemy(e: EnemyEntity, timeSec: number): void {
+    const moving = e.engagedBySoldierId === null && !e.engagedByHero;
+    // Alternate between Pose 1 & Pose 2 for authentic multi-pose monster marching & combat swings!
+    const useFrame2 = e.attackAnim > 0.05 || (moving && Math.floor(e.walkPhase / 1.55) % 2 === 1);
+    const texKey = useFrame2 ? `enemy-${e.type}-2` : `enemy-${e.type}`;
+
     let spr = this.enemySprites.get(e.id);
     if (!spr) {
       spr = this.scene.add.image(e.x, e.y + 6, texKey).setOrigin(0.5, 0.92);
       this.enemySprites.set(e.id, spr);
+    } else if (spr.texture.key !== texKey) {
+      spr.setTexture(texKey);
     }
 
-    const moving = e.engagedBySoldierId === null && !e.engagedByHero;
-    const bob = moving ? Math.abs(Math.sin(e.walkPhase)) * (e.isBoss ? 3.5 : 2.8) : 0;
-    const wobble = moving ? Math.sin(e.walkPhase) * (e.isBoss ? 0.05 : 0.08) : 0;
-    const lunge = e.attackAnim > 0 ? Math.sin((e.attackAnim / 0.22) * Math.PI) * (e.isBoss ? 9 : 5) * e.facing : 0;
-    const attackTilt = e.attackAnim > 0 ? e.facing * 0.18 * (e.attackAnim / 0.22) : 0;
+    const bob = moving ? Math.abs(Math.sin(e.walkPhase)) * (e.isBoss ? 4.2 : 3.2) : 0;
+    const wobble = moving ? Math.sin(e.walkPhase) * (e.isBoss ? 0.045 : 0.07) : 0;
+    const lunge = e.attackAnim > 0 ? Math.sin((e.attackAnim / 0.22) * Math.PI) * (e.isBoss ? 10 : 6) * e.facing : 0;
+    const attackTilt = e.attackAnim > 0 ? e.facing * 0.16 * (e.attackAnim / 0.22) : 0;
 
     const baseScale =
-      e.type === 'goblin' ? 0.36 : e.type === 'orc' ? 0.45 : e.type === 'knight' ? 0.44 : 0.68;
+      e.type === 'goblin' ? 0.37 : e.type === 'orc' ? 0.46 : e.type === 'knight' ? 0.45 : 0.7;
 
     spr.setPosition(e.x + lunge, e.y + 7 - bob);
     spr.setScale(baseScale);
@@ -393,6 +505,9 @@ export class SpriteManager {
 
     if (e.hurtFlash > 0) {
       spr.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+    } else if (e.slowTimer > 0) {
+      // Chilled glacial cyan tint when slowed by Ice Tower!
+      spr.setTint(0x88e8ff).setTintMode(Phaser.TintModes.MULTIPLY);
     } else {
       spr.clearTint();
     }
@@ -401,10 +516,20 @@ export class SpriteManager {
     gg.fillStyle(0x1b2b18, 0.48);
     gg.fillEllipse(e.x, e.y + 8, e.radius * 2.1, e.radius * 0.85);
 
+    // Chilled frost crystal ring & drifting snowflakes around slowed enemies!
+    if (e.slowTimer > 0) {
+      gg.lineStyle(1.8, 0x8beeff, 0.78);
+      gg.strokeEllipse(e.x, e.y + 7, e.radius * 2.4, e.radius * 1.1);
+      const a = timeSec * 4 + e.id;
+      this.unitHudGraphics.fillStyle(0xdbf8ff, 0.9);
+      this.unitHudGraphics.fillCircle(e.x + Math.cos(a) * (e.radius + 4), e.y - 14 + Math.sin(a) * 6, 2.2);
+      this.unitHudGraphics.fillCircle(e.x - Math.cos(a) * (e.radius + 4), e.y - 8 - Math.sin(a) * 5, 1.8);
+    }
+
     if (e.hp < e.maxHp || e.isBoss) {
       const barW = e.isBoss ? 58 : 28;
       const barH = e.isBoss ? 6 : 4;
-      const barOffset = e.type === 'troll' ? 98 : e.type === 'knight' ? 62 : e.type === 'orc' ? 50 : 40;
+      const barOffset = e.type === 'troll' ? 100 : e.type === 'knight' ? 64 : e.type === 'orc' ? 52 : 42;
       this.drawHealthBar(e.x, e.y - barOffset - bob, barW, barH, e.hp / e.maxHp, e.isBoss ? 0xff4d4f : 0xe84848);
     }
   }
@@ -421,12 +546,16 @@ export class SpriteManager {
   }
 
   public destroy(): void {
+    for (const s of this.plotSprites.values()) s.destroy();
     for (const s of this.towerSprites.values()) s.destroy();
     for (const s of this.enemySprites.values()) s.destroy();
     for (const s of this.soldierSprites.values()) s.destroy();
+    for (const s of this.meteorSprites.values()) s.destroy();
+    this.plotSprites.clear();
     this.towerSprites.clear();
     this.enemySprites.clear();
     this.soldierSprites.clear();
+    this.meteorSprites.clear();
     this.heroSprite.destroy();
     this.caveSprite.destroy();
     this.castleSprite.destroy();

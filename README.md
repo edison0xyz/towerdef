@@ -8,7 +8,7 @@ A streamlined, immediately playable 2D browser tower defense game built with **T
 - **Controllable Paladin Hero — Sir Gerald (`H`)**: Click Sir Gerald or press `H` to command him anywhere on the battlefield. Levels up (`Lv 1 → Lv 5`) in combat, inspires nearby allied soldiers with his golden **Valor Aura (+20% damage)**, automatically unleashes armor-ignoring **Radiant Cleave** AoE, and respawns after 14s if defeated.
 - **4 Classic Tower Archetypes (Levels 1 → 2 → 3 + 70% Sell Refund)**:
   - **Archer Tower (70g)**: Fast physical arrows, high single-target DPS.
-  - **Barracks (70g)**: Spawns 2–3 melee militia soldiers onto the road who physically engage and stall approaching enemies; supports custom Rally Points within radius.
+  - **Ice Tower (70g)**: Unleashes expanding Frost Nova blasts that chill and slow enemies (40%–56% slow) while dealing frost magic damage.
   - **Mage Tower (100g)**: Slow-firing arcane bolts that ignore enemy armor.
   - **Artillery (120g)**: Parabolic explosive shells with AoE splash damage.
 - **Global Player Spells**:

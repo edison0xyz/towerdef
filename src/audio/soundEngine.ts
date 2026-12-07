@@ -12,6 +12,7 @@ type SfxKey =
   | 'wave'
   | 'reinforce'
   | 'leak'
+  | 'frost'
   | 'hero_cleave'
   | 'hero_level'
   | 'victory'
@@ -392,6 +393,43 @@ export class SoundEngine {
     gain.connect(this.uiBus);
     osc.start(now);
     osc.stop(now + 0.3);
+  }
+
+  public playFrostNova(): void {
+    if (!this.canTrigger('frost', 120)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const p = this.pitchJitter(0.06);
+
+    // Shimmering icy crystalline chord + frosty whoosh
+    for (const freq of [1318.5 * p, 1760 * p, 2093 * p]) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.82, now + 0.28);
+      gain.gain.setValueAtTime(0.09, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+      osc.connect(gain);
+      gain.connect(this.sfxBus);
+      osc.start(now);
+      osc.stop(now + 0.32);
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 3200;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.16, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    src.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + 0.25);
   }
 
   public playHeroCleave(): void {

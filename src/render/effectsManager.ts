@@ -58,6 +58,24 @@ interface ScorchMark {
   maxLife: number;
 }
 
+interface BlastSpriteEffect {
+  sprite: Phaser.GameObjects.Image;
+  life: number;
+  maxLife: number;
+  startScale: number;
+  peakScale: number;
+  spin: number;
+}
+
+interface FrostNovaWave {
+  x: number;
+  y: number;
+  maxRadius: number;
+  life: number;
+  maxLife: number;
+  spikes: number;
+}
+
 interface FloatingLabel {
   text: Phaser.GameObjects.Text;
   vy: number;
@@ -73,6 +91,8 @@ export class EffectsManager {
   private deathPuffs: DeathPuff[] = [];
   private deathDebris: DeathDebris[] = [];
   private shockwaves: Shockwave[] = [];
+  private frostNovas: FrostNovaWave[] = [];
+  private blastSprites: BlastSpriteEffect[] = [];
   private scorches: ScorchMark[] = [];
   private labels: FloatingLabel[] = [];
 
@@ -132,9 +152,12 @@ export class EffectsManager {
     if (damageType === 'magic') {
       color = '#d8a6ff';
       size = 15;
+    } else if (damageType === 'frost') {
+      color = '#7ae7ff';
+      size = 14;
     } else if (damageType === 'explosive') {
       color = '#ffb154';
-      size = 15;
+      size = 16;
     } else if (resisted) {
       color = '#a6b1bc';
       size = 12;
@@ -148,43 +171,120 @@ export class EffectsManager {
   }
 
   spawnExplosion(x: number, y: number, radius: number, isMeteor: boolean): void {
+    // Big, inviting hand-painted comic fireball sprite burst!
+    if (this.scene.textures.exists('fx-explosion')) {
+      const blast = this.scene.add
+        .image(x, y - 6, 'fx-explosion')
+        .setDepth(36)
+        .setAngle((Math.random() - 0.5) * 40);
+      const peakScale = isMeteor ? Math.max(1.35, (radius * 2.4) / 160) : Math.max(0.95, (radius * 2.25) / 160);
+      blast.setScale(peakScale * 0.25);
+      this.blastSprites.push({
+        sprite: blast,
+        life: isMeteor ? 0.55 : 0.42,
+        maxLife: isMeteor ? 0.55 : 0.42,
+        startScale: peakScale * 0.25,
+        peakScale,
+        spin: (Math.random() - 0.5) * 45,
+      });
+    }
+
+    // Double punchy shockwave rings (bright inner blast + fiery outer pressure wave)
     this.shockwaves.push({
       x,
       y,
-      radius: 8,
-      maxRadius: radius,
-      life: isMeteor ? 0.42 : 0.28,
-      maxLife: isMeteor ? 0.42 : 0.28,
-      color: isMeteor ? 0xff7029 : 0xffb347,
-      lineWidth: isMeteor ? 6 : 3.5,
+      radius: 12,
+      maxRadius: radius * 1.25,
+      life: isMeteor ? 0.48 : 0.36,
+      maxLife: isMeteor ? 0.48 : 0.36,
+      color: isMeteor ? 0xff5a1f : 0xffa633,
+      lineWidth: isMeteor ? 7 : 5,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 6,
+      maxRadius: radius * 0.9,
+      life: isMeteor ? 0.34 : 0.24,
+      maxLife: isMeteor ? 0.34 : 0.24,
+      color: 0xfff08a,
+      lineWidth: isMeteor ? 5 : 3.5,
     });
 
     this.scorches.push({
       x,
       y,
-      radius: radius * (isMeteor ? 0.55 : 0.4),
-      life: isMeteor ? 7 : 3.5,
-      maxLife: isMeteor ? 7 : 3.5,
+      radius: radius * (isMeteor ? 0.65 : 0.52),
+      life: isMeteor ? 8 : 4.5,
+      maxLife: isMeteor ? 8 : 4.5,
     });
 
-    const count = isMeteor ? 28 : 14;
+    // Billowing smoke clouds around the blast
+    const puffCount = isMeteor ? 10 : 6;
+    for (let i = 0; i < puffCount; i++) {
+      const a = (Math.PI * 2 * i) / puffCount + (Math.random() - 0.5) * 0.4;
+      const spd = (isMeteor ? 70 : 42) + Math.random() * 48;
+      this.deathPuffs.push({
+        x: x + Math.cos(a) * 12,
+        y: y + Math.sin(a) * 8,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 24,
+        radius: isMeteor ? 12 : 8,
+        maxRadius: (isMeteor ? 34 : 24) + Math.random() * 8,
+        life: isMeteor ? 0.72 : 0.52,
+        maxLife: isMeteor ? 0.72 : 0.52,
+        color: i % 2 === 0 ? 0x453e3a : 0x6b615b,
+      });
+    }
+
+    // Blazing flying sparks & burning embers
+    const count = isMeteor ? 36 : 22;
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const spd = (isMeteor ? 95 : 55) + Math.random() * (isMeteor ? 150 : 85);
+      const spd = (isMeteor ? 115 : 75) + Math.random() * (isMeteor ? 175 : 115);
       this.particles.push({
         x,
         y,
         vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd - (isMeteor ? 45 : 20),
-        life: 0.3 + Math.random() * 0.35,
-        maxLife: 0.65,
-        size: (isMeteor ? 4 : 2.5) + Math.random() * 4,
-        color: i % 3 === 0 ? 0xffe46b : i % 3 === 1 ? 0xff6e26 : 0x524c48,
-        gravity: 160,
+        vy: Math.sin(a) * spd - (isMeteor ? 65 : 38),
+        life: 0.32 + Math.random() * 0.4,
+        maxLife: 0.72,
+        size: (isMeteor ? 5 : 3.5) + Math.random() * 4.5,
+        color: i % 3 === 0 ? 0xfff078 : i % 3 === 1 ? 0xff6b24 : 0xd9381e,
+        gravity: 200,
       });
     }
 
-    this.addTrauma(isMeteor ? 0.72 : 0.24);
+    this.addTrauma(isMeteor ? 0.85 : 0.42);
+  }
+
+  spawnFrostNova(x: number, y: number, radius: number, level: number): void {
+    this.frostNovas.push({
+      x,
+      y: y + 4,
+      maxRadius: radius,
+      life: 0.45,
+      maxLife: 0.45,
+      spikes: 10 + level * 2,
+    });
+
+    // Swirling icy snowflake crystals bursting outward
+    const count = 14 + level * 4;
+    for (let i = 0; i < count; i++) {
+      const a = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.25;
+      const spd = 75 + Math.random() * 95;
+      this.particles.push({
+        x,
+        y: y - 4,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd * 0.75 - 12,
+        life: 0.35 + Math.random() * 0.25,
+        maxLife: 0.6,
+        size: 2.5 + Math.random() * 3,
+        color: i % 2 === 0 ? 0xdbf8ff : 0x56d4ff,
+        gravity: 35,
+      });
+    }
   }
 
   spawnSparks(x: number, y: number, color: number, count = 6): void {
@@ -369,8 +469,60 @@ export class EffectsManager {
       this.drawDebrisItem(d, alpha);
     }
 
-    // 5. Shockwaves, death poof clouds & particles
+    // 5. Hand-painted blast sprites, Frost Nova waves, shockwaves, death poof clouds & particles
+    for (let i = this.blastSprites.length - 1; i >= 0; i--) {
+      const b = this.blastSprites[i];
+      b.life -= realDt;
+      if (b.life <= 0) {
+        b.sprite.destroy();
+        this.blastSprites.splice(i, 1);
+        continue;
+      }
+      const t = 1 - b.life / b.maxLife;
+      // Snappy expand in first 28% then linger & fade out
+      const pop = t < 0.28 ? b.startScale + (b.peakScale - b.startScale) * (t / 0.28) : b.peakScale * (1 + (t - 0.28) * 0.16);
+      const alpha = t < 0.4 ? 1 : Math.max(0, 1 - (t - 0.4) / 0.6);
+      b.sprite.setScale(pop);
+      b.sprite.setAlpha(alpha);
+      b.sprite.angle += b.spin * realDt;
+    }
+
     this.fxGraphics.clear();
+    for (let i = this.frostNovas.length - 1; i >= 0; i--) {
+      const fn = this.frostNovas[i];
+      fn.life -= realDt;
+      if (fn.life <= 0) {
+        this.frostNovas.splice(i, 1);
+        continue;
+      }
+      const p = 1 - fn.life / fn.maxLife;
+      const curR = 16 + (fn.maxRadius - 16) * (1 - Math.pow(1 - p, 2));
+      const alpha = (1 - p) * 0.92;
+      // Icy frost nova wash + crisp jagged frost ring
+      this.fxGraphics.fillStyle(0x6be8ff, (1 - p) * 0.24);
+      this.fxGraphics.fillCircle(fn.x, fn.y, curR);
+      this.fxGraphics.lineStyle(4.5 * (1 - p * 0.4), 0xb8f5ff, alpha);
+      this.fxGraphics.strokeCircle(fn.x, fn.y, curR);
+      this.fxGraphics.lineStyle(2.5, 0x4cc9f0, alpha * 0.85);
+      this.fxGraphics.strokeCircle(fn.x, fn.y, curR * 0.72);
+
+      // Radiating jagged crystal ice spikes around the expanding frost wave
+      for (let s = 0; s < fn.spikes; s++) {
+        const a = (Math.PI * 2 * s) / fn.spikes + p * 0.35;
+        const inner = curR * 0.76;
+        const outer = curR + 12 * (1 - p * 0.5);
+        const side = 0.08;
+        this.fxGraphics.fillStyle(0xe0fbff, alpha * 0.9);
+        this.fxGraphics.fillTriangle(
+          fn.x + Math.cos(a) * outer,
+          fn.y + Math.sin(a) * outer,
+          fn.x + Math.cos(a - side) * inner,
+          fn.y + Math.sin(a - side) * inner,
+          fn.x + Math.cos(a + side) * inner,
+          fn.y + Math.sin(a + side) * inner,
+        );
+      }
+    }
     for (let i = this.deathPuffs.length - 1; i >= 0; i--) {
       const pf = this.deathPuffs[i];
       pf.life -= realDt;
@@ -460,11 +612,14 @@ export class EffectsManager {
 
   destroy(): void {
     for (const l of this.labels) l.text.destroy();
+    for (const b of this.blastSprites) b.sprite.destroy();
     this.labels = [];
+    this.blastSprites = [];
     this.particles = [];
     this.deathPuffs = [];
     this.deathDebris = [];
     this.shockwaves = [];
+    this.frostNovas = [];
     this.scorches = [];
   }
 }

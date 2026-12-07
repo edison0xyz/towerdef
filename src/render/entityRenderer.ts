@@ -60,20 +60,12 @@ export function drawTowerIcon(g: Phaser.GameObjects.Graphics, type: TowerType, x
     g.strokePath();
     g.fillStyle(0xd9e4ec, 1);
     g.fillTriangle(x + 12 * s, y, x + 7 * s, y - 3.5 * s, x + 7 * s, y + 3.5 * s);
-  } else if (type === 'barracks') {
-    // Royal shield + crossed sword
-    g.fillStyle(0x3a82d6, 1);
-    g.fillRoundedRect(x - 8 * s, y - 9 * s, 16 * s, 14 * s, 3 * s);
-    g.fillTriangle(x - 8 * s, y + 3 * s, x + 8 * s, y + 3 * s, x, y + 11 * s);
-    g.lineStyle(2 * s, 0xe8d080, 1);
-    g.strokeRoundedRect(x - 8 * s, y - 9 * s, 16 * s, 14 * s, 3 * s);
-    g.lineStyle(2 * s, 0xf7f7f7, 1);
-    g.beginPath();
-    g.moveTo(x, y - 6 * s);
-    g.lineTo(x, y + 6 * s);
-    g.moveTo(x - 4 * s, y - 1 * s);
-    g.lineTo(x + 4 * s, y - 1 * s);
-    g.strokePath();
+  } else if (type === 'ice') {
+    // Ice crystal icon
+    g.fillStyle(0x56d4ff, 1);
+    g.fillTriangle(x, y - 12 * s, x - 7 * s, y, x + 7 * s, y);
+    g.fillStyle(0x2898d6, 1);
+    g.fillTriangle(x, y + 12 * s, x - 7 * s, y, x + 7 * s, y);
   } else if (type === 'mage') {
     // Glowing arcane crystal
     g.fillStyle(0xc87dff, 0.35);
@@ -207,28 +199,9 @@ export function drawTower(
       g.fillStyle(0xe2ebf2, 1);
       g.fillCircle(tipX, tipY, 1.8 * s);
     }
-  } else if (tower.type === 'barracks') {
-    const wallColor = lv === 1 ? 0x9c7b58 : lv === 2 ? 0x8e969e : 0xa9b3bd;
-    const roofColor = lv === 1 ? 0x3269b0 : lv === 2 ? 0x265496 : 0x1c4382;
-    // Garrison house
-    g.fillStyle(wallColor, 1);
-    g.fillRect(x - 19 * s, y - 25 * s, 38 * s, 27 * s);
-    g.lineStyle(2, 0x3f4348, 1);
-    g.strokeRect(x - 19 * s, y - 25 * s, 38 * s, 27 * s);
-    // Pitched royal blue roof
-    g.fillStyle(roofColor, 1);
-    g.fillTriangle(x, y - (44 + lv * 2) * s, x - 23 * s, y - 23 * s, x + 23 * s, y - 23 * s);
-    g.lineStyle(1.5, 0x142c54, 1);
-    g.strokeTriangle(x, y - (44 + lv * 2) * s, x - 23 * s, y - 23 * s, x + 23 * s, y - 23 * s);
-    // Arched door
-    g.fillStyle(0x2a2320, 1);
-    g.fillRect(x - 6 * s, y - 11 * s, 12 * s, 13 * s);
-    g.fillCircle(x, y - 11 * s, 6 * s);
-    // Shield emblem above roof
-    g.fillStyle(lv === 3 ? 0xf2c94c : 0xd9e4ec, 1);
-    g.fillCircle(x, y - 31 * s, 5.5 * s);
-    g.fillStyle(0x2d6cc0, 1);
-    g.fillCircle(x, y - 31 * s, 3.5 * s);
+  } else if (tower.type === 'ice') {
+    g.fillStyle(0x56d4ff, 1);
+    g.fillCircle(x, y - 24 * s, 12 * s);
   } else if (tower.type === 'mage') {
     // Rotating arcane rune circle etched on the ground beneath the Mage Tower!
     const flare = tower.fireAnim;
@@ -628,53 +601,72 @@ function drawHealthBar(
 }
 
 export function drawProjectile(g: Phaser.GameObjects.Graphics, p: ProjectileEntity): void {
+  const cos = Math.cos(p.angle);
+  const sin = Math.sin(p.angle);
+
   if (p.kind === 'arrow') {
-    const cos = Math.cos(p.angle);
-    const sin = Math.sin(p.angle);
-    g.lineStyle(2.4, 0xf2d79b, 1);
+    // Crisp wind streak + feathered arrow
+    g.lineStyle(1.6, 0xffffff, 0.35);
     g.beginPath();
-    g.moveTo(p.x - cos * 9, p.y - sin * 9);
-    g.lineTo(p.x + cos * 8, p.y + sin * 8);
+    g.moveTo(p.x - cos * 22, p.y - sin * 22);
+    g.lineTo(p.x - cos * 9, p.y - sin * 9);
     g.strokePath();
-    // Steel tip
-    g.fillStyle(0xe2ebf2, 1);
-    g.fillCircle(p.x + cos * 8, p.y + sin * 8, 2.2);
-    // White fletching
-    g.lineStyle(1.6, 0xffffff, 0.9);
+
+    g.lineStyle(2.6, 0xf2d79b, 1);
     g.beginPath();
-    g.moveTo(p.x - cos * 9, p.y - sin * 9);
-    g.lineTo(p.x - cos * 12 - sin * 3, p.y - sin * 12 + cos * 3);
-    g.moveTo(p.x - cos * 9, p.y - sin * 9);
-    g.lineTo(p.x - cos * 12 + sin * 3, p.y - sin * 12 - cos * 3);
+    g.moveTo(p.x - cos * 10, p.y - sin * 10);
+    g.lineTo(p.x + cos * 9, p.y + sin * 9);
+    g.strokePath();
+    g.fillStyle(0xe2ebf2, 1);
+    g.fillCircle(p.x + cos * 9, p.y + sin * 9, 2.5);
+    g.lineStyle(1.8, 0xffffff, 0.92);
+    g.beginPath();
+    g.moveTo(p.x - cos * 10, p.y - sin * 10);
+    g.lineTo(p.x - cos * 14 - sin * 3.5, p.y - sin * 14 + cos * 3.5);
+    g.moveTo(p.x - cos * 10, p.y - sin * 10);
+    g.lineTo(p.x - cos * 14 + sin * 3.5, p.y - sin * 14 - cos * 3.5);
     g.strokePath();
   } else if (p.kind === 'magic') {
-    // Glowing arcane energy bolt
-    g.fillStyle(0xc084fc, 0.35);
-    g.fillCircle(p.x, p.y, 10);
-    g.fillStyle(0xa855f7, 0.9);
-    g.fillCircle(p.x, p.y, 6);
-    g.fillStyle(0xfef0ff, 1);
-    g.fillCircle(p.x, p.y, 3);
-    // Trail orb
-    const cos = Math.cos(p.angle);
-    const sin = Math.sin(p.angle);
-    g.fillStyle(0xd8b4fe, 0.55);
-    g.fillCircle(p.x - cos * 8, p.y - sin * 8, 3.5);
+    // Glowing arcane orb with crackling energy trail!
+    g.lineStyle(3, 0xc084fc, 0.55);
+    g.beginPath();
+    g.moveTo(p.x - cos * 22, p.y - sin * 22);
+    g.lineTo(p.x - cos * 11 - sin * 4, p.y - sin * 11 + cos * 4);
+    g.lineTo(p.x, p.y);
+    g.strokePath();
+
+    g.fillStyle(0xd8b4fe, 0.38);
+    g.fillCircle(p.x, p.y, 13);
+    g.fillStyle(0xa855f7, 0.95);
+    g.fillCircle(p.x, p.y, 7.5);
+    g.fillStyle(0xffffff, 1);
+    g.fillCircle(p.x, p.y, 3.8);
+    g.fillStyle(0xe9d5ff, 0.65);
+    g.fillCircle(p.x - cos * 10, p.y - sin * 10, 4.2);
   } else {
-    // Parabolic cannon shell + ground shadow
+    // Chunky fiery parabolic artillery shell with billowing smoke trail & dark shadow!
     const linearX = p.fromX + (p.targetX - p.fromX) * p.progress;
     const linearY = p.fromY + (p.targetY - p.fromY) * p.progress;
-    g.fillStyle(0x141a12, 0.35);
-    g.fillEllipse(linearX, linearY + 4, 14, 7);
+    g.fillStyle(0x141a12, 0.38);
+    g.fillEllipse(linearX, linearY + 4, 18, 9);
 
-    // Smoke puff behind shell
-    g.fillStyle(0x7c7b78, 0.45);
-    g.fillCircle(p.x - Math.cos(p.angle) * 7, p.y - Math.sin(p.angle) * 7, 5);
-    // Iron bomb
-    g.fillStyle(0x262930, 1);
-    g.fillCircle(p.x, p.y, 6.5);
-    g.fillStyle(0xff9429, 1);
-    g.fillCircle(p.x + 2, p.y - 4, 2.5);
+    // Trailing dark smoke puffs
+    g.fillStyle(0x524c48, 0.42);
+    g.fillCircle(p.x - cos * 16, p.y - sin * 16, 7.5);
+    g.fillStyle(0x7c746e, 0.55);
+    g.fillCircle(p.x - cos * 9, p.y - sin * 9, 6);
+    // Blazing cannon shell
+    g.fillStyle(0xff6f1f, 0.45);
+    g.fillCircle(p.x, p.y, 11);
+    g.fillStyle(0x23262d, 1);
+    g.fillCircle(p.x, p.y, 8);
+    g.lineStyle(1.5, 0x5c6270, 1);
+    g.strokeCircle(p.x, p.y, 8);
+    // Sparking fuse tip
+    g.fillStyle(0xffaa2b, 1);
+    g.fillCircle(p.x - cos * 4 + 2, p.y - sin * 4 - 4, 3.8);
+    g.fillStyle(0xfff6a6, 1);
+    g.fillCircle(p.x - cos * 4 + 2, p.y - sin * 4 - 4, 2);
   }
 }
 
