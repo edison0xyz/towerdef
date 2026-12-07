@@ -1,15 +1,17 @@
 import Phaser from 'phaser';
 import {
-  BUILD_PLOTS,
+  DIFFICULTIES,
+  DIFFICULTY_ORDER,
   GAME_HEIGHT,
   GAME_WIDTH,
   TOWER_DEFS,
   TOWER_ORDER,
   WAVES,
 } from '../rules/config.ts';
+import { getMapDef, MAP_ORDER, MAPS } from '../rules/maps.ts';
 import { getSellRefund, getUpgradeCost } from '../rules/simulation.ts';
 import { loadProgress } from '../rules/storage.ts';
-import type { GameState, SpellType, TowerEntity, TowerType } from '../rules/types.ts';
+import type { DifficultyId, GameState, MapId, SpellType, TowerEntity, TowerType } from '../rules/types.ts';
 import type { BattleScene } from './BattleScene.ts';
 
 export class HudScene extends Phaser.Scene {
@@ -24,6 +26,9 @@ export class HudScene extends Phaser.Scene {
   private muteBtnText!: Phaser.GameObjects.Text;
   private pausedOverlay!: Phaser.GameObjects.Container;
   private endOverlay!: Phaser.GameObjects.Container;
+  private mapSelectOverlay!: Phaser.GameObjects.Container;
+  private selectedModalMap: MapId = 'highlands';
+  private selectedModalDiff: DifficultyId = 'normal';
   private startTipBanner!: Phaser.GameObjects.Text;
 
   // Boss health bar
@@ -41,10 +46,10 @@ export class HudScene extends Phaser.Scene {
   private meteorIconImg!: Phaser.GameObjects.Image;
   private modeHintText!: Phaser.GameObjects.Text;
 
-  // Next-wave skull at Goblin Cave entrance
-  private skullContainer!: Phaser.GameObjects.Container;
-  private skullGraphics!: Phaser.GameObjects.Graphics;
-  private skullLabel!: Phaser.GameObjects.Text;
+  // Next-wave skull(s) at Goblin Cave entrance(s)
+  private skullContainers: Phaser.GameObjects.Container[] = [];
+  private skullGraphicsList: Phaser.GameObjects.Graphics[] = [];
+  private skullLabels: Phaser.GameObjects.Text[] = [];
   private skullTooltip!: Phaser.GameObjects.Container;
   private skullTooltipBg!: Phaser.GameObjects.Graphics;
   private skullTooltipText!: Phaser.GameObjects.Text;
@@ -83,6 +88,9 @@ export class HudScene extends Phaser.Scene {
     this.createPausedOverlay();
     this.createStartTip();
     this.endOverlay = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(135).setVisible(false);
+    this.mapSelectOverlay = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(140).setVisible(false);
+    this.selectedModalMap = this.battle.state.mapId;
+    this.selectedModalDiff = this.battle.state.difficulty;
 
     const onUiChanged = () => {
       this.rebuildRadialMenu();
@@ -108,6 +116,7 @@ export class HudScene extends Phaser.Scene {
       waveReached: number;
       enemiesKilled: number;
       livesLeft: number;
+      maxLives: number;
       bestScore: number;
       bestWave: number;
       isNewBestScore: boolean;
@@ -193,11 +202,20 @@ export class HudScene extends Phaser.Scene {
     this.waveText = this.add.text(364, 27, 'Wave 0/8', { ...labelStyle, fontSize: '16px', color: '#e8eef5' }).setOrigin(0.5).setDepth(102);
 
     const saved = loadProgress();
-    const bestLabel = saved.bestScore > 0 ? `★ Best W${saved.bestWave} • ${saved.bestScore}` : '★ Best: —';
+    const mapRec = saved.mapRecords[this.battle.state.mapId];
+    const bestLabel = mapRec.bestScore > 0 ? `★ Best W${mapRec.bestWave} • ${mapRec.bestScore}` : '★ Best: —';
     this.bestText = this.add
       .text(534, 27, bestLabel, { ...labelStyle, fontSize: '14px', color: '#d8c38a' })
       .setOrigin(0.5)
       .setDepth(102);
+
+    // Stage & Difficulty selector pill button
+    const curMap = getMapDef(this.battle.state.mapId);
+    const curDiff = DIFFICULTIES[this.battle.state.difficulty];
+    this.createTopButton(748, 212, `Stage ${curMap.stageNumber}: ${curMap.name.split(' ')[0]} • ${curDiff.name} ▾`, () => {
+      this.battle.consumeUiClick();
+      this.openMapSelectModal();
+    });
 
     // Right-side control buttons
     this.speedBtnText = this.createTopButton(910, 88, '1x Speed', () => {
@@ -519,39 +537,48 @@ export class HudScene extends Phaser.Scene {
   }
 
   private createNextWaveSkull(): void {
-    const sx = 128;
-    const sy = 162;
-    this.skullContainer = this.add.container(sx, sy).setDepth(90);
-    this.skullGraphics = this.add.graphics();
-    this.skullLabel = this.add
-      .text(0, -34, 'START W1', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '12px',
-        fontStyle: 'bold',
-        color: '#ffe478',
-        backgroundColor: 'rgba(24,16,16,0.88)',
-        padding: { x: 6, y: 2 },
-      })
-      .setOrigin(0.5);
+    const mapDef = getMapDef(this.battle.state.mapId);
+    this.skullContainers = [];
+    this.skullGraphicsList = [];
+    this.skullLabels = [];
 
-    const hit = this.add.zone(0, 0, 56, 56).setInteractive({ useHandCursor: true });
-    hit.on('pointerover', () => {
-      this.showSkullTooltip();
-    });
-    hit.on('pointerout', () => {
-      this.skullTooltip.setVisible(false);
-    });
-    hit.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
-      ev.stopPropagation();
-      this.battle.consumeUiClick();
-      this.skullTooltip.setVisible(false);
-      this.battle.triggerNextWave();
+    mapDef.caves.forEach((cavePos, idx) => {
+      const sx = cavePos.x + 64;
+      const sy = cavePos.y - 36;
+      const container = this.add.container(sx, sy).setDepth(90);
+      const gfx = this.add.graphics();
+      const label = this.add
+        .text(0, -34, idx === 0 ? 'CALL WAVE 1' : 'LANE 2', {
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontSize: '12px',
+          fontStyle: 'bold',
+          color: '#ffe478',
+          backgroundColor: 'rgba(24,16,16,0.88)',
+          padding: { x: 6, y: 2 },
+        })
+        .setOrigin(0.5);
+
+      const hit = this.add.zone(0, 0, 56, 56).setInteractive({ useHandCursor: true });
+      hit.on('pointerover', () => {
+        this.showSkullTooltip(sx, sy);
+      });
+      hit.on('pointerout', () => {
+        this.skullTooltip.setVisible(false);
+      });
+      hit.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+        ev.stopPropagation();
+        this.battle.consumeUiClick();
+        this.skullTooltip.setVisible(false);
+        this.battle.triggerNextWave();
+      });
+
+      container.add([gfx, label, hit]);
+      this.skullContainers.push(container);
+      this.skullGraphicsList.push(gfx);
+      this.skullLabels.push(label);
     });
 
-    this.skullContainer.add([this.skullGraphics, this.skullLabel, hit]);
-
-    // Wave preview tooltip
-    this.skullTooltip = this.add.container(sx + 28, sy - 64).setDepth(115).setVisible(false);
+    this.skullTooltip = this.add.container(160, 120).setDepth(115).setVisible(false);
     this.skullTooltipBg = this.add.graphics();
     this.skullTooltipText = this.add
       .text(0, 0, '', {
@@ -564,7 +591,7 @@ export class HudScene extends Phaser.Scene {
     this.skullTooltip.add([this.skullTooltipBg, this.skullTooltipText]);
   }
 
-  private showSkullTooltip(): void {
+  private showSkullTooltip(sx: number, sy: number): void {
     const st = this.battle.state;
     const nextWaveDef = WAVES[st.currentWave];
     if (!nextWaveDef) return;
@@ -577,6 +604,7 @@ export class HudScene extends Phaser.Scene {
     const bounds = this.skullTooltipText.getBounds();
     const w = bounds.width + 20;
     const h = bounds.height + 14;
+    this.skullTooltip.setPosition(sx + 34, Math.max(96, sy - 20));
     this.skullTooltipBg.clear();
     this.skullTooltipBg.fillStyle(0x171a1f, 0.95);
     this.skullTooltipBg.fillRoundedRect(-10, -h / 2, w, h, 8);
@@ -587,57 +615,56 @@ export class HudScene extends Phaser.Scene {
 
   private renderSkull(state: GameState): void {
     const show = state.status === 'playing' && state.canCallNextWave && state.currentWave < state.totalWaves;
-    this.skullContainer.setVisible(show);
+    for (const c of this.skullContainers) c.setVisible(show);
     if (!show) {
       this.skullTooltip.setVisible(false);
       return;
     }
 
     const pulse = 1 + Math.sin(this.time.now / 220) * 0.08;
-    this.skullContainer.setScale(pulse);
+    this.skullContainers.forEach((container, idx) => {
+      container.setScale(pulse);
+      const g = this.skullGraphicsList[idx];
+      const lbl = this.skullLabels[idx];
+      g.clear();
 
-    const g = this.skullGraphics;
-    g.clear();
+      g.fillStyle(0x7a161b, 0.95);
+      g.fillCircle(0, 0, 23);
+      g.fillStyle(0xc92a2a, 1);
+      g.fillCircle(0, 0, 19);
 
-    // Crimson medallion
-    g.fillStyle(0x7a161b, 0.95);
-    g.fillCircle(0, 0, 23);
-    g.fillStyle(0xc92a2a, 1);
-    g.fillCircle(0, 0, 19);
+      if (state.waveCountdown !== null) {
+        const ratio = Math.max(0, Math.min(1, state.waveCountdown / state.waveCountdownMax));
+        g.lineStyle(4, 0x3b1012, 1);
+        g.strokeCircle(0, 0, 23);
+        g.lineStyle(4, 0xffd452, 1);
+        g.beginPath();
+        g.arc(0, 0, 23, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+        g.strokePath();
+        lbl.setText(`W${state.currentWave + 1} • ${Math.ceil(state.waveCountdown)}s`);
+      } else {
+        g.lineStyle(3, 0xffd452, 1);
+        g.strokeCircle(0, 0, 23);
+        lbl.setText(idx === 0 ? 'CALL WAVE 1' : 'WAVE 1');
+      }
 
-    // Countdown progress ring (if Waves 2..8)
-    if (state.waveCountdown !== null) {
-      const ratio = Math.max(0, Math.min(1, state.waveCountdown / state.waveCountdownMax));
-      g.lineStyle(4, 0x3b1012, 1);
-      g.strokeCircle(0, 0, 23);
-      g.lineStyle(4, 0xffd452, 1);
+      g.fillStyle(0xf5efe0, 1);
+      g.fillCircle(0, -3, 9.5);
+      g.fillRoundedRect(-6, 3, 12, 6, 2);
+      g.fillStyle(0x241010, 1);
+      g.fillCircle(-3.6, -3.5, 2.5);
+      g.fillCircle(3.6, -3.5, 2.5);
+      g.fillTriangle(0, -0.5, -1.6, 2.5, 1.6, 2.5);
+      g.lineStyle(1.3, 0x241010, 1);
       g.beginPath();
-      g.arc(0, 0, 23, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+      g.moveTo(-2.5, 5);
+      g.lineTo(-2.5, 9);
+      g.moveTo(0, 5);
+      g.lineTo(0, 9);
+      g.moveTo(2.5, 5);
+      g.lineTo(2.5, 9);
       g.strokePath();
-      this.skullLabel.setText(`W${state.currentWave + 1} • ${Math.ceil(state.waveCountdown)}s`);
-    } else {
-      g.lineStyle(3, 0xffd452, 1);
-      g.strokeCircle(0, 0, 23);
-      this.skullLabel.setText('CALL WAVE 1');
-    }
-
-    // Crisp vector skull inside medallion
-    g.fillStyle(0xf5efe0, 1);
-    g.fillCircle(0, -3, 9.5);
-    g.fillRoundedRect(-6, 3, 12, 6, 2);
-    g.fillStyle(0x241010, 1);
-    g.fillCircle(-3.6, -3.5, 2.5);
-    g.fillCircle(3.6, -3.5, 2.5);
-    g.fillTriangle(0, -0.5, -1.6, 2.5, 1.6, 2.5);
-    g.lineStyle(1.3, 0x241010, 1);
-    g.beginPath();
-    g.moveTo(-2.5, 5);
-    g.lineTo(-2.5, 9);
-    g.moveTo(0, 5);
-    g.lineTo(0, 9);
-    g.moveTo(2.5, 5);
-    g.lineTo(2.5, 9);
-    g.strokePath();
+    });
   }
 
   private createRadialMenuLayer(): void {
@@ -680,7 +707,7 @@ export class HudScene extends Phaser.Scene {
     const st = this.battle.state;
 
     if (mode.kind === 'plot_menu') {
-      const plot = BUILD_PLOTS.find((p) => p.id === mode.plotId);
+      const plot = getMapDef(st.mapId).plots.find((p) => p.id === mode.plotId);
       if (!plot) return;
       this.buildEmptyPlotRing(plot.x, plot.y, plot.id, st.gold);
     } else if (mode.kind === 'tower_menu') {
@@ -922,6 +949,66 @@ export class HudScene extends Phaser.Scene {
       });
       this.radialContainer.add([btnG, label, zone]);
     }
+
+    // 3. TARGETING MODE toggle button (right side — Archer, Mage, Artillery)
+    if (tower.type !== 'ice') {
+      const bx = cx + ringRadius;
+      const by = cy;
+      const modeNames: Record<TowerEntity['targeting'], string> = {
+        first: 'First',
+        strongest: 'Strong',
+        closest: 'Close',
+      };
+      const btnG = this.add.graphics();
+      const drawBtn = (hover: boolean) => {
+        btnG.clear();
+        btnG.fillStyle(hover ? 0x2f435a : 0x202a36, 1);
+        btnG.fillCircle(bx, by, 23);
+        btnG.lineStyle(hover ? 3 : 2, 0x7dd3fc, 1);
+        btnG.strokeCircle(bx, by, 23);
+        // Crosshair icon
+        btnG.lineStyle(2, 0xe0f2fe, 1);
+        btnG.strokeCircle(bx, by - 2, 7);
+        btnG.beginPath();
+        btnG.moveTo(bx - 10, by - 2);
+        btnG.lineTo(bx + 10, by - 2);
+        btnG.moveTo(bx, by - 12);
+        btnG.lineTo(bx, by + 8);
+        btnG.strokePath();
+      };
+      drawBtn(false);
+
+      const label = this.add
+        .text(bx, by + 20, modeNames[tower.targeting], {
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontSize: '11px',
+          fontStyle: 'bold',
+          color: '#bae6fd',
+          backgroundColor: 'rgba(18,24,32,0.95)',
+          padding: { x: 5, y: 1 },
+        })
+        .setOrigin(0.5);
+
+      const zone = this.add.zone(bx, by, 52, 52).setInteractive({ useHandCursor: true });
+      zone.on('pointerover', () => {
+        drawBtn(true);
+        this.showRadialTooltip(
+          cx,
+          cy + 104,
+          `Targeting: ${tower.targeting.toUpperCase()} — Click to cycle First / Strongest / Closest`,
+        );
+      });
+      zone.on('pointerout', () => {
+        drawBtn(false);
+        this.radialTooltip.setVisible(false);
+      });
+      zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+        ev.stopPropagation();
+        this.battle.consumeUiClick();
+        this.battle.actionCycleTargeting(tower.id);
+      });
+      this.radialContainer.add([btnG, label, zone]);
+    }
   }
 
   private createPausedOverlay(): void {
@@ -972,6 +1059,222 @@ export class HudScene extends Phaser.Scene {
       .setDepth(104);
   }
 
+  private openMapSelectModal(): void {
+    this.selectedModalMap = this.battle.state.mapId;
+    this.selectedModalDiff = this.battle.state.difficulty;
+    this.battle.clearInteraction();
+    this.renderMapSelectModal();
+    this.mapSelectOverlay.setVisible(true);
+  }
+
+  private renderMapSelectModal(): void {
+    this.mapSelectOverlay.removeAll(true);
+    const saved = loadProgress();
+
+    const bg = this.add.graphics();
+    bg.fillStyle(0x090c10, 0.78);
+    bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT);
+
+    const modalW = 820;
+    const modalH = 470;
+    bg.fillStyle(0x181d24, 0.98);
+    bg.fillRoundedRect(-modalW / 2, -modalH / 2, modalW, modalH, 16);
+    bg.lineStyle(3, 0xd4a64a, 1);
+    bg.strokeRoundedRect(-modalW / 2, -modalH / 2, modalW, modalH, 16);
+
+    // Block map clicks behind modal
+    const blocker = this.add.zone(0, 0, GAME_WIDTH, GAME_HEIGHT).setInteractive();
+    blocker.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+      ev.stopPropagation();
+      this.battle.consumeUiClick();
+    });
+
+    const title = this.add
+      .text(0, -196, 'CAMPAIGN STAGE & DIFFICULTY', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '24px',
+        fontStyle: 'bold',
+        color: '#ffe478',
+      })
+      .setOrigin(0.5);
+
+    this.mapSelectOverlay.add([blocker, bg, title]);
+
+    // 3 Map Cards
+    const biomeSwatches: Record<MapId, { top: number; accent: number }> = {
+      highlands: { top: 0x4c803a, accent: 0x6ee787 },
+      frostpeak: { top: 0x8eb4ce, accent: 0x7dd3fc },
+      caldera: { top: 0x6e3226, accent: 0xff8a3d },
+    };
+
+    MAP_ORDER.forEach((id, idx) => {
+      const m = MAPS[id];
+      const rec = saved.mapRecords[id];
+      const cx = (idx - 1) * 252;
+      const cy = -58;
+      const w = 234;
+      const h = 190;
+      const isSelected = this.selectedModalMap === id;
+      const sw = biomeSwatches[id];
+
+      const cardG = this.add.graphics();
+      cardG.fillStyle(isSelected ? 0x2a3340 : 0x1f252e, 1);
+      cardG.fillRoundedRect(cx - w / 2, cy - h / 2, w, h, 12);
+      cardG.fillStyle(sw.top, 0.9);
+      cardG.fillRoundedRect(cx - w / 2 + 10, cy - h / 2 + 10, w - 20, 56, 8);
+      cardG.lineStyle(isSelected ? 3 : 1.5, isSelected ? 0xffe478 : 0x4f5a68, 1);
+      cardG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 12);
+
+      const stageBadge = this.add
+        .text(cx, cy - 58, `STAGE ${m.stageNumber}`, {
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontSize: '13px',
+          fontStyle: 'bold',
+          color: '#ffffff',
+          stroke: '#141414',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5);
+
+      const mapName = this.add
+        .text(cx, cy - 10, m.name, {
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontSize: '17px',
+          fontStyle: 'bold',
+          color: '#f5efe0',
+        })
+        .setOrigin(0.5);
+
+      const sub = this.add
+        .text(cx, cy + 16, m.subtitle, {
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontSize: '12px',
+          color: '#b8c4d0',
+          align: 'center',
+          wordWrap: { width: w - 22 },
+        })
+        .setOrigin(0.5);
+
+      const starsStr = rec.bestStars > 0 ? '★'.repeat(rec.bestStars) + '☆'.repeat(3 - rec.bestStars) : '☆☆☆';
+      const recStr = rec.bestScore > 0 ? `Best W${rec.bestWave} • ${rec.bestScore}` : 'Not cleared yet';
+      const recTxt = this.add
+        .text(cx, cy + 62, `${starsStr}\n${recStr}`, {
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontSize: '13px',
+          fontStyle: 'bold',
+          color: rec.bestStars > 0 ? '#ffd24c' : '#8d99a6',
+          align: 'center',
+        })
+        .setOrigin(0.5);
+
+      const zone = this.add.zone(cx, cy, w, h).setInteractive({ useHandCursor: true });
+      zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+        ev.stopPropagation();
+        this.battle.consumeUiClick();
+        this.selectedModalMap = id;
+        this.renderMapSelectModal();
+      });
+
+      this.mapSelectOverlay.add([cardG, stageBadge, mapName, sub, recTxt, zone]);
+    });
+
+    // Difficulty selector pills
+    const diffHeader = this.add
+      .text(0, 62, 'SELECT DIFFICULTY', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '13px',
+        fontStyle: 'bold',
+        color: '#b8c4d0',
+      })
+      .setOrigin(0.5);
+    this.mapSelectOverlay.add(diffHeader);
+
+    DIFFICULTY_ORDER.forEach((dId, idx) => {
+      const d = DIFFICULTIES[dId];
+      const cx = (idx - 1) * 238;
+      const cy = 108;
+      const w = 220;
+      const h = 58;
+      const isSelected = this.selectedModalDiff === dId;
+
+      const dG = this.add.graphics();
+      dG.fillStyle(isSelected ? 0x2e3745 : 0x1f252e, 1);
+      dG.fillRoundedRect(cx - w / 2, cy - h / 2, w, h, 10);
+      dG.lineStyle(isSelected ? 2.8 : 1.5, isSelected ? 0xffe478 : 0x4f5a68, 1);
+      dG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 10);
+
+      const dTitle = this.add
+        .text(cx, cy - 10, d.name, {
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontSize: '16px',
+          fontStyle: 'bold',
+          color: d.color,
+        })
+        .setOrigin(0.5);
+      const dSub = this.add
+        .text(cx, cy + 12, d.description, {
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontSize: '11px',
+          color: '#c9d3de',
+        })
+        .setOrigin(0.5);
+
+      const zone = this.add.zone(cx, cy, w, h).setInteractive({ useHandCursor: true });
+      zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+        ev.stopPropagation();
+        this.battle.consumeUiClick();
+        this.selectedModalDiff = dId;
+        this.renderMapSelectModal();
+      });
+
+      this.mapSelectOverlay.add([dG, dTitle, dSub, zone]);
+    });
+
+    // Bottom buttons: Launch Battle & Cancel
+    const launchG = this.add.graphics();
+    launchG.fillStyle(0x2d7a40, 1);
+    launchG.fillRoundedRect(-125, 160, 210, 48, 10);
+    launchG.lineStyle(2, 0x8ef29e, 1);
+    launchG.strokeRoundedRect(-125, 160, 210, 48, 10);
+    const launchTxt = this.add
+      .text(-20, 184, '⚔  Launch Battle', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '18px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+      })
+      .setOrigin(0.5);
+    const launchZone = this.add.zone(-20, 184, 210, 48).setInteractive({ useHandCursor: true });
+    launchZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+      ev.stopPropagation();
+      this.battle.consumeUiClick();
+      this.mapSelectOverlay.setVisible(false);
+      this.battle.switchStage(this.selectedModalMap, this.selectedModalDiff);
+    });
+
+    const closeG = this.add.graphics();
+    closeG.fillStyle(0x323944, 1);
+    closeG.fillRoundedRect(102, 160, 110, 48, 10);
+    closeG.lineStyle(1.5, 0x6b7785, 1);
+    closeG.strokeRoundedRect(102, 160, 110, 48, 10);
+    const closeTxt = this.add
+      .text(157, 184, 'Close', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '16px',
+        fontStyle: 'bold',
+        color: '#e2e8f0',
+      })
+      .setOrigin(0.5);
+    const closeZone = this.add.zone(157, 184, 110, 48).setInteractive({ useHandCursor: true });
+    closeZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+      ev.stopPropagation();
+      this.battle.consumeUiClick();
+      this.mapSelectOverlay.setVisible(false);
+    });
+
+    this.mapSelectOverlay.add([launchG, launchTxt, launchZone, closeG, closeTxt, closeZone]);
+  }
+
   private showEndScreen(data: {
     status: 'victory' | 'defeat';
     score: number;
@@ -979,6 +1282,7 @@ export class HudScene extends Phaser.Scene {
     waveReached: number;
     enemiesKilled: number;
     livesLeft: number;
+    maxLives: number;
     bestScore: number;
     bestWave: number;
     isNewBestScore: boolean;
@@ -990,15 +1294,15 @@ export class HudScene extends Phaser.Scene {
     bg.fillStyle(0x0b0e12, 0.72);
     bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT);
 
-    const cardW = 430;
-    const cardH = 330;
+    const cardW = 460;
+    const cardH = 350;
     bg.fillStyle(0x1b2028, 0.98);
     bg.fillRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 16);
     bg.lineStyle(3, won ? 0xf2c94c : 0xd94848, 1);
     bg.strokeRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 16);
 
     const title = this.add
-      .text(0, -124, won ? 'VICTORY!' : 'CASTLE FALLEN', {
+      .text(0, -132, won ? 'VICTORY!' : 'CASTLE FALLEN', {
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontSize: '36px',
         fontStyle: 'bold',
@@ -1012,7 +1316,7 @@ export class HudScene extends Phaser.Scene {
       ? '★'.repeat(data.stars) + '☆'.repeat(3 - data.stars)
       : `Defeated on Wave ${data.waveReached} / 8`;
     const sub = this.add
-      .text(0, -78, starLine, {
+      .text(0, -84, starLine, {
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontSize: won ? '30px' : '18px',
         fontStyle: 'bold',
@@ -1024,12 +1328,12 @@ export class HudScene extends Phaser.Scene {
       `Score:  ${data.score.toLocaleString()}${data.isNewBestScore ? '  ✨ NEW RECORD!' : ''}`,
       `Wave Reached:  ${data.waveReached} / 8`,
       `Enemies Slain:  ${data.enemiesKilled}`,
-      `Lives Remaining:  ${data.livesLeft} / 20`,
-      `All-Time Best:  Wave ${data.bestWave}  •  ${data.bestScore.toLocaleString()} pts`,
+      `Lives Remaining:  ${data.livesLeft} / ${data.maxLives}`,
+      `Stage Best:  Wave ${data.bestWave}  •  ${data.bestScore.toLocaleString()} pts`,
     ].join('\n');
 
     const statsTxt = this.add
-      .text(0, 6, statsBody, {
+      .text(0, 0, statsBody, {
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontSize: '16px',
         color: '#eef2f6',
@@ -1038,37 +1342,52 @@ export class HudScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    // Play Again button
-    const btnY = 114;
+    const btnY = 122;
     const btnG = this.add.graphics();
-    const drawPlayBtn = (hover: boolean) => {
-      btnG.clear();
-      btnG.fillStyle(hover ? 0x3b8f4c : 0x2d733c, 1);
-      btnG.fillRoundedRect(-110, btnY - 24, 220, 48, 10);
-      btnG.lineStyle(2, hover ? 0xffe478 : 0x8ef29e, 1);
-      btnG.strokeRoundedRect(-110, btnY - 24, 220, 48, 10);
-    };
-    drawPlayBtn(false);
+    btnG.fillStyle(0x2d733c, 1);
+    btnG.fillRoundedRect(-195, btnY - 22, 185, 44, 10);
+    btnG.lineStyle(2, 0x8ef29e, 1);
+    btnG.strokeRoundedRect(-195, btnY - 22, 185, 44, 10);
+
+    btnG.fillStyle(0x2b3b52, 1);
+    btnG.fillRoundedRect(10, btnY - 22, 185, 44, 10);
+    btnG.lineStyle(2, 0x7dd3fc, 1);
+    btnG.strokeRoundedRect(10, btnY - 22, 185, 44, 10);
 
     const btnTxt = this.add
-      .text(0, btnY, '⚔  Play Again', {
+      .text(-102, btnY, '⚔  Play Again', {
         fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '20px',
+        fontSize: '18px',
         fontStyle: 'bold',
         color: '#ffffff',
       })
       .setOrigin(0.5);
 
-    const btnZone = this.add.zone(0, btnY, 220, 48).setInteractive({ useHandCursor: true });
-    btnZone.on('pointerover', () => drawPlayBtn(true));
-    btnZone.on('pointerout', () => drawPlayBtn(false));
+    const mapTxt = this.add
+      .text(102, btnY, 'Stages / Mode', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '17px',
+        fontStyle: 'bold',
+        color: '#e0f2fe',
+      })
+      .setOrigin(0.5);
+
+    const btnZone = this.add.zone(-102, btnY, 185, 44).setInteractive({ useHandCursor: true });
     btnZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
       ev.stopPropagation();
       this.battle.consumeUiClick();
       this.battle.restartGame();
     });
 
-    this.endOverlay.add([bg, title, sub, statsTxt, btnG, btnTxt, btnZone]);
+    const mapZone = this.add.zone(102, btnY, 185, 44).setInteractive({ useHandCursor: true });
+    mapZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+      ev.stopPropagation();
+      this.battle.consumeUiClick();
+      this.endOverlay.setVisible(false);
+      this.openMapSelectModal();
+    });
+
+    this.endOverlay.add([bg, title, sub, statsTxt, btnG, btnTxt, mapTxt, btnZone, mapZone]);
     this.endOverlay.setVisible(true);
   }
 
@@ -1104,6 +1423,7 @@ export class HudScene extends Phaser.Scene {
 
   public refreshBestBadge(): void {
     const saved = loadProgress();
-    this.bestText.setText(saved.bestScore > 0 ? `★ Best W${saved.bestWave} • ${saved.bestScore}` : '★ Best: —');
+    const rec = saved.mapRecords[this.battle.state.mapId];
+    this.bestText.setText(rec.bestScore > 0 ? `★ Best W${rec.bestWave} • ${rec.bestScore}` : '★ Best: —');
   }
 }

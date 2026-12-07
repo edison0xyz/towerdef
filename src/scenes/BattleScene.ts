@@ -1,11 +1,11 @@
 import Phaser from 'phaser';
 import {
-  BUILD_PLOTS,
   GAME_HEIGHT,
   GAME_WIDTH,
   METEOR_RADIUS,
   TOWER_DEFS,
 } from '../rules/config.ts';
+import { getMapDef, getMapLanes } from '../rules/maps.ts';
 import {
   buildTower,
   callNextWave,
@@ -13,16 +13,16 @@ import {
   castReinforcements,
   commandHeroMove,
   createGameState,
+  cycleTowerTargeting,
   drainEvents,
   getTowerByPlot,
   getTowerStats,
-  ROAD_PATH,
   sellTower,
   stepSimulation,
   upgradeTower,
 } from '../rules/simulation.ts';
-import { closestPointOnPath } from '../rules/path.ts';
-import type { GameState, SpellType, TowerType } from '../rules/types.ts';
+import { closestPointOnAnyLane } from '../rules/path.ts';
+import type { DifficultyId, GameState, MapId, SpellType, TowerType } from '../rules/types.ts';
 import {
   drawAnimatedMapAccents,
   drawBattlefieldMap,
@@ -32,7 +32,7 @@ import { drawProjectile } from '../render/entityRenderer.ts';
 import { preloadGameSprites, SpriteManager } from '../render/spriteManager.ts';
 import { EffectsManager } from '../render/effectsManager.ts';
 import { soundEngine } from '../audio/soundEngine.ts';
-import { recordRunResult } from '../rules/storage.ts';
+import { loadProgress, recordRunResult, saveSelection } from '../rules/storage.ts';
 
 export type InteractionMode =
   | { kind: 'idle' }
@@ -61,8 +61,11 @@ export class BattleScene extends Phaser.Scene {
     super('battle');
   }
 
-  init(): void {
-    this.state = createGameState();
+  init(data?: { mapId?: MapId; difficulty?: DifficultyId }): void {
+    const saved = loadProgress();
+    const mapId = data?.mapId ?? saved.lastMapId;
+    const difficulty = data?.difficulty ?? saved.lastDifficulty;
+    this.state = createGameState(mapId, difficulty);
     this.interactionMode = { kind: 'idle' };
     this.hoveredPlotId = null;
     this.previewRange = null;
@@ -74,10 +77,10 @@ export class BattleScene extends Phaser.Scene {
   }
 
   create(): void {
-    this.mapLayers = drawBattlefieldMap(this);
+    this.mapLayers = drawBattlefieldMap(this, this.state.mapId);
 
     this.rangeGraphics = this.add.graphics().setDepth(6);
-    this.spriteManager = new SpriteManager(this);
+    this.spriteManager = new SpriteManager(this, this.state.mapId);
     this.projectileGraphics = this.add.graphics().setDepth(26);
     this.reticleGraphics = this.add.graphics().setDepth(30);
     this.effects = new EffectsManager(this);
@@ -193,7 +196,8 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private findPlotAt(x: number, y: number) {
-    for (const p of BUILD_PLOTS) {
+    const plots = getMapDef(this.state.mapId).plots;
+    for (const p of plots) {
       if (Math.hypot(p.x - x, p.y - y) <= 34) return p;
     }
     return null;
@@ -251,6 +255,19 @@ export class BattleScene extends Phaser.Scene {
     return false;
   }
 
+  public actionCycleTargeting(towerId: number): void {
+    cycleTowerTargeting(this.state, towerId);
+    this.events.emit('ui-changed');
+  }
+
+  public switchStage(mapId: MapId, difficulty: DifficultyId): void {
+    saveSelection(mapId, difficulty);
+    if (this.scene.isActive('hud')) {
+      this.scene.stop('hud');
+    }
+    this.scene.restart({ mapId, difficulty });
+  }
+
   public beginHeroMove(): void {
     if (this.state.status !== 'playing' || !this.state.hero.alive) return;
     if (this.interactionMode.kind === 'hero_move') {
@@ -296,10 +313,11 @@ export class BattleScene extends Phaser.Scene {
   }
 
   public restartGame(): void {
+    const { mapId, difficulty } = this.state;
     if (this.scene.isActive('hud')) {
       this.scene.stop('hud');
     }
-    this.scene.restart();
+    this.scene.restart({ mapId, difficulty });
   }
 
   update(time: number, delta: number): void {
@@ -339,6 +357,9 @@ export class BattleScene extends Phaser.Scene {
       case 'frost_nova':
         this.effects.spawnFrostNova(ev.x, ev.y, ev.radius, ev.level);
         soundEngine.playFrostNova();
+        break;
+      case 'enemy_healed':
+        this.effects.spawnHealPulse(ev.x, ev.y, ev.radius, ev.amount);
         break;
       case 'damage_dealt':
         this.effects.spawnDamageNumber(ev.x, ev.y, ev.amount, ev.damageType, ev.resisted);
@@ -389,14 +410,13 @@ export class BattleScene extends Phaser.Scene {
         break;
       case 'wave_started':
         soundEngine.playWaveHorn();
-        recordRunResult(this.state.score, this.state.currentWave, 0, false);
+        recordRunResult(this.state.score, this.state.currentWave, 0, false, this.state.mapId);
         this.events.emit('progress-updated');
         break;
       case 'wave_cleared': {
         this.effects.spawnFloatingText(GAME_WIDTH / 2, 115, `Wave ${ev.wave} Cleared! +${ev.bonusGold}g`, '#ffe478', 22, 22);
         soundEngine.playCoinChime();
-        // Save incremental best wave & score immediately after clearing a wave
-        recordRunResult(this.state.score, this.state.currentWave, 0, false);
+        recordRunResult(this.state.score, this.state.currentWave, 0, false, this.state.mapId);
         this.events.emit('progress-updated');
         break;
       }
@@ -407,7 +427,8 @@ export class BattleScene extends Phaser.Scene {
         const won = ev.status === 'victory';
         if (won) soundEngine.playVictory();
         else soundEngine.playDefeat();
-        const result = recordRunResult(ev.score, this.state.currentWave, ev.stars, won);
+        const result = recordRunResult(ev.score, this.state.currentWave, ev.stars, won, this.state.mapId);
+        const rec = result.progress.mapRecords[this.state.mapId];
         this.events.emit('progress-updated');
         this.events.emit('show-end-screen', {
           status: ev.status,
@@ -416,8 +437,9 @@ export class BattleScene extends Phaser.Scene {
           waveReached: this.state.currentWave,
           enemiesKilled: this.state.enemiesKilled,
           livesLeft: this.state.lives,
-          bestScore: result.progress.bestScore,
-          bestWave: result.progress.bestWave,
+          maxLives: this.state.maxLives,
+          bestScore: rec.bestScore,
+          bestWave: rec.bestWave,
           isNewBestScore: result.isNewBestScore,
         });
         break;
@@ -500,8 +522,8 @@ export class BattleScene extends Phaser.Scene {
       this.reticleGraphics.fillTriangle(px, py - 18, px + 14, py - 13, px, py - 8);
     } else if (this.interactionMode.kind === 'spell_target') {
       const isMeteor = this.interactionMode.spell === 'meteor';
-      const near = closestPointOnPath(ROAD_PATH, px, py);
-      const maxDist = isMeteor ? 130 : 95;
+      const near = closestPointOnAnyLane(getMapLanes(this.state.mapId), px, py);
+      const maxDist = isMeteor ? 135 : 95;
       const valid = near.distToPoint <= maxDist;
       const color = !valid ? 0xff5555 : isMeteor ? 0xff7b29 : 0xffe066;
       const r = isMeteor ? METEOR_RADIUS : 34;

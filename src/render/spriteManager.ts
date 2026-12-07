@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
-import type { EnemyEntity, GameState, HeroEntity, SoldierEntity, TowerEntity } from '../rules/types.ts';
-import { BUILD_PLOTS } from '../rules/config.ts';
+import type { EnemyEntity, GameState, HeroEntity, MapId, SoldierEntity, TowerEntity } from '../rules/types.ts';
+import { getMapDef } from '../rules/maps.ts';
 import { getTowerByPlot, isSoldierInspiredByHero } from '../rules/simulation.ts';
 
 export const SPRITE_KEYS = [
@@ -20,6 +20,10 @@ export const SPRITE_KEYS = [
   'enemy-goblin-2',
   'enemy-orc',
   'enemy-orc-2',
+  'enemy-bat',
+  'enemy-bat-2',
+  'enemy-shaman',
+  'enemy-shaman-2',
   'enemy-knight',
   'enemy-knight-2',
   'enemy-troll',
@@ -50,50 +54,56 @@ export function preloadGameSprites(scene: Phaser.Scene): void {
 
 export class SpriteManager {
   private scene: Phaser.Scene;
+  private mapId: MapId;
   private plotSprites = new Map<string, Phaser.GameObjects.Image>();
   private towerSprites = new Map<number, Phaser.GameObjects.Image>();
   private enemySprites = new Map<number, Phaser.GameObjects.Image>();
   private soldierSprites = new Map<number, Phaser.GameObjects.Image>();
   private meteorSprites = new Map<number, Phaser.GameObjects.Image>();
+  private caveSprites: Phaser.GameObjects.Image[] = [];
   private heroSprite: Phaser.GameObjects.Image;
-  private caveSprite: Phaser.GameObjects.Image;
   private castleSprite: Phaser.GameObjects.Image;
 
   private groundFxGraphics: Phaser.GameObjects.Graphics;
   private unitHudGraphics: Phaser.GameObjects.Graphics;
 
-  constructor(scene: Phaser.Scene) {
+  constructor(scene: Phaser.Scene, mapId: MapId) {
     this.scene = scene;
+    this.mapId = mapId;
+    const mapDef = getMapDef(mapId);
 
-    // Ground-plane layer under sprites (contact shadows, Mage/Ice aura rings, Valor Aura, plot hover)
     this.groundFxGraphics = scene.add.graphics().setDepth(9);
-    // Above-entity layer for health bars, archer bow draw overlay, muzzle flashes, frost crystals, level pips
     this.unitHudGraphics = scene.add.graphics().setDepth(24);
 
-    // Hand-painted carved stone build plots
-    for (const plot of BUILD_PLOTS) {
+    for (const plot of mapDef.plots) {
       const spr = scene.add
         .image(plot.x, plot.y + 2, 'prop-plot')
         .setOrigin(0.5, 0.5)
         .setScale(0.42)
         .setDepth(7);
+      if (mapDef.biome === 'snow') spr.setTint(0xdceeff);
+      else if (mapDef.biome === 'volcanic') spr.setTint(0xb5a198);
       this.plotSprites.set(plot.id, spr);
     }
 
-    // Hand-painted landmarks (Goblin Cave & Royal Castle Gatehouse)
-    this.caveSprite = scene.add
-      .image(66, 202, 'landmark-cave')
-      .setOrigin(0.5, 0.88)
-      .setScale(0.62)
-      .setDepth(10 + 162 * 0.01);
+    // Spawn 1 or 2 hand-painted Goblin Caves depending on map
+    for (const c of mapDef.caves) {
+      const cave = scene.add
+        .image(c.x, c.y, 'landmark-cave')
+        .setOrigin(0.5, 0.88)
+        .setScale(0.62)
+        .setDepth(10 + (c.y - 36) * 0.01);
+      if (mapDef.biome === 'snow') cave.setTint(0xdbefff);
+      else if (mapDef.biome === 'volcanic') cave.setTint(0xb89c94);
+      this.caveSprites.push(cave);
+    }
 
     this.castleSprite = scene.add
-      .image(1196, 444, 'landmark-castle')
+      .image(mapDef.castlePos.x, mapDef.castlePos.y, 'landmark-castle')
       .setOrigin(0.5, 0.88)
       .setScale(0.72)
-      .setDepth(10 + 394 * 0.01);
+      .setDepth(10 + (mapDef.castlePos.y - 50) * 0.01);
 
-    // Hero sprite (Sir Gerald)
     this.heroSprite = scene.add.image(0, 0, 'ally-hero').setOrigin(0.5, 0.92).setScale(0.52);
   }
 
@@ -117,7 +127,8 @@ export class SpriteManager {
     }
 
     // 0. Empty carved stone build plots
-    for (const plot of BUILD_PLOTS) {
+    const mapDef = getMapDef(this.mapId);
+    for (const plot of mapDef.plots) {
       const spr = this.plotSprites.get(plot.id);
       if (!spr) continue;
       const occupied = Boolean(getTowerByPlot(state, plot.id));
@@ -477,59 +488,80 @@ export class SpriteManager {
 
   private syncEnemy(e: EnemyEntity, timeSec: number): void {
     const moving = e.engagedBySoldierId === null && !e.engagedByHero;
-    // Alternate between Pose 1 & Pose 2 for authentic multi-pose monster marching & combat swings!
-    const useFrame2 = e.attackAnim > 0.05 || (moving && Math.floor(e.walkPhase / 1.55) % 2 === 1);
+    // Rapid wing-flap for flying Bat Riders; cast-staff-raise for Shamans; 2-frame walk stride for ground foes
+    const useFrame2 = e.flying
+      ? Math.floor(timeSec * 8.5 + e.id) % 2 === 1
+      : e.castAnim > 0 || e.attackAnim > 0.05 || (moving && Math.floor(e.walkPhase / 1.55) % 2 === 1);
     const texKey = useFrame2 ? `enemy-${e.type}-2` : `enemy-${e.type}`;
 
     let spr = this.enemySprites.get(e.id);
     if (!spr) {
-      spr = this.scene.add.image(e.x, e.y + 6, texKey).setOrigin(0.5, 0.92);
+      spr = this.scene.add.image(e.x, e.y + 6, texKey).setOrigin(0.5, e.flying ? 0.55 : 0.92);
       this.enemySprites.set(e.id, spr);
     } else if (spr.texture.key !== texKey) {
       spr.setTexture(texKey);
     }
 
-    const bob = moving ? Math.abs(Math.sin(e.walkPhase)) * (e.isBoss ? 4.2 : 3.2) : 0;
-    const wobble = moving ? Math.sin(e.walkPhase) * (e.isBoss ? 0.045 : 0.07) : 0;
+    const flyLift = e.flying ? 32 + Math.sin(timeSec * 6.5 + e.id) * 5 : 0;
+    const bob = !e.flying && moving ? Math.abs(Math.sin(e.walkPhase)) * (e.isBoss ? 4.2 : 3.2) : 0;
+    const wobble = !e.flying && moving ? Math.sin(e.walkPhase) * (e.isBoss ? 0.045 : 0.07) : 0;
     const lunge = e.attackAnim > 0 ? Math.sin((e.attackAnim / 0.22) * Math.PI) * (e.isBoss ? 10 : 6) * e.facing : 0;
     const attackTilt = e.attackAnim > 0 ? e.facing * 0.16 * (e.attackAnim / 0.22) : 0;
 
     const baseScale =
-      e.type === 'goblin' ? 0.37 : e.type === 'orc' ? 0.46 : e.type === 'knight' ? 0.45 : 0.7;
+      e.type === 'goblin'
+        ? 0.37
+        : e.type === 'bat'
+          ? 0.44
+          : e.type === 'shaman'
+            ? 0.45
+            : e.type === 'orc'
+              ? 0.46
+              : e.type === 'knight'
+                ? 0.45
+                : 0.7;
 
-    spr.setPosition(e.x + lunge, e.y + 7 - bob);
+    spr.setPosition(e.x + lunge, e.y + 7 - bob - flyLift);
     spr.setScale(baseScale);
     spr.setFlipX(e.facing < 0);
     spr.setRotation(wobble + attackTilt);
-    spr.setDepth(10 + e.y * 0.01);
+    // Flying units draw cleanly above ground towers & units
+    spr.setDepth(e.flying ? 22 + e.y * 0.005 : 10 + e.y * 0.01);
 
     if (e.hurtFlash > 0) {
       spr.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
     } else if (e.slowTimer > 0) {
-      // Chilled glacial cyan tint when slowed by Ice Tower!
       spr.setTint(0x88e8ff).setTintMode(Phaser.TintModes.MULTIPLY);
     } else {
       spr.clearTint();
     }
 
     const gg = this.groundFxGraphics;
-    gg.fillStyle(0x1b2b18, 0.48);
-    gg.fillEllipse(e.x, e.y + 8, e.radius * 2.1, e.radius * 0.85);
+    gg.fillStyle(0x1b2b18, e.flying ? 0.3 : 0.48);
+    gg.fillEllipse(e.x, e.y + 8, e.radius * (e.flying ? 1.7 : 2.1), e.radius * 0.8);
 
-    // Chilled frost crystal ring & drifting snowflakes around slowed enemies!
     if (e.slowTimer > 0) {
       gg.lineStyle(1.8, 0x8beeff, 0.78);
       gg.strokeEllipse(e.x, e.y + 7, e.radius * 2.4, e.radius * 1.1);
       const a = timeSec * 4 + e.id;
       this.unitHudGraphics.fillStyle(0xdbf8ff, 0.9);
-      this.unitHudGraphics.fillCircle(e.x + Math.cos(a) * (e.radius + 4), e.y - 14 + Math.sin(a) * 6, 2.2);
-      this.unitHudGraphics.fillCircle(e.x - Math.cos(a) * (e.radius + 4), e.y - 8 - Math.sin(a) * 5, 1.8);
+      this.unitHudGraphics.fillCircle(e.x + Math.cos(a) * (e.radius + 4), e.y - 14 - flyLift + Math.sin(a) * 6, 2.2);
+      this.unitHudGraphics.fillCircle(e.x - Math.cos(a) * (e.radius + 4), e.y - 8 - flyLift - Math.sin(a) * 5, 1.8);
     }
 
     if (e.hp < e.maxHp || e.isBoss) {
       const barW = e.isBoss ? 58 : 28;
       const barH = e.isBoss ? 6 : 4;
-      const barOffset = e.type === 'troll' ? 100 : e.type === 'knight' ? 64 : e.type === 'orc' ? 52 : 42;
+      const barOffset =
+        e.type === 'troll'
+          ? 100
+          : e.type === 'bat'
+            ? 64
+            : e.type === 'knight'
+              ? 64
+              : e.type === 'orc' || e.type === 'shaman'
+                ? 52
+                : 42;
       this.drawHealthBar(e.x, e.y - barOffset - bob, barW, barH, e.hp / e.maxHp, e.isBoss ? 0xff4d4f : 0xe84848);
     }
   }
@@ -556,8 +588,9 @@ export class SpriteManager {
     this.enemySprites.clear();
     this.soldierSprites.clear();
     this.meteorSprites.clear();
+    for (const c of this.caveSprites) c.destroy();
+    this.caveSprites = [];
     this.heroSprite.destroy();
-    this.caveSprite.destroy();
     this.castleSprite.destroy();
   }
 }

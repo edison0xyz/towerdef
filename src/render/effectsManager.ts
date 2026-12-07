@@ -392,6 +392,21 @@ export class EffectsManager {
     this.spawnFloatingText(x, y - 34, `LEVEL UP! Lv.${level}`, '#ffe46b', 18, 30);
   }
 
+  spawnHealPulse(x: number, y: number, radius: number, amount: number): void {
+    this.shockwaves.push({
+      x,
+      y: y - 4,
+      radius: 10,
+      maxRadius: radius * 0.9,
+      life: 0.42,
+      maxLife: 0.42,
+      color: 0x4ade80,
+      lineWidth: 3.5,
+    });
+    this.spawnSparks(x, y - 14, 0x6ee787, 10);
+    this.spawnFloatingText(x, y - 28, `+${amount} HP`, '#6ee787', 13, 24);
+  }
+
   update(realDt: number): void {
     // 1. Update tower pop timers
     for (const [id, rem] of this.towerPopTimers.entries()) {
