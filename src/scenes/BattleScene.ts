@@ -34,6 +34,7 @@ import type {
   DamageBubbleMode,
   DifficultyId,
   GameState,
+  GraphicsQuality,
   HeroId,
   HeroWeaponSpec,
   MapId,
@@ -46,12 +47,13 @@ import {
   drawBattlefieldMap,
   type MapAnimatedLayers,
 } from '../render/mapRenderer.ts';
-import { drawProjectile } from '../render/entityRenderer.ts';
+import { ProjectileRenderer } from '../render/entityRenderer.ts';
 import { preloadGameSprites, SpriteManager } from '../render/spriteManager.ts';
 import { EffectsManager } from '../render/effectsManager.ts';
 import { soundEngine } from '../audio/soundEngine.ts';
-import { loadProgress, recordRunResult, saveDamageBubbleMode, saveSelection } from '../rules/storage.ts';
-import { setupRetinaCamera } from '../ui/typography.ts';
+import { loadProgress, recordRunResult, saveDamageBubbleMode, saveSelection, saveUserSettings } from '../rules/storage.ts';
+import { RENDER_DPR, setupRetinaCamera } from '../ui/typography.ts';
+import { getViewportMetrics } from '../ui/viewport.ts';
 
 export type InteractionMode =
   | { kind: 'idle' }
@@ -71,12 +73,40 @@ export class BattleScene extends Phaser.Scene {
   private spriteManager!: SpriteManager;
   private castleDamageFlash = 0;
   private rangeGraphics!: Phaser.GameObjects.Graphics;
-  private projectileGraphics!: Phaser.GameObjects.Graphics;
+  private projectileRenderer!: ProjectileRenderer;
   private reticleGraphics!: Phaser.GameObjects.Graphics;
   private effects!: EffectsManager;
   private getTowerPopScaleBound!: (id: number) => number;
   private pointerWorld = { x: GAME_WIDTH / 2, y: GAME_HEIGHT / 2 };
   private uiClickConsumedAt = -1;
+  // Touch & zoom camera controls (pinch-to-zoom, 1-finger drag-pan when zoomed, wheel zoom)
+  private userZoom = 1;
+  private camCenterX = GAME_WIDTH / 2;
+  private camCenterY = GAME_HEIGHT / 2;
+  private activePointers = new Map<
+    number,
+    {
+      x: number;
+      y: number;
+      downX: number;
+      downY: number;
+      isTouch: boolean;
+      startedOnUi: boolean;
+      handledOnDown: boolean;
+    }
+  >();
+  private isPinching = false;
+  private isPanning = false;
+  private gestureSuppressedTap = false;
+  private pinchStartDist = 0;
+  private pinchStartZoom = 1;
+  private pinchWorldMidX = GAME_WIDTH / 2;
+  private pinchWorldMidY = GAME_HEIGHT / 2;
+  // Real-time micro hit-stop (only scales simDt; camera shake, VFX & UI stay real-time!)
+  private hitStopRemaining = 0;
+  private hitStopScale = 1;
+  private hitStopCooldown = 0;
+  private reduceFlashing = false;
 
   constructor() {
     super('battle');
@@ -88,10 +118,19 @@ export class BattleScene extends Phaser.Scene {
     const difficulty = data?.difficulty ?? saved.lastDifficulty;
     const heroId = data?.heroId ?? saved.lastHeroId;
     this.state = createGameState(mapId, difficulty, heroId);
+    this.state.autoCallWave = saved.autoCallWave;
     this.interactionMode = { kind: 'idle' };
     this.hoveredPlotId = null;
     this.previewRange = null;
     this.castleDamageFlash = 0;
+    this.userZoom = 1;
+    this.activePointers.clear();
+    this.isPinching = false;
+    this.isPanning = false;
+    this.gestureSuppressedTap = false;
+    this.hitStopRemaining = 0;
+    this.hitStopScale = 1;
+    this.hitStopCooldown = 0;
   }
 
   preload(): void {
@@ -103,16 +142,25 @@ export class BattleScene extends Phaser.Scene {
     const worldW = getMapWorldWidth(this.state.mapId);
     const worldH = getMapWorldHeight(this.state.mapId);
     this.pointerWorld = { x: worldW / 2, y: worldH / 2 };
+    this.userZoom = 1;
+    this.camCenterX = worldW / 2;
+    this.camCenterY = worldH / 2;
 
     setupRetinaCamera(this, worldScale);
     this.mapLayers = drawBattlefieldMap(this, this.state.mapId);
 
     this.rangeGraphics = this.add.graphics().setDepth(6);
     this.spriteManager = new SpriteManager(this, this.state.mapId);
-    this.projectileGraphics = this.add.graphics().setDepth(26);
+    this.projectileRenderer = new ProjectileRenderer(this);
     this.reticleGraphics = this.add.graphics().setDepth(30);
-    this.effects = new EffectsManager(this, worldScale, loadProgress().damageBubbleMode);
+    const saved = loadProgress();
+    this.reduceFlashing = saved.reduceFlashing;
+    this.effects = new EffectsManager(this, worldScale, saved.damageBubbleMode);
+    this.effects.setAccessibilityOptions(saved.shakeStrength, saved.reduceFlashing, saved.graphicsQuality);
+    this.applyCameraView();
     this.getTowerPopScaleBound = (id: number) => this.effects.getTowerPopScale(id);
+    soundEngine.setMusicIntensity('calm');
+    soundEngine.setMusicPaused(false);
 
     this.setupWorldInput();
     if (!this.scene.isActive('hud')) {
@@ -124,7 +172,9 @@ export class BattleScene extends Phaser.Scene {
 
     this.events.once('shutdown', () => {
       this.spriteManager.destroy();
+      this.projectileRenderer.destroy();
       this.effects.destroy();
+      soundEngine.setMusicPaused(false);
     });
   }
 
@@ -132,110 +182,244 @@ export class BattleScene extends Phaser.Scene {
     this.uiClickConsumedAt = this.time.now;
   }
 
+  public getUserZoom(): number {
+    return this.userZoom;
+  }
+
+  public worldToHud(worldX: number, worldY: number): { x: number; y: number } {
+    const worldScale = getMapWorldScale(this.state.mapId);
+    const scale = worldScale * this.userZoom;
+    return {
+      x: GAME_WIDTH * 0.5 + (worldX - this.camCenterX) * scale,
+      y: GAME_HEIGHT * 0.5 + (worldY - this.camCenterY) * scale,
+    };
+  }
+
+  public setUserZoom(nextZoom: number, focusWorldX?: number, focusWorldY?: number): void {
+    const prevZoom = this.userZoom;
+    const clampedZoom = Math.max(1, Math.min(2.2, nextZoom));
+    if (Math.abs(clampedZoom - prevZoom) < 0.002 && clampedZoom === 1) {
+      this.resetCameraView();
+      return;
+    }
+    if (focusWorldX !== undefined && focusWorldY !== undefined && prevZoom > 0) {
+      // Keep the focused world point anchored at the same screen offset while zooming
+      const ratio = prevZoom / clampedZoom;
+      this.camCenterX = focusWorldX + (this.camCenterX - focusWorldX) * ratio;
+      this.camCenterY = focusWorldY + (this.camCenterY - focusWorldY) * ratio;
+    }
+    this.userZoom = clampedZoom;
+    this.applyCameraView();
+  }
+
+  public adjustUserZoom(delta: number, focusWorldX?: number, focusWorldY?: number): void {
+    this.setUserZoom(this.userZoom + delta, focusWorldX, focusWorldY);
+  }
+
+  public resetCameraView(): void {
+    const worldW = getMapWorldWidth(this.state.mapId);
+    const worldH = getMapWorldHeight(this.state.mapId);
+    this.userZoom = 1;
+    this.camCenterX = worldW * 0.5;
+    this.camCenterY = worldH * 0.5;
+    this.applyCameraView();
+  }
+
+  private applyCameraView(): void {
+    const worldScale = getMapWorldScale(this.state.mapId);
+    const worldW = getMapWorldWidth(this.state.mapId);
+    const worldH = getMapWorldHeight(this.state.mapId);
+    this.userZoom = Math.max(1, Math.min(2.2, this.userZoom));
+
+    const visW = worldW / this.userZoom;
+    const visH = worldH / this.userZoom;
+    const minCx = visW * 0.5;
+    const maxCx = worldW - visW * 0.5;
+    const minCy = visH * 0.5;
+    const maxCy = worldH - visH * 0.5;
+    this.camCenterX = minCx >= maxCx ? worldW * 0.5 : Math.max(minCx, Math.min(maxCx, this.camCenterX));
+    this.camCenterY = minCy >= maxCy ? worldH * 0.5 : Math.max(minCy, Math.min(maxCy, this.camCenterY));
+
+    const cam = this.cameras.main;
+    const scrollX = this.camCenterX - GAME_WIDTH * RENDER_DPR * 0.5;
+    const scrollY = this.camCenterY - GAME_HEIGHT * RENDER_DPR * 0.5;
+    cam.setZoom(RENDER_DPR * worldScale * this.userZoom);
+    cam.setScroll(scrollX, scrollY);
+    this.effects?.setCameraView(this.userZoom, scrollX, scrollY);
+    this.events.emit('camera-changed', this.userZoom);
+  }
+
+  private isInHudGuardZone(hudX: number, hudY: number): boolean {
+    const m = getViewportMetrics();
+    const topGuard = m.isCompactMobile ? 68 : 58;
+    const bottomDockTop = GAME_HEIGHT - 122 - m.safeBottomGame;
+    const bottomDockRight = m.isCompactMobile ? 334 + m.safeLeftGame : 292;
+    if (hudY < topGuard) return true;
+    if (hudX < bottomDockRight && hudY > bottomDockTop) return true;
+    // Bottom-right mobile zoom controls dock
+    if (m.isCompactMobile && hudX > GAME_WIDTH - 164 - m.safeRightGame && hudY > GAME_HEIGHT - 90 - m.safeBottomGame) {
+      return true;
+    }
+    return false;
+  }
+
   public toggleMute(): void {
     const muted = soundEngine.toggleMute();
     this.events.emit('mute-changed', muted);
   }
 
-  private setupWorldInput(): void {
-    this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
-      this.pointerWorld.x = pointer.worldX;
-      this.pointerWorld.y = pointer.worldY;
-      this.updateHoveredPlot(pointer.worldX, pointer.worldY);
-    });
+  private screenToWorld(screenX: number, screenY: number): { x: number; y: number } {
+    const worldScale = getMapWorldScale(this.state.mapId);
+    const scale = worldScale * this.userZoom;
+    const hudX = screenX / RENDER_DPR;
+    const hudY = screenY / RENDER_DPR;
+    return {
+      x: this.camCenterX + (hudX - GAME_WIDTH * 0.5) / scale,
+      y: this.camCenterY + (hudY - GAME_HEIGHT * 0.5) / scale,
+    };
+  }
 
+  private setupWorldInput(): void {
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       soundEngine.unlock();
-      // Skip if HUD scene already consumed this click on the same frame
-      if (Math.abs(this.time.now - this.uiClickConsumedAt) < 25) return;
+      const hudX = pointer.x / RENDER_DPR;
+      const hudY = pointer.y / RENDER_DPR;
+      const isTouch = pointer.wasTouch || getViewportMetrics().isTouch;
+      const uiConsumed = Math.abs(this.time.now - this.uiClickConsumedAt) < 25;
+      const startedOnUi = uiConsumed || this.isInHudGuardZone(hudX, hudY);
 
-      // Right-click cancels targeting or closes menu
-      if (pointer.rightButtonDown()) {
+      // Right-click cancels targeting or closes menu immediately
+      if (!isTouch && pointer.rightButtonDown()) {
         this.clearInteraction();
         return;
       }
 
-      const x = pointer.worldX;
-      const y = pointer.worldY;
-      const worldScale = getMapWorldScale(this.state.mapId);
-      const hudX = x * worldScale;
-      const hudY = y * worldScale;
-
-      // Ignore clicks inside the top HUD bar or bottom-left spell/hero dock (screen coordinates)
-      if (hudY < 58) return;
-      if (hudX < 292 && hudY > 600) return;
-
-      if (this.interactionMode.kind === 'barracks_rally') {
-        const dest = setBarracksRally(this.state, this.interactionMode.towerId, x, y);
-        if (dest) {
-          this.effects.spawnBuildDust(dest.x, dest.y, 0x60a5fa);
-          this.effects.spawnFloatingText(dest.x, dest.y - 20, 'Rally Set!', '#93c5fd', 14, 28);
-          soundEngine.playReinforcements();
-          this.clearInteraction();
-          this.events.emit('ui-changed');
-        }
+      if (startedOnUi) {
         return;
       }
 
-      if (this.interactionMode.kind === 'hero_move') {
-        const dest = commandHeroMove(this.state, x, y);
-        if (dest) {
-          this.effects.spawnBuildDust(dest.x, dest.y, 0xffe46b);
-          this.clearInteraction();
-          this.events.emit('ui-changed');
-        }
+      const entry = {
+        x: pointer.x,
+        y: pointer.y,
+        downX: pointer.x,
+        downY: pointer.y,
+        isTouch,
+        startedOnUi: false,
+        handledOnDown: false,
+      };
+      this.activePointers.set(pointer.id, entry);
+
+      // 2+ fingers -> enter smooth pinch-to-zoom mode (cancels tap)
+      if (this.activePointers.size >= 2) {
+        const pts = Array.from(this.activePointers.values());
+        const p0 = pts[0];
+        const p1 = pts[1];
+        this.isPinching = true;
+        this.isPanning = false;
+        this.gestureSuppressedTap = true;
+        this.pinchStartDist = Math.max(12, Math.hypot(p1.x - p0.x, p1.y - p0.y));
+        this.pinchStartZoom = this.userZoom;
+        const midWorld = this.screenToWorld((p0.x + p1.x) * 0.5, (p0.y + p1.y) * 0.5);
+        this.pinchWorldMidX = midWorld.x;
+        this.pinchWorldMidY = midWorld.y;
         return;
       }
 
-      if (this.interactionMode.kind === 'spell_target') {
-        const spell = this.interactionMode.spell;
-        const ok =
-          spell === 'reinforcements'
-            ? castReinforcements(this.state, x, y)
-            : castMeteorStrike(this.state, x, y);
-        if (ok) {
-          this.clearInteraction();
-          this.events.emit('ui-changed');
-        } else {
-          this.effects.spawnFloatingText(x, y - 12, 'Click on the road!', '#ff857a', 14, 24);
-        }
-        return;
-      }
-
-      // Highest priority normal click: open a random battlefield Lootbox!
-      const lootHitR = Math.min(48, 36 / worldScale);
-      const lootRes = collectLootboxAt(this.state, x, y, lootHitR);
-      if (lootRes) {
-        this.events.emit('ui-changed');
-        return;
-      }
-
-      // Check if clicking the Hero directly on the map
-      const heroClickR = Math.max(28, 26 / worldScale);
-      if (this.state.hero.alive && Math.hypot(this.state.hero.x - x, this.state.hero.y - y) <= heroClickR) {
-        this.beginHeroMove();
-        return;
-      }
-
-      // Check if clicking a build plot or tower
-      const hitPlot = this.findPlotAt(x, y);
-      if (hitPlot) {
-        const existing = getTowerByPlot(this.state, hitPlot.id);
-        if (existing) {
-          this.interactionMode = { kind: 'tower_menu', towerId: existing.id };
-        } else {
-          this.interactionMode = { kind: 'plot_menu', plotId: hitPlot.id };
-        }
-        this.previewRange = null;
-        this.events.emit('ui-changed');
-        return;
-      }
-
-      // Clicking open ground closes open radial menus
-      if (this.interactionMode.kind !== 'idle') {
-        this.clearInteraction();
+      // Desktop mouse at 1x zoom executes immediately on pointerdown for snappy 0ms feel;
+      // touch pointers (and zoomed drag-pan) execute on pointerup so drag/pinch never misfires a tap!
+      if (!isTouch && this.userZoom <= 1.02) {
+        entry.handledOnDown = true;
+        const worldPt = this.screenToWorld(pointer.x, pointer.y);
+        this.handleWorldTap(worldPt.x, worldPt.y, false);
       }
     });
+
+    this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
+      const worldPt = this.screenToWorld(pointer.x, pointer.y);
+      this.pointerWorld.x = worldPt.x;
+      this.pointerWorld.y = worldPt.y;
+
+      const tracked = this.activePointers.get(pointer.id);
+      if (tracked) {
+        const dx = pointer.x - tracked.x;
+        const dy = pointer.y - tracked.y;
+        tracked.x = pointer.x;
+        tracked.y = pointer.y;
+
+        if (this.isPinching && this.activePointers.size >= 2) {
+          const pts = Array.from(this.activePointers.values());
+          const p0 = pts[0];
+          const p1 = pts[1];
+          const curDist = Math.max(12, Math.hypot(p1.x - p0.x, p1.y - p0.y));
+          const nextZoom = Math.max(1, Math.min(2.2, this.pinchStartZoom * (curDist / this.pinchStartDist)));
+          const worldScale = getMapWorldScale(this.state.mapId);
+          const midHudX = ((p0.x + p1.x) * 0.5) / RENDER_DPR;
+          const midHudY = ((p0.y + p1.y) * 0.5) / RENDER_DPR;
+          this.userZoom = nextZoom;
+          const nextScale = worldScale * this.userZoom;
+          this.camCenterX = this.pinchWorldMidX - (midHudX - GAME_WIDTH * 0.5) / nextScale;
+          this.camCenterY = this.pinchWorldMidY - (midHudY - GAME_HEIGHT * 0.5) / nextScale;
+          this.applyCameraView();
+          return;
+        }
+
+        if (!this.isPinching && this.activePointers.size === 1 && !tracked.handledOnDown) {
+          const totalMoved = Math.hypot(pointer.x - tracked.downX, pointer.y - tracked.downY);
+          if (this.userZoom > 1.02 && totalMoved > 11 * RENDER_DPR) {
+            this.isPanning = true;
+            this.gestureSuppressedTap = true;
+            const worldScale = getMapWorldScale(this.state.mapId);
+            const scalePx = RENDER_DPR * worldScale * this.userZoom;
+            this.camCenterX -= dx / scalePx;
+            this.camCenterY -= dy / scalePx;
+            this.applyCameraView();
+            return;
+          }
+        }
+      }
+
+      if (!pointer.wasTouch) {
+        this.updateHoveredPlot(worldPt.x, worldPt.y);
+      }
+    });
+
+    const handlePointerEnd = (pointer: Phaser.Input.Pointer) => {
+      const tracked = this.activePointers.get(pointer.id);
+      this.activePointers.delete(pointer.id);
+
+      if (tracked && !tracked.handledOnDown && !this.gestureSuppressedTap && !this.isPinching && !this.isPanning) {
+        const uiConsumed = Math.abs(this.time.now - this.uiClickConsumedAt) < 30;
+        const moved = Math.hypot(pointer.x - tracked.downX, pointer.y - tracked.downY);
+        if (!uiConsumed && moved < 22 * RENDER_DPR) {
+          const worldPt = this.screenToWorld(pointer.x, pointer.y);
+          this.handleWorldTap(worldPt.x, worldPt.y, tracked.isTouch);
+        }
+      }
+
+      if (this.activePointers.size < 2) {
+        this.isPinching = false;
+      }
+      if (this.activePointers.size === 0) {
+        this.isPanning = false;
+        this.gestureSuppressedTap = false;
+      }
+    };
+
+    this.input.on('pointerup', handlePointerEnd);
+    this.input.on('pointerupoutside', handlePointerEnd);
+
+    // Optional smooth wheel zoom for trackpads/mice
+    this.input.on(
+      'wheel',
+      (pointer: Phaser.Input.Pointer, _objs: Phaser.GameObjects.GameObject[], _dx: number, deltaY: number) => {
+        const hudX = pointer.x / RENDER_DPR;
+        const hudY = pointer.y / RENDER_DPR;
+        if (this.isInHudGuardZone(hudX, hudY)) return;
+        const worldPt = this.screenToWorld(pointer.x, pointer.y);
+        const step = deltaY > 0 ? -0.18 : 0.18;
+        this.adjustUserZoom(step, worldPt.x, worldPt.y);
+      },
+    );
 
     this.input.keyboard?.on('keydown-ESC', () => this.clearInteraction());
     this.input.keyboard?.on('keydown-SPACE', () => this.triggerNextWave());
@@ -246,11 +430,88 @@ export class BattleScene extends Phaser.Scene {
     this.input.keyboard?.on('keydown-TWO', () => this.beginSpellTargeting('meteor'));
     this.input.keyboard?.on('keydown-THREE', () => this.beginHeroMove());
     this.input.keyboard?.on('keydown-H', () => this.beginHeroMove());
+    this.input.keyboard?.on('keydown-ZERO', () => this.resetCameraView());
   }
 
-  private findPlotAt(x: number, y: number) {
+  private handleWorldTap(x: number, y: number, isTouch: boolean): void {
+    const worldScale = getMapWorldScale(this.state.mapId);
+
+    if (this.interactionMode.kind === 'barracks_rally') {
+      const dest = setBarracksRally(this.state, this.interactionMode.towerId, x, y);
+      if (dest) {
+        this.effects.spawnBuildDust(dest.x, dest.y, 0x60a5fa);
+        this.effects.spawnFloatingText(dest.x, dest.y - 20, 'Rally Set!', '#93c5fd', 14, 28);
+        soundEngine.playReinforcements();
+        this.clearInteraction();
+        this.events.emit('ui-changed');
+      }
+      return;
+    }
+
+    if (this.interactionMode.kind === 'hero_move') {
+      const dest = commandHeroMove(this.state, x, y);
+      if (dest) {
+        this.effects.spawnBuildDust(dest.x, dest.y, 0xffe46b);
+        this.clearInteraction();
+        this.events.emit('ui-changed');
+      }
+      return;
+    }
+
+    if (this.interactionMode.kind === 'spell_target') {
+      const spell = this.interactionMode.spell;
+      const ok =
+        spell === 'reinforcements'
+          ? castReinforcements(this.state, x, y)
+          : castMeteorStrike(this.state, x, y);
+      if (ok) {
+        this.clearInteraction();
+        this.events.emit('ui-changed');
+      } else {
+        this.effects.spawnFloatingText(x, y - 12, isTouch ? 'Tap on the road!' : 'Click on the road!', '#ff857a', 14, 24);
+      }
+      return;
+    }
+
+    // Highest priority normal tap: open a random battlefield Lootbox!
+    const lootHitR = isTouch ? Math.min(58, 46 / worldScale) : Math.min(48, 36 / worldScale);
+    const lootRes = collectLootboxAt(this.state, x, y, lootHitR);
+    if (lootRes) {
+      this.events.emit('ui-changed');
+      return;
+    }
+
+    // Check if tapping the Hero directly on the map
+    const heroClickR = isTouch ? Math.max(36, 34 / worldScale) : Math.max(28, 26 / worldScale);
+    if (this.state.hero.alive && Math.hypot(this.state.hero.x - x, this.state.hero.y - y) <= heroClickR) {
+      this.beginHeroMove();
+      return;
+    }
+
+    // Check if tapping a build plot or tower (more forgiving magnetic radius on touchscreens!)
+    const hitPlot = this.findPlotAt(x, y, isTouch);
+    if (hitPlot) {
+      const existing = getTowerByPlot(this.state, hitPlot.id);
+      if (existing) {
+        this.interactionMode = { kind: 'tower_menu', towerId: existing.id };
+      } else {
+        this.interactionMode = { kind: 'plot_menu', plotId: hitPlot.id };
+      }
+      this.previewRange = null;
+      this.events.emit('ui-changed');
+      return;
+    }
+
+    // Tapping open ground closes open radial menus
+    if (this.interactionMode.kind !== 'idle') {
+      this.clearInteraction();
+    }
+  }
+
+  private findPlotAt(x: number, y: number, isTouch = false) {
     const plots = getMapDef(this.state.mapId).plots;
-    const hitR = Math.min(44, 34 / getMapWorldScale(this.state.mapId));
+    const baseR = isTouch ? 44 : 34;
+    const hitR = Math.min(isTouch ? 56 : 44, baseR / getMapWorldScale(this.state.mapId));
     let best: (typeof plots)[number] | null = null;
     let bestD = hitR;
     for (const p of plots) {
@@ -404,11 +665,12 @@ export class BattleScene extends Phaser.Scene {
   public togglePause(): void {
     if (this.state.status !== 'playing') return;
     this.state.paused = !this.state.paused;
+    soundEngine.setMusicPaused(this.state.paused);
     this.events.emit('ui-changed');
   }
 
   public toggleSpeed(): void {
-    this.state.speedMultiplier = this.state.speedMultiplier === 1 ? 2 : 1;
+    this.state.speedMultiplier = this.state.speedMultiplier === 1 ? 2 : this.state.speedMultiplier === 2 ? 3 : 1;
     this.events.emit('ui-changed');
   }
 
@@ -420,6 +682,27 @@ export class BattleScene extends Phaser.Scene {
     saveDamageBubbleMode(mode);
     this.effects.setDamageBubbleMode(mode);
     this.events.emit('damage-bubble-changed', mode);
+  }
+
+  public applyUserSettings(patch: {
+    shakeStrength?: number;
+    reduceFlashing?: boolean;
+    graphicsQuality?: GraphicsQuality;
+    autoCallWave?: boolean;
+  }): void {
+    const next = saveUserSettings(patch);
+    this.reduceFlashing = next.reduceFlashing;
+    this.state.autoCallWave = next.autoCallWave;
+    this.effects.setAccessibilityOptions(next.shakeStrength, next.reduceFlashing, next.graphicsQuality);
+  }
+
+  private triggerHitStop(durationSec: number, slowScale = 0.06): void {
+    // Skip overlapping multi-hits or when screen-shake/motion reduction is at 0%
+    if (this.hitStopCooldown > 0 || this.hitStopRemaining > 0) return;
+    if (loadProgress().shakeStrength <= 0.01) return;
+    this.hitStopRemaining = Math.min(0.12, durationSec);
+    this.hitStopScale = slowScale;
+    this.hitStopCooldown = 0.42;
   }
 
   public restartGame(): void {
@@ -435,7 +718,35 @@ export class BattleScene extends Phaser.Scene {
     const realDt = Math.min(delta / 1000, 0.05);
     const timeSec = time / 1000;
 
-    stepSimulation(this.state, realDt);
+    // Advance micro hit-stop in REAL time so camera shake, VFX & input never stall
+    if (this.hitStopCooldown > 0) {
+      this.hitStopCooldown = Math.max(0, this.hitStopCooldown - realDt);
+    }
+    let simDt = realDt;
+    if (this.hitStopRemaining > 0) {
+      this.hitStopRemaining = Math.max(0, this.hitStopRemaining - realDt);
+      simDt = realDt * this.hitStopScale;
+      if (this.hitStopRemaining <= 0) {
+        this.hitStopScale = 1;
+      }
+    }
+
+    stepSimulation(this.state, simDt);
+
+    // Sync adaptive soundtrack intensity with battlefield tension
+    if (this.state.status !== 'playing') {
+      soundEngine.setMusicIntensity('calm');
+    } else if (
+      this.state.rampageMode ||
+      this.state.lives <= Math.max(2, Math.ceil(this.state.maxLives * 0.25)) ||
+      this.state.enemies.some((e) => e.isBoss && e.hp > 0)
+    ) {
+      soundEngine.setMusicIntensity('boss');
+    } else if (this.state.waveInProgress || this.state.enemies.length > 0) {
+      soundEngine.setMusicIntensity('combat');
+    } else {
+      soundEngine.setMusicIntensity('calm');
+    }
 
     // Process emitted gameplay events for visual feedback & audio
     const events = drainEvents(this.state);
@@ -525,6 +836,9 @@ export class BattleScene extends Phaser.Scene {
       case 'ult_mage_storm':
         this.effects.spawnUltimateLightningStorm(ev.x, ev.y, ev.radius, ev.duration);
         soundEngine.playUltimateLightningStorm();
+        soundEngine.duckMusic(0.45, 0.25, 0.45);
+        this.triggerHitStop(0.045, 0.08);
+        this.effects.addZoomPunch(0.012);
         break;
       case 'ult_mage_storm_bolt':
         this.effects.spawnUltimateStormBolt(ev.x, ev.y, ev.targetX, ev.targetY);
@@ -533,22 +847,33 @@ export class BattleScene extends Phaser.Scene {
       case 'ult_ice_avalanche':
         this.effects.spawnUltimateAvalanche(ev.x, ev.y, ev.angle, ev.maxDistance, ev.radius);
         soundEngine.playUltimateAvalanche();
+        soundEngine.duckMusic(0.45, 0.25, 0.45);
+        this.triggerHitStop(0.045, 0.08);
+        this.effects.addZoomPunch(0.012);
         break;
       case 'ult_archer_rain':
         this.effects.spawnUltimateArrowRain(ev.x, ev.y, ev.radius, ev.arrowCount);
         soundEngine.playUltimateArrowRain();
+        soundEngine.duckMusic(0.48, 0.2, 0.4);
         break;
       case 'ult_fire_inferno':
         this.effects.spawnUltimateFireInferno(ev.x, ev.y, ev.mapRadius);
         soundEngine.playUltimateInferno();
+        soundEngine.duckMusic(0.4, 0.28, 0.5);
+        this.triggerHitStop(0.055, 0.07);
+        this.effects.addZoomPunch(0.015);
         break;
       case 'ult_artillery_bombardment':
         this.effects.spawnUltimateBombardment(ev.x, ev.y, ev.targets, ev.radius);
         soundEngine.playUltimateBombardment();
+        soundEngine.duckMusic(0.44, 0.25, 0.45);
+        this.triggerHitStop(0.05, 0.08);
+        this.effects.addZoomPunch(0.013);
         break;
       case 'ult_barracks_charge':
         this.effects.spawnUltimateRoyalCharge(ev.x, ev.y, ev.radius);
         soundEngine.playUltimateRoyalCharge();
+        soundEngine.duckMusic(0.46, 0.22, 0.42);
         break;
       case 'hero_shinobi_aura':
         this.effects.spawnShinobiAura(ev.x, ev.y, ev.critPct, ev.speedPct);
@@ -597,13 +922,23 @@ export class BattleScene extends Phaser.Scene {
         this.effects.spawnEnemyDeath(ev.x, ev.y, ev.enemyType, ev.facing);
         this.effects.spawnSparks(ev.x, ev.y, isBoss ? bossSparkCol : 0xffd56b, isBoss ? 26 : 5);
         soundEngine.playCoinChime();
-        if (isBoss) this.effects.addTrauma(0.42);
+        if (isBoss) {
+          this.effects.addTrauma(0.55);
+          this.effects.addZoomPunch(0.022);
+          this.triggerHitStop(0.085, 0.05);
+          soundEngine.duckMusic(0.32, 0.3, 0.5);
+        }
         break;
       }
       case 'explosion':
         this.effects.spawnExplosion(ev.x, ev.y, ev.radius, ev.isMeteor, Boolean(ev.isFireblast));
         if (ev.isFireblast) soundEngine.playFireblastImpact(ev.radius >= 85);
         else soundEngine.playExplosion(ev.isMeteor);
+        if (ev.isMeteor) {
+          this.triggerHitStop(0.06, 0.06);
+          this.effects.addZoomPunch(0.016);
+          soundEngine.duckMusic(0.4, 0.24, 0.45);
+        }
         break;
       case 'melee_clash':
         this.effects.spawnSparks(ev.x, ev.y, ev.heavy ? 0xffa64d : 0xe8eff5, ev.heavy ? 12 : 5);
@@ -617,7 +952,7 @@ export class BattleScene extends Phaser.Scene {
         soundEngine.playCoinChime();
         break;
       case 'enemy_leaked':
-        this.castleDamageFlash = 0.48;
+        this.castleDamageFlash = this.reduceFlashing ? 0.2 : 0.48;
         this.effects.spawnFloatingText(ev.x - 24, ev.y - 20, `-${ev.livesLost} ❤`, '#ff5c5c', 18, 34);
         this.effects.addTrauma(0.3);
         soundEngine.playLeakAlarm();
@@ -764,8 +1099,15 @@ export class BattleScene extends Phaser.Scene {
         }
         break;
       }
+      case 'elemental_combo':
+        this.effects.spawnElementalCombo(ev.combo, ev.x, ev.y, ev.arcToX, ev.arcToY);
+        if (ev.combo === 'shatter') soundEngine.playIceShatter(true);
+        else if (ev.combo === 'thermal_shock') soundEngine.playFireblastImpact(false);
+        else soundEngine.playChainLightning(2);
+        break;
       case 'game_ended': {
         const won = ev.status === 'victory';
+        soundEngine.duckMusic(0.25, 0.6, 0.6);
         if (won) soundEngine.playVictory();
         else soundEngine.playDefeat();
         const result = recordRunResult(
@@ -848,11 +1190,8 @@ export class BattleScene extends Phaser.Scene {
       this.castleDamageFlash,
     );
 
-    // 3. Projectiles
-    this.projectileGraphics.clear();
-    for (const p of this.state.projectiles) {
-      drawProjectile(this.projectileGraphics, p);
-    }
+    // 3. Pooled WebGL-batched Projectiles
+    this.projectileRenderer.sync(this.state.projectiles);
 
     // 5. Targeting reticle for spells or rally point picking
     this.reticleGraphics.clear();

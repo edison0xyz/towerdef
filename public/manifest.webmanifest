@@ -1,0 +1,18 @@
+{
+  "name": "Castle Rush — Tower Defense",
+  "short_name": "Castle Rush",
+  "description": "Medieval fantasy tower defense with 7 campaign stages, 3 heroes, branching Lv.5 towers, and elemental combos.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#141914",
+  "theme_color": "#141914",
+  "icons": [
+    {
+      "src": "./assets/ui/logo-crest.png",
+      "sizes": "640x400",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

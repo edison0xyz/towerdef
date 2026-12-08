@@ -2,7 +2,18 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Castle Rush" />
+    <meta name="theme-color" content="#141914" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/assets/ui/logo-crest.png" />
     <title>Castle Rush — Tower Defense</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -15,7 +26,41 @@
   <body>
     <div id="app">
       <div id="game-container"></div>
+      <div id="duo-companion-bar" aria-label="Dual-screen tactical controls">
+        <div class="duo-bar-header">
+          <span class="duo-bar-title">CASTLE RUSH · DUO TACTICAL DECK</span>
+          <span class="duo-bar-hint">Top screen: Battlefield · Tap controls below</span>
+        </div>
+        <div class="duo-bar-grid">
+          <button class="duo-btn duo-btn-wave" data-duo-action="wave" type="button">💀 Call Wave</button>
+          <button class="duo-btn duo-btn-reinforce" data-duo-action="reinforce" type="button">🛡 Reinforce</button>
+          <button class="duo-btn duo-btn-meteor" data-duo-action="meteor" type="button">☄ Meteor</button>
+          <button class="duo-btn duo-btn-hero" data-duo-action="hero" type="button">⚔ Move Hero</button>
+          <button class="duo-btn" data-duo-action="speed" type="button">⏩ Speed</button>
+          <button class="duo-btn" data-duo-action="pause" type="button">⏸ Pause</button>
+          <button class="duo-btn" data-duo-action="zoom-reset" type="button">🔍 Reset Zoom</button>
+          <a class="duo-btn duo-btn-link" href="./wiki.html" target="_blank" rel="noopener noreferrer">📖 Wiki</a>
+        </div>
+      </div>
     </div>
+
+    <div id="rotate-overlay" role="dialog" aria-modal="true" aria-hidden="true">
+      <div class="rotate-card">
+        <div class="rotate-phone-icon" aria-hidden="true">
+          <div class="rotate-phone-body">
+            <div class="rotate-phone-island"></div>
+            <div class="rotate-phone-screen"></div>
+          </div>
+        </div>
+        <h2>Rotate for Landscape Battle</h2>
+        <p>
+          Castle Rush is crafted for widescreen landscape play on iPhone, mobile, and dual-screen devices so every lane,
+          tower, and boss stays crisp and easy to command.
+        </p>
+        <button id="rotate-dismiss-btn" type="button">Play in Portrait Anyway</button>
+      </div>
+    </div>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

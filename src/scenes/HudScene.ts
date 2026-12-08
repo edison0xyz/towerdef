@@ -20,7 +20,7 @@ import {
   TOWER_ORDER,
   TOWER_SPECIALIZATIONS,
 } from '../rules/config.ts';
-import { getMapDef, getMapWorldScale, MAP_ORDER, MAPS } from '../rules/maps.ts';
+import { getMapDef, MAP_ORDER, MAPS } from '../rules/maps.ts';
 import { canChooseHeroWeapon, canSpecializeTower, getNextTowerStats, getSellRefund, getUpgradeCost } from '../rules/simulation.ts';
 import { loadProgress } from '../rules/storage.ts';
 import type {
@@ -28,6 +28,7 @@ import type {
   DamageSourceKey,
   DifficultyId,
   GameState,
+  GraphicsQuality,
   HeroId,
   HeroWeaponSpec,
   MapId,
@@ -37,15 +38,33 @@ import type {
   TowerType,
 } from '../rules/types.ts';
 import type { BattleScene } from './BattleScene.ts';
+import { soundEngine } from '../audio/soundEngine.ts';
 import { FONT_DISPLAY, FONT_UI, setupRetinaCamera, TEXT_RESOLUTION } from '../ui/typography.ts';
+import {
+  canToggleFullscreen,
+  getViewportMetrics,
+  isFullscreenActive,
+  subscribeViewportMetrics,
+  toggleLandscapeFullscreen,
+  type ViewportMetrics,
+} from '../ui/viewport.ts';
+import { addGameSprite, setGameSpriteFrame } from '../render/spriteManager.ts';
 
 export class HudScene extends Phaser.Scene {
   private battle!: BattleScene;
+  private vp: ViewportMetrics = getViewportMetrics();
+  private topBarHeight = 54;
+  private dockY = 654;
+  private dockStartX = 58;
+  private dockStepX = 92;
+  private dockBtnHalf = 32;
+  private unsubscribeViewport?: () => void;
+
   private topBarGraphics!: Phaser.GameObjects.Graphics;
   private goldText!: Phaser.GameObjects.Text;
   private livesText!: Phaser.GameObjects.Text;
   private waveText!: Phaser.GameObjects.Text;
-  private bestText!: Phaser.GameObjects.Text;
+  private bestText?: Phaser.GameObjects.Text;
   private speedBtnText!: Phaser.GameObjects.Text;
   private pauseBtnText!: Phaser.GameObjects.Text;
   private muteBtnText!: Phaser.GameObjects.Text;
@@ -66,7 +85,7 @@ export class HudScene extends Phaser.Scene {
   private bossHpText!: Phaser.GameObjects.Text;
   private lootBuffText!: Phaser.GameObjects.Text;
 
-  // Global spell buttons & Hero portrait (bottom-left)
+  // Global spell buttons, Hero portrait, Cancel pill & Mobile zoom dock
   private spellGraphics!: Phaser.GameObjects.Graphics;
   private reinforceCdText!: Phaser.GameObjects.Text;
   private meteorCdText!: Phaser.GameObjects.Text;
@@ -77,6 +96,9 @@ export class HudScene extends Phaser.Scene {
   private heroPortraitImg!: Phaser.GameObjects.Image;
   private meteorIconImg!: Phaser.GameObjects.Image;
   private modeHintText!: Phaser.GameObjects.Text;
+  private cancelModeContainer!: Phaser.GameObjects.Container;
+  private zoomControlsContainer!: Phaser.GameObjects.Container;
+  private zoomLevelText!: Phaser.GameObjects.Text;
 
   // Next-wave skull(s) at Goblin Cave entrance(s)
   private skullContainers: Phaser.GameObjects.Container[] = [];
@@ -86,17 +108,22 @@ export class HudScene extends Phaser.Scene {
   private skullTooltipBg!: Phaser.GameObjects.Graphics;
   private skullTooltipText!: Phaser.GameObjects.Text;
 
-  // Radial menu container
+  // Radial menu container & 2-tap touch confirm state
   private radialContainer!: Phaser.GameObjects.Container;
   private radialTooltip!: Phaser.GameObjects.Container;
   private radialTooltipBg!: Phaser.GameObjects.Graphics;
   private radialTooltipText!: Phaser.GameObjects.Text;
+  private armedRadialKey: string | null = null;
+  private lastRadialTargetTag = '';
 
   private lastGold = -1;
   private lastLives = -1;
   private lastWave = -1;
   private lastPaused: boolean | null = null;
   private lastSpeed: number | null = null;
+  private lastBossRenderKey = '';
+  private lastSpellRenderKey = '';
+  private lastSkullRenderKey = '';
   private isMuted = false;
 
   constructor() {
@@ -106,17 +133,32 @@ export class HudScene extends Phaser.Scene {
   create(): void {
     setupRetinaCamera(this);
     this.battle = this.scene.get('battle') as BattleScene;
+    this.vp = getViewportMetrics();
+    this.topBarHeight = this.vp.isCompactMobile ? 64 : 54;
+    this.dockBtnHalf = this.vp.isCompactMobile ? 35 : 32;
+    this.dockStartX = this.vp.isCompactMobile ? 64 + this.vp.safeLeftGame : 58;
+    this.dockStepX = this.vp.isCompactMobile ? 96 : 92;
+    this.dockY = this.vp.isCompactMobile
+      ? GAME_HEIGHT - 64 - this.vp.safeBottomGame
+      : GAME_HEIGHT - 66 - this.vp.safeBottomGame;
+
     this.isMuted = loadProgress().muted;
     this.lastGold = -1;
     this.lastLives = -1;
     this.lastWave = -1;
     this.lastPaused = null;
     this.lastSpeed = null;
+    this.lastBossRenderKey = '';
+    this.lastSpellRenderKey = '';
+    this.lastSkullRenderKey = '';
+    this.armedRadialKey = null;
+    this.lastRadialTargetTag = '';
 
     this.createTopHud();
     this.createBossBar();
     this.createLootBuffBanner();
     this.createSpellButtons();
+    this.createZoomControls();
     this.createHeroWeaponPicker();
     this.createNextWaveSkull();
     this.createRadialMenuLayer();
@@ -141,6 +183,13 @@ export class HudScene extends Phaser.Scene {
       this.rebuildRadialMenu();
       this.syncTopHud(this.battle.state);
     };
+    const onCameraChanged = (zoom: number) => {
+      this.updateSkullPositions();
+      this.updateZoomControls(zoom);
+      if (this.battle.interactionMode.kind === 'plot_menu' || this.battle.interactionMode.kind === 'tower_menu') {
+        this.rebuildRadialMenu(true);
+      }
+    };
     const onHudTick = (state: GameState) => {
       this.syncTopHud(state);
       this.renderSpells(state);
@@ -152,7 +201,11 @@ export class HudScene extends Phaser.Scene {
     };
     const onMuteSync = (muted: boolean) => {
       this.isMuted = muted;
-      this.muteBtnText.setText(muted ? 'Muted' : 'SFX On');
+      if (this.vp.isCompactMobile) {
+        this.muteBtnText.setText(muted ? '🔇' : '🔊');
+      } else {
+        this.muteBtnText.setText(muted ? 'Muted' : 'SFX On');
+      }
       this.muteBtnText.setColor(muted ? '#ff9999' : '#f4efe1');
     };
     const onProgressUpdated = () => this.refreshBestBadge();
@@ -173,35 +226,210 @@ export class HudScene extends Phaser.Scene {
     };
 
     this.battle.events.on('ui-changed', onUiChanged);
+    this.battle.events.on('camera-changed', onCameraChanged);
     this.battle.events.on('hud-tick', onHudTick);
     this.battle.events.on('mute-changed', onMuteSync);
     this.battle.events.on('progress-updated', onProgressUpdated);
     this.battle.events.on('show-end-screen', onEndScreen);
 
+    this.unsubscribeViewport = subscribeViewportMetrics((next) => {
+      const layoutShift =
+        next.isCompactMobile !== this.vp.isCompactMobile ||
+        Math.abs(next.safeBottomGame - this.vp.safeBottomGame) >= 4 ||
+        Math.abs(next.safeLeftGame - this.vp.safeLeftGame) >= 4;
+      if (layoutShift && this.scene.isActive()) {
+        this.scene.restart();
+      }
+    });
+
     this.events.once('shutdown', () => {
       this.battle.events.off('ui-changed', onUiChanged);
+      this.battle.events.off('camera-changed', onCameraChanged);
       this.battle.events.off('hud-tick', onHudTick);
       this.battle.events.off('mute-changed', onMuteSync);
       this.battle.events.off('progress-updated', onProgressUpdated);
       this.battle.events.off('show-end-screen', onEndScreen);
+      this.unsubscribeViewport?.();
+      this.unsubscribeViewport = undefined;
     });
 
     this.syncTopHud(this.battle.state);
+    this.updateZoomControls(this.battle.getUserZoom());
     this.rebuildRadialMenu();
   }
 
   private createTopHud(): void {
     this.topBarGraphics = this.add.graphics().setDepth(100);
+    const barH = this.topBarHeight;
+    const compact = this.vp.isCompactMobile;
+    const safeL = this.vp.safeLeftGame;
+    const safeR = this.vp.safeRightGame;
+
     // Dark medieval slate bar with gold bottom trim
-    this.topBarGraphics.fillStyle(0x181c20, 0.9);
-    this.topBarGraphics.fillRect(0, 0, GAME_WIDTH, 54);
-    this.topBarGraphics.lineStyle(2, 0xc79d46, 0.9);
+    this.topBarGraphics.fillStyle(0x181c20, 0.92);
+    this.topBarGraphics.fillRect(0, 0, GAME_WIDTH, barH);
+    this.topBarGraphics.lineStyle(2, 0xc79d46, 0.92);
     this.topBarGraphics.beginPath();
-    this.topBarGraphics.moveTo(0, 54);
-    this.topBarGraphics.lineTo(GAME_WIDTH, 54);
+    this.topBarGraphics.moveTo(0, barH);
+    this.topBarGraphics.lineTo(GAME_WIDTH, barH);
     this.topBarGraphics.strokePath();
 
-    // Stat pills on left with crisp procedural vector icons
+    const curMap = getMapDef(this.battle.state.mapId);
+    const curDiff = DIFFICULTIES[this.battle.state.difficulty];
+    const shortDiff = curDiff.id === 'veteran' ? 'Interm.' : curDiff.name;
+
+    if (compact) {
+      // Compact mobile / iPhone / Duo landscape top bar: larger fonts & big 44px+ touch targets!
+      const pillY = 10;
+      const pillH = 44;
+      const cy = pillY + pillH / 2;
+      const goldX = 12 + safeL;
+      const livesX = goldX + 144;
+      const waveX = livesX + 140;
+      const pills = [
+        { x: goldX, w: 136 },
+        { x: livesX, w: 132 },
+        { x: waveX, w: 196 },
+      ];
+      for (const p of pills) {
+        this.topBarGraphics.fillStyle(0x262c33, 0.96);
+        this.topBarGraphics.fillRoundedRect(p.x, pillY, p.w, pillH, 10);
+        this.topBarGraphics.lineStyle(1.6, 0x56606b, 0.85);
+        this.topBarGraphics.strokeRoundedRect(p.x, pillY, p.w, pillH, 10);
+      }
+
+      // Gold coin icon
+      this.topBarGraphics.fillStyle(0xffd24c, 1);
+      this.topBarGraphics.fillCircle(goldX + 20, cy, 10);
+      this.topBarGraphics.lineStyle(1.8, 0xb57c14, 1);
+      this.topBarGraphics.strokeCircle(goldX + 20, cy, 7);
+
+      // Heart icon
+      this.topBarGraphics.fillStyle(0xff5252, 1);
+      this.topBarGraphics.fillCircle(livesX + 18, cy - 3, 5.8);
+      this.topBarGraphics.fillCircle(livesX + 27, cy - 3, 5.8);
+      this.topBarGraphics.fillTriangle(livesX + 12.5, cy - 1, livesX + 32.5, cy - 1, livesX + 22.5, cy + 10);
+
+      // Wave crossed-swords icon
+      this.topBarGraphics.lineStyle(2.4, 0xd9e4f0, 1);
+      this.topBarGraphics.beginPath();
+      this.topBarGraphics.moveTo(waveX + 14, cy - 7);
+      this.topBarGraphics.lineTo(waveX + 28, cy + 7);
+      this.topBarGraphics.moveTo(waveX + 28, cy - 7);
+      this.topBarGraphics.lineTo(waveX + 14, cy + 7);
+      this.topBarGraphics.strokePath();
+      this.topBarGraphics.fillStyle(0xe5b94c, 1);
+      this.topBarGraphics.fillCircle(waveX + 21, cy, 3.2);
+
+      const labelStyle: Phaser.Types.GameObjects.Text.TextStyle = {
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
+        fontSize: '21px',
+        fontStyle: 'bold',
+        color: '#f5efe0',
+      };
+
+      this.goldText = this.add.text(goldX + 82, cy, '240', { ...labelStyle, color: '#ffd84d' }).setOrigin(0.5).setDepth(102);
+      this.livesText = this.add.text(livesX + 82, cy, '20/20', { ...labelStyle, color: '#ff8a8a' }).setOrigin(0.5).setDepth(102);
+      this.waveText = this.add
+        .text(waveX + 114, cy, 'Wave 0/10', { ...labelStyle, fontSize: '18px', color: '#e8eef5' })
+        .setOrigin(0.5)
+        .setDepth(102);
+      this.bestText = undefined;
+
+      // Right-anchored big touch controls (Mute, Restart, Menu/Settings, Pause, Speed, Stage)
+      const rightEdge = GAME_WIDTH - 12 - safeR;
+      const gap = 8;
+      const muteW = 58;
+      const restartW = 58;
+      const settingsW = 116;
+      const pauseW = 98;
+      const speedW = 104;
+      const stageW = 212;
+
+      const muteX = rightEdge - muteW / 2;
+      const restartX = muteX - muteW / 2 - gap - restartW / 2;
+      const settingsX = restartX - restartW / 2 - gap - settingsW / 2;
+      const pauseX = settingsX - settingsW / 2 - gap - pauseW / 2;
+      const speedX = pauseX - pauseW / 2 - gap - speedW / 2;
+      const stageX = speedX - speedW / 2 - gap - stageW / 2;
+
+      const tinyDiff = curDiff.id === 'veteran' ? 'Int' : curDiff.id === 'heroic' ? 'Hell' : 'Std';
+      const stageBtn = this.createTopButton(
+        stageX,
+        stageW,
+        `S${curMap.stageNumber}: ${curMap.name.split(' ')[0]} · ${tinyDiff}`,
+        () => {
+          this.battle.consumeUiClick();
+          this.openMapSelectModal();
+        },
+        pillH,
+      );
+      stageBtn.setFontSize(14.5);
+
+      this.speedBtnText = this.createTopButton(
+        speedX,
+        speedW,
+        '1x',
+        () => {
+          this.battle.consumeUiClick();
+          this.battle.toggleSpeed();
+        },
+        pillH,
+      );
+      this.speedBtnText.setFontSize(17.5);
+
+      this.pauseBtnText = this.createTopButton(
+        pauseX,
+        pauseW,
+        'Pause',
+        () => {
+          this.battle.consumeUiClick();
+          this.battle.togglePause();
+        },
+        pillH,
+      );
+      this.pauseBtnText.setFontSize(16);
+
+      const settingsBtn = this.createTopButton(
+        settingsX,
+        settingsW,
+        '⚙ Menu',
+        () => {
+          this.battle.consumeUiClick();
+          this.openSettingsModal();
+        },
+        pillH,
+      );
+      settingsBtn.setFontSize(15.5).setColor('#ffe478');
+
+      const restartBtn = this.createTopButton(
+        restartX,
+        restartW,
+        '↻',
+        () => {
+          this.battle.consumeUiClick();
+          this.battle.restartGame();
+        },
+        pillH,
+      );
+      restartBtn.setFontSize(21);
+
+      this.muteBtnText = this.createTopButton(
+        muteX,
+        muteW,
+        this.isMuted ? '🔇' : '🔊',
+        () => {
+          this.battle.consumeUiClick();
+          this.battle.toggleMute();
+        },
+        pillH,
+      );
+      this.muteBtnText.setFontSize(19).setColor(this.isMuted ? '#ff9999' : '#f4efe1');
+      return;
+    }
+
+    // Desktop / Tablet full top HUD bar
     const pills = [
       { x: 14, w: 112 },
       { x: 134, w: 112 },
@@ -258,19 +486,17 @@ export class HudScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(102);
 
-    // Stage & Difficulty selector pill button
-    const curMap = getMapDef(this.battle.state.mapId);
-    const curDiff = DIFFICULTIES[this.battle.state.difficulty];
+    // Stage & Difficulty selector pill button (concise format so long map + difficulty names never clip)
     const stageBtn = this.createTopButton(
       696,
-      184,
-      `Stage ${curMap.stageNumber}: ${curMap.name.split(' ')[0]} (${curDiff.name})`,
+      188,
+      `S${curMap.stageNumber}: ${curMap.name.split(' ')[0]} (${shortDiff})`,
       () => {
         this.battle.consumeUiClick();
         this.openMapSelectModal();
       },
     );
-    stageBtn.setFontSize(12.5);
+    stageBtn.setFontSize(12);
 
     // Wiki button (opens standalone wiki.html in a new browser tab!)
     const wikiBtn = this.createTopButton(828, 66, '📖 Wiki', () => {
@@ -308,19 +534,21 @@ export class HudScene extends Phaser.Scene {
     });
   }
 
-  private createTopButton(x: number, w: number, label: string, onClick: () => void): Phaser.GameObjects.Text {
+  private createTopButton(x: number, w: number, label: string, onClick: () => void, btnH = 34): Phaser.GameObjects.Text {
+    const topY = Math.round((this.topBarHeight - btnH) / 2);
+    const centerY = topY + btnH / 2;
     const bg = this.add.graphics().setDepth(101);
     const drawBg = (hover: boolean) => {
       bg.clear();
       bg.fillStyle(hover ? 0x3b4450 : 0x2a313a, 1);
-      bg.fillRoundedRect(x - w / 2, 10, w, 34, 8);
+      bg.fillRoundedRect(x - w / 2, topY, w, btnH, btnH >= 40 ? 10 : 8);
       bg.lineStyle(1.5, hover ? 0xf2cb6c : 0x677280, 1);
-      bg.strokeRoundedRect(x - w / 2, 10, w, 34, 8);
+      bg.strokeRoundedRect(x - w / 2, topY, w, btnH, btnH >= 40 ? 10 : 8);
     };
     drawBg(false);
 
     const txt = this.add
-      .text(x, 27, label, {
+      .text(x, centerY, label, {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
         fontSize: '15px',
@@ -330,7 +558,8 @@ export class HudScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(102);
 
-    const zone = this.add.zone(x, 27, w, 34).setInteractive({ useHandCursor: true }).setDepth(103);
+    const hitH = this.vp.isCompactMobile ? Math.max(btnH + 12, 56) : btnH;
+    const zone = this.add.zone(x, centerY, w + (this.vp.isCompactMobile ? 4 : 0), hitH).setInteractive({ useHandCursor: true }).setDepth(103);
     zone.on('pointerover', () => drawBg(true));
     zone.on('pointerout', () => drawBg(false));
     zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
@@ -342,7 +571,7 @@ export class HudScene extends Phaser.Scene {
   }
 
   private createBossBar(): void {
-    this.bossBarContainer = this.add.container(GAME_WIDTH / 2, 76).setDepth(95).setVisible(false);
+    this.bossBarContainer = this.add.container(GAME_WIDTH / 2, this.topBarHeight + 22).setDepth(95).setVisible(false);
     this.bossBarGraphics = this.add.graphics();
     this.bossTitleText = this.add
       .text(0, -14, 'BOSS', {
@@ -372,9 +601,17 @@ export class HudScene extends Phaser.Scene {
   private renderBossBar(state: GameState): void {
     const boss = state.enemies.find((e) => e.isBoss && e.hp > 0);
     if (!boss) {
-      this.bossBarContainer.setVisible(false);
+      if (this.bossBarContainer.visible) {
+        this.bossBarContainer.setVisible(false);
+        this.lastBossRenderKey = '';
+      }
       return;
     }
+    const hpRounded = Math.ceil(boss.hp);
+    const bossKey = `${boss.id}:${hpRounded}:${boss.maxHp}`;
+    if (bossKey === this.lastBossRenderKey) return;
+    this.lastBossRenderKey = bossKey;
+
     this.bossBarContainer.setVisible(true);
     const bossDef = ENEMY_DEFS[boss.type];
     const bossLabel = `${bossDef.name.toUpperCase()} BOSS`;
@@ -417,10 +654,10 @@ export class HudScene extends Phaser.Scene {
 
   private createLootBuffBanner(): void {
     this.lootBuffText = this.add
-      .text(GAME_WIDTH / 2, 72, '', {
+      .text(GAME_WIDTH / 2, this.topBarHeight + 18, '', {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
-        fontSize: '13px',
+        fontSize: this.vp.isCompactMobile ? '14px' : '13px',
         fontStyle: 'bold',
         color: '#ffe478',
         backgroundColor: 'rgba(18, 22, 28, 0.9)',
@@ -448,7 +685,7 @@ export class HudScene extends Phaser.Scene {
       this.lootBuffText.setText(label);
     }
     // Shift below Boss bar when a boss is active so they never overlap
-    const yPos = this.bossBarContainer.visible ? 108 : 72;
+    const yPos = this.bossBarContainer.visible ? this.topBarHeight + 54 : this.topBarHeight + 18;
     if (this.lootBuffText.y !== yPos) {
       this.lootBuffText.setY(yPos);
     }
@@ -457,17 +694,23 @@ export class HudScene extends Phaser.Scene {
 
   private createSpellButtons(): void {
     this.spellGraphics = this.add.graphics().setDepth(100);
+    const compact = this.vp.isCompactMobile;
+    const isTouch = this.vp.isTouch;
+    const half = this.dockBtnHalf;
+    const hitSize = compact ? 84 : 68;
+    const labelOffsetY = half + (compact ? 11 : 6);
+    const labelFont = compact ? '13.5px' : '12px';
 
     const makeSpellZone = (x: number, y: number, spell: SpellType, label: string, hotkey: string) => {
       this.add
-        .text(x, y + 38, `${label} [${hotkey}]`, {
+        .text(x, y + labelOffsetY, isTouch ? label : `${label} [${hotkey}]`, {
           fontFamily: FONT_UI,
-        resolution: TEXT_RESOLUTION,
-          fontSize: '12px',
+          resolution: TEXT_RESOLUTION,
+          fontSize: labelFont,
           fontStyle: 'bold',
           color: '#f5efe0',
           stroke: '#141414',
-          strokeThickness: 3,
+          strokeThickness: 3.5,
         })
         .setOrigin(0.5)
         .setDepth(103);
@@ -475,8 +718,8 @@ export class HudScene extends Phaser.Scene {
       const cdText = this.add
         .text(x, y, '', {
           fontFamily: FONT_UI,
-        resolution: TEXT_RESOLUTION,
-          fontSize: '20px',
+          resolution: TEXT_RESOLUTION,
+          fontSize: compact ? '22px' : '20px',
           fontStyle: 'bold',
           color: '#ffffff',
           stroke: '#121212',
@@ -485,7 +728,7 @@ export class HudScene extends Phaser.Scene {
         .setOrigin(0.5)
         .setDepth(104);
 
-      const zone = this.add.zone(x, y, 68, 68).setInteractive({ useHandCursor: true }).setDepth(105);
+      const zone = this.add.zone(x, y, hitSize, hitSize).setInteractive({ useHandCursor: true }).setDepth(105);
       zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
         ev.stopPropagation();
         this.battle.consumeUiClick();
@@ -495,32 +738,37 @@ export class HudScene extends Phaser.Scene {
       return cdText;
     };
 
-    this.reinforceCdText = makeSpellZone(58, 654, 'reinforcements', 'Reinforce', '1');
-    this.meteorCdText = makeSpellZone(150, 654, 'meteor', 'Meteor', '2');
-    this.meteorIconImg = this.add.image(150, 654, 'fx-meteor').setScale(0.32).setDepth(102);
+    const rx = this.dockStartX;
+    const mx = this.dockStartX + this.dockStepX;
+    const hx = this.dockStartX + this.dockStepX * 2;
+    const dy = this.dockY;
 
-    // Hero Portrait button (bottom-left dock, hotkey [H])
-    const hx = 244;
-    const hy = 654;
+    this.reinforceCdText = makeSpellZone(rx, dy, 'reinforcements', 'Reinforce', '1');
+    this.meteorCdText = makeSpellZone(mx, dy, 'meteor', 'Meteor', '2');
+    this.meteorIconImg = addGameSprite(this, mx, dy, 'fx-meteor')
+      .setScale(compact ? 0.35 : 0.32)
+      .setDepth(102);
+
+    // Hero Portrait button (bottom-left dock, lifted above safe-area bottom!)
     const initHero = this.battle.state.hero;
     this.add
-      .text(hx, hy + 38, `${initHero.name} [H]`, {
+      .text(hx, dy + labelOffsetY, isTouch ? initHero.name.split(' ')[0] : `${initHero.name} [H]`, {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
-        fontSize: '12px',
+        fontSize: labelFont,
         fontStyle: 'bold',
         color: '#ffe478',
         stroke: '#141414',
-        strokeThickness: 3,
+        strokeThickness: 3.5,
       })
       .setOrigin(0.5)
       .setDepth(103);
 
     this.heroLevelText = this.add
-      .text(hx + 22, hy - 22, 'Lv1', {
+      .text(hx + half - 10, dy - half + 10, 'Lv1', {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
-        fontSize: '10px',
+        fontSize: compact ? '11px' : '10px',
         fontStyle: 'bold',
         color: '#19140a',
         backgroundColor: '#ffd24c',
@@ -530,10 +778,10 @@ export class HudScene extends Phaser.Scene {
       .setDepth(105);
 
     this.heroWeaponBadge = this.add
-      .text(hx - 18, hy - 22, '', {
+      .text(hx - half + 14, dy - half + 10, '', {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
-        fontSize: '9px',
+        fontSize: compact ? '10px' : '9px',
         fontStyle: 'bold',
         color: '#ffffff',
         backgroundColor: '#1e293b',
@@ -544,10 +792,10 @@ export class HudScene extends Phaser.Scene {
       .setVisible(false);
 
     this.heroCdText = this.add
-      .text(hx, hy, '', {
+      .text(hx, dy, '', {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
-        fontSize: '20px',
+        fontSize: compact ? '22px' : '20px',
         fontStyle: 'bold',
         color: '#ffffff',
         stroke: '#121212',
@@ -556,13 +804,13 @@ export class HudScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(105);
 
-    this.heroPortraitImg = this.add
-      .image(hx, hy - 3, HERO_ROSTER[initHero.heroId].spriteKey)
-      .setScale(0.36)
+    this.heroPortraitImg = addGameSprite(this, hx, dy - 3, HERO_ROSTER[initHero.heroId].spriteKey)
+      .setScale(compact ? 0.4 : 0.36)
       .setDepth(102);
 
-    const heroZone = this.add.zone(hx, hy, 68, 68).setInteractive({ useHandCursor: true }).setDepth(106);
+    const heroZone = this.add.zone(hx, dy, hitSize, hitSize).setInteractive({ useHandCursor: true }).setDepth(106);
     heroZone.on('pointerover', () => {
+      if (this.vp.isTouch) return;
       const h = this.battle.state.hero;
       const specLabel = h.weaponSpec ? ` (${HERO_WEAPON_DEFS[h.weaponSpec].shortName})` : '';
       const critPct = Math.round(h.critChance * 100);
@@ -583,7 +831,7 @@ export class HudScene extends Phaser.Scene {
       }
       this.showRadialTooltip(
         hx + 140,
-        hy - 62,
+        dy - 62,
         `${h.name} Lv.${h.level}${specLabel}: HP ${Math.ceil(h.hp).toLocaleString()}/${h.maxHp.toLocaleString()}, DMG ${h.damage.toLocaleString()}, Crit ${critPct}%${extra}, XP ${Math.floor(h.xp)}/${h.xpToNext}`,
       );
     });
@@ -597,25 +845,127 @@ export class HudScene extends Phaser.Scene {
       this.battle.beginHeroMove();
     });
 
+    const hintY = GAME_HEIGHT - 28 - this.vp.safeBottomGame;
     this.modeHintText = this.add
-      .text(GAME_WIDTH / 2, GAME_HEIGHT - 22, '', {
+      .text(compact ? GAME_WIDTH / 2 + 52 : GAME_WIDTH / 2, hintY, '', {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
-        fontSize: '15px',
+        fontSize: compact ? '16px' : '15px',
         fontStyle: 'bold',
         color: '#ffe478',
-        backgroundColor: 'rgba(20,24,28,0.88)',
-        padding: { x: 14, y: 6 },
+        backgroundColor: 'rgba(20,24,28,0.92)',
+        padding: { x: 14, y: 7 },
       })
       .setOrigin(0.5)
       .setDepth(105)
       .setVisible(false);
+
+    // Dedicated 1-tap Cancel pill for touch/mobile (and handy on desktop) during spell/hero/rally targeting!
+    const cancelX = compact ? GAME_WIDTH - 224 - this.vp.safeRightGame : GAME_WIDTH - 96;
+    const cancelY = compact ? hintY : hintY;
+    this.cancelModeContainer = this.add.container(cancelX, cancelY).setDepth(107).setVisible(false);
+    const cW = compact ? 116 : 104;
+    const cH = compact ? 42 : 34;
+    const cG = this.add.graphics();
+    const drawCancelPill = (hover: boolean) => {
+      cG.clear();
+      cG.fillStyle(hover ? 0x991b1b : 0x6b181b, 0.96);
+      cG.fillRoundedRect(-cW / 2, -cH / 2, cW, cH, 10);
+      cG.lineStyle(2, hover ? 0xffe478 : 0xfca5a5, 1);
+      cG.strokeRoundedRect(-cW / 2, -cH / 2, cW, cH, 10);
+    };
+    drawCancelPill(false);
+    const cTxt = this.add
+      .text(0, 0, '✕ Cancel', {
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
+        fontSize: compact ? '15px' : '13.5px',
+        fontStyle: 'bold',
+        color: '#fff5f5',
+      })
+      .setOrigin(0.5);
+    const cZone = this.add.zone(0, 0, cW + 10, cH + 14).setInteractive({ useHandCursor: true });
+    cZone.on('pointerover', () => drawCancelPill(true));
+    cZone.on('pointerout', () => drawCancelPill(false));
+    cZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+      ev.stopPropagation();
+      this.battle.consumeUiClick();
+      this.battle.clearInteraction();
+    });
+    this.cancelModeContainer.add([cG, cTxt, cZone]);
+  }
+
+  private createZoomControls(): void {
+    const compact = this.vp.isCompactMobile;
+    const btnS = compact ? 42 : 34;
+    const gap = 6;
+    const totalW = btnS * 3 + gap * 2;
+    const cx = GAME_WIDTH - 14 - this.vp.safeRightGame - totalW / 2;
+    const cy = GAME_HEIGHT - (compact ? 42 : 34) - this.vp.safeBottomGame;
+
+    this.zoomControlsContainer = this.add.container(cx, cy).setDepth(106).setVisible(compact);
+
+    const makeZoomBtn = (ox: number, w: number, label: string, onClick: () => void) => {
+      const g = this.add.graphics();
+      const draw = (hover: boolean) => {
+        g.clear();
+        g.fillStyle(hover ? 0x354152 : 0x1b222c, 0.92);
+        g.fillRoundedRect(ox - w / 2, -btnS / 2, w, btnS, 9);
+        g.lineStyle(1.6, hover ? 0xffe478 : 0x627082, 0.95);
+        g.strokeRoundedRect(ox - w / 2, -btnS / 2, w, btnS, 9);
+      };
+      draw(false);
+      const t = this.add
+        .text(ox, 0, label, {
+          fontFamily: FONT_UI,
+          resolution: TEXT_RESOLUTION,
+          fontSize: label === '1.0x' ? (compact ? '13px' : '11.5px') : compact ? '21px' : '18px',
+          fontStyle: 'bold',
+          color: '#f4efe1',
+        })
+        .setOrigin(0.5);
+      const z = this.add.zone(ox, 0, w + 4, btnS + 10).setInteractive({ useHandCursor: true });
+      z.on('pointerover', () => draw(true));
+      z.on('pointerout', () => draw(false));
+      z.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+        ev.stopPropagation();
+        this.battle.consumeUiClick();
+        onClick();
+      });
+      this.zoomControlsContainer.add([g, t, z]);
+      return t;
+    };
+
+    makeZoomBtn(-(btnS + gap), btnS, '−', () => this.battle.adjustUserZoom(-0.3));
+    this.zoomLevelText = makeZoomBtn(0, btnS + 8, '1.0x', () => this.battle.resetCameraView());
+    makeZoomBtn(btnS + gap, btnS, '+', () => this.battle.adjustUserZoom(0.3));
+  }
+
+  private updateZoomControls(zoom: number): void {
+    if (!this.zoomControlsContainer) return;
+    const isZoomed = zoom > 1.02;
+    this.zoomControlsContainer.setVisible(this.vp.isCompactMobile || isZoomed);
+    const label = `${zoom.toFixed(1)}x`;
+    if (this.zoomLevelText.text !== label) {
+      this.zoomLevelText.setText(label);
+      this.zoomLevelText.setColor(isZoomed ? '#ffe478' : '#cbd5e1');
+    }
   }
 
   private renderSpells(state: GameState): void {
-    this.spellGraphics.clear();
     const mode = this.battle.interactionMode;
+    const spR = state.spells.reinforcements;
+    const spM = state.spells.meteor;
+    const hero = state.hero;
+    const modeTag = mode.kind === 'spell_target' ? `sp:${mode.spell}` : mode.kind;
+    const spellKey = `${modeTag}|${Math.ceil(spR.cooldownRemaining * 10)}|${Math.ceil(spM.cooldownRemaining * 10)}|${hero.alive ? 1 : 0}|${Math.ceil(hero.hp)}|${hero.maxHp}|${Math.floor(hero.xp)}|${hero.level}|${hero.weaponSpec ?? ''}|${Math.ceil(hero.respawnTimer * 10)}`;
+    if (spellKey === this.lastSpellRenderKey) return;
+    this.lastSpellRenderKey = spellKey;
 
+    this.spellGraphics.clear();
+
+    const half = this.dockBtnHalf;
+    const full = half * 2;
     const drawSpellBtn = (
       x: number,
       y: number,
@@ -629,10 +979,10 @@ export class HudScene extends Phaser.Scene {
 
       // Shadow & frame
       this.spellGraphics.fillStyle(0x121518, 0.75);
-      this.spellGraphics.fillRoundedRect(x - 33, y - 31, 66, 66, 12);
+      this.spellGraphics.fillRoundedRect(x - half - 1, y - half + 1, full + 2, full + 2, 12);
 
       this.spellGraphics.fillStyle(selected ? 0x45381b : ready ? 0x262d36 : 0x1a1e24, 1);
-      this.spellGraphics.fillRoundedRect(x - 32, y - 32, 64, 64, 12);
+      this.spellGraphics.fillRoundedRect(x - half, y - half, full, full, 12);
 
       // Procedural spell icon
       if (spell === 'reinforcements') {
@@ -657,9 +1007,9 @@ export class HudScene extends Phaser.Scene {
       // Cooldown curtain overlay
       if (!ready) {
         const frac = sp.cooldownRemaining / sp.maxCooldown;
-        const h = 64 * frac;
+        const h = full * frac;
         this.spellGraphics.fillStyle(0x0b0d10, 0.72);
-        this.spellGraphics.fillRoundedRect(x - 32, y + 32 - h, 64, h, 8);
+        this.spellGraphics.fillRoundedRect(x - half, y + half - h, full, h, 8);
         const cdStr = `${Math.ceil(sp.cooldownRemaining)}s`;
         if (cdText.text !== cdStr) cdText.setText(cdStr);
         cdText.setVisible(true);
@@ -669,22 +1019,26 @@ export class HudScene extends Phaser.Scene {
 
       // Border
       this.spellGraphics.lineStyle(selected ? 3.5 : 2, selected ? 0xffe46b : ready ? accent : 0x4c545e, 1);
-      this.spellGraphics.strokeRoundedRect(x - 32, y - 32, 64, 64, 12);
+      this.spellGraphics.strokeRoundedRect(x - half, y - half, full, full, 12);
     };
 
-    drawSpellBtn(58, 654, 'reinforcements', this.reinforceCdText, 0xf2c94c);
-    drawSpellBtn(150, 654, 'meteor', this.meteorCdText, 0xff7724);
+    const rx = this.dockStartX;
+    const mx = this.dockStartX + this.dockStepX;
+    const hx = this.dockStartX + this.dockStepX * 2;
+    const dy = this.dockY;
 
-    // Draw Hero Portrait Card (Sir Gerald)
-    const hx = 244;
-    const hy = 654;
+    drawSpellBtn(rx, dy, 'reinforcements', this.reinforceCdText, 0xf2c94c);
+    drawSpellBtn(mx, dy, 'meteor', this.meteorCdText, 0xff7724);
+
+    // Draw Hero Portrait Card
+    const hy = dy;
     const h = state.hero;
     const heroSelected = mode.kind === 'hero_move';
 
     this.spellGraphics.fillStyle(0x121518, 0.75);
-    this.spellGraphics.fillRoundedRect(hx - 33, hy - 31, 66, 66, 12);
+    this.spellGraphics.fillRoundedRect(hx - half - 1, hy - half + 1, full + 2, full + 2, 12);
     this.spellGraphics.fillStyle(heroSelected ? 0x45381b : h.alive ? 0x223045 : 0x1a1d22, 1);
-    this.spellGraphics.fillRoundedRect(hx - 32, hy - 32, 64, 64, 12);
+    this.spellGraphics.fillRoundedRect(hx - half, hy - half, full, full, 12);
 
     const portraitTex =
       h.heroId === 'lyra'
@@ -700,22 +1054,21 @@ export class HudScene extends Phaser.Scene {
             : h.weaponSpec === 'polearm'
               ? 'ally-hero-polearm'
               : 'ally-hero';
-    if (this.heroPortraitImg.texture.key !== portraitTex) {
-      this.heroPortraitImg.setTexture(portraitTex);
-    }
+    setGameSpriteFrame(this.heroPortraitImg, portraitTex);
     this.heroPortraitImg.setAlpha(h.alive ? 1 : 0.35);
 
     // Live Hero HP bar along bottom of portrait
     const hpRatio = h.alive ? Math.max(0, h.hp / h.maxHp) : 0;
+    const barW = full - 16;
     this.spellGraphics.fillStyle(0x14171c, 0.9);
-    this.spellGraphics.fillRect(hx - 24, hy + 18, 48, 6);
+    this.spellGraphics.fillRect(hx - barW / 2, hy + half - 14, barW, 6);
     this.spellGraphics.fillStyle(0x4be377, 1);
-    this.spellGraphics.fillRect(hx - 24, hy + 18, 48 * hpRatio, 6);
+    this.spellGraphics.fillRect(hx - barW / 2, hy + half - 14, barW * hpRatio, 6);
 
     // XP sliver beneath HP bar (Hero continues leveling up indefinitely!)
     const xpRatio = h.xpToNext > 0 ? Math.min(1, h.xp / h.xpToNext) : 1;
     this.spellGraphics.fillStyle(0xffd24c, 0.9);
-    this.spellGraphics.fillRect(hx - 24, hy + 25, 48 * xpRatio, 2.5);
+    this.spellGraphics.fillRect(hx - barW / 2, hy + half - 7, barW * xpRatio, 2.5);
 
     const lvStr = `Lv${h.level}`;
     if (this.heroLevelText.text !== lvStr) {
@@ -741,9 +1094,9 @@ export class HudScene extends Phaser.Scene {
 
     if (!h.alive) {
       const frac = h.respawnTimer / h.maxRespawn;
-      const curH = 64 * frac;
+      const curH = full * frac;
       this.spellGraphics.fillStyle(0x0b0d10, 0.75);
-      this.spellGraphics.fillRoundedRect(hx - 32, hy + 32 - curH, 64, curH, 8);
+      this.spellGraphics.fillRoundedRect(hx - half, hy + half - curH, full, curH, 8);
       const hCdStr = `${Math.ceil(h.respawnTimer)}s`;
       if (this.heroCdText.text !== hCdStr) this.heroCdText.setText(hCdStr);
       this.heroCdText.setVisible(true);
@@ -752,19 +1105,29 @@ export class HudScene extends Phaser.Scene {
     }
 
     this.spellGraphics.lineStyle(heroSelected ? 3.5 : 2, heroSelected ? 0xffe46b : h.alive ? 0x62b8ff : 0x525861, 1);
-    this.spellGraphics.strokeRoundedRect(hx - 32, hy - 32, 64, 64, 12);
+    this.spellGraphics.strokeRoundedRect(hx - half, hy - half, full, full, 12);
+
+    const isTouch = this.vp.isTouch;
+    const isTargetingMode = mode.kind === 'spell_target' || mode.kind === 'barracks_rally' || mode.kind === 'hero_move';
+    this.cancelModeContainer.setVisible(isTargetingMode);
 
     if (mode.kind === 'spell_target') {
-      const name = mode.spell === 'reinforcements' ? 'Reinforcements (2 Soldiers)' : 'Meteor Strike (AoE Blast)';
-      const hint = `Click the road to cast ${name} (Right-click or Esc to cancel)`;
+      const name = mode.spell === 'reinforcements' ? 'Reinforcements' : 'Meteor Strike';
+      const hint = isTouch
+        ? `Tap the road to cast ${name}`
+        : `Click the road to cast ${name} (Right-click or Esc to cancel)`;
       if (this.modeHintText.text !== hint) this.modeHintText.setText(hint);
       this.modeHintText.setVisible(true);
     } else if (mode.kind === 'barracks_rally') {
-      const hint = 'Click inside the blue circle to move Barracks soldiers (Right-click or Esc to cancel)';
+      const hint = isTouch
+        ? 'Tap inside the blue circle to move Barracks soldiers'
+        : 'Click inside the blue circle to move Barracks soldiers (Right-click or Esc to cancel)';
       if (this.modeHintText.text !== hint) this.modeHintText.setText(hint);
       this.modeHintText.setVisible(true);
     } else if (mode.kind === 'hero_move') {
-      const hint = `Click anywhere on the map to move ${h.name} (Right-click or Esc to cancel)`;
+      const hint = isTouch
+        ? `Tap map to move ${h.name} (Lv.${h.level} · HP ${Math.ceil(h.hp).toLocaleString()}/${h.maxHp.toLocaleString()})`
+        : `Click anywhere on the map to move ${h.name} (Right-click or Esc to cancel)`;
       if (this.modeHintText.text !== hint) this.modeHintText.setText(hint);
       this.modeHintText.setVisible(true);
     } else {
@@ -773,8 +1136,8 @@ export class HudScene extends Phaser.Scene {
   }
 
   private createHeroWeaponPicker(): void {
-    const px = 228;
-    const py = 538;
+    const px = Math.max(196 + this.vp.safeLeftGame, 228);
+    const py = Math.min(538, this.dockY - 114);
     const panelW = 344;
     const panelH = 122;
     this.heroWeaponPicker = this.add.container(px, py).setDepth(116).setVisible(false);
@@ -832,7 +1195,7 @@ export class HudScene extends Phaser.Scene {
               : weaponId === 'claw'
                 ? 'ally-ninja-claw'
                 : roster.spriteKey;
-      const artImg = this.add.image(bx - 42, by + 2, artKey).setScale(0.39);
+      const artImg = addGameSprite(this, bx - 42, by + 2, artKey).setScale(0.39);
 
       const titleTxt = this.add
         .text(bx + 24, by - 14, def.shortName, {
@@ -876,33 +1239,54 @@ export class HudScene extends Phaser.Scene {
     });
   }
 
+  private computeSkullScreenPos(caveX: number, caveY: number): { x: number; y: number } {
+    const projected = this.battle.worldToHud(caveX + 56, caveY - 28);
+    const minX = 52 + this.vp.safeLeftGame;
+    const maxX = GAME_WIDTH - 52 - this.vp.safeRightGame;
+    const minY = this.topBarHeight + 36;
+    const maxY = Math.min(GAME_HEIGHT - 134 - this.vp.safeBottomGame, this.dockY - 68);
+    return {
+      x: Math.max(minX, Math.min(maxX, projected.x)),
+      y: Math.max(minY, Math.min(maxY, projected.y)),
+    };
+  }
+
+  private updateSkullPositions(): void {
+    const mapDef = getMapDef(this.battle.state.mapId);
+    mapDef.caves.forEach((cavePos, idx) => {
+      const c = this.skullContainers[idx];
+      if (!c) return;
+      const pos = this.computeSkullScreenPos(cavePos.x, cavePos.y);
+      c.setPosition(pos.x, pos.y);
+    });
+  }
+
   private createNextWaveSkull(): void {
     const mapDef = getMapDef(this.battle.state.mapId);
-    const scale = getMapWorldScale(this.battle.state.mapId);
     this.skullContainers = [];
     this.skullGraphicsList = [];
     this.skullLabels = [];
+    const hitS = this.vp.isCompactMobile ? 68 : 56;
 
     mapDef.caves.forEach((cavePos, idx) => {
-      const sx = Math.max(48, Math.min(GAME_WIDTH - 48, cavePos.x * scale + 56 * scale));
-      const sy = Math.max(82, Math.min(GAME_HEIGHT - 134, cavePos.y * scale - 28 * scale));
-      const container = this.add.container(sx, sy).setDepth(90);
+      const pos = this.computeSkullScreenPos(cavePos.x, cavePos.y);
+      const container = this.add.container(pos.x, pos.y).setDepth(90);
       const gfx = this.add.graphics();
       const label = this.add
         .text(0, -34, idx === 0 ? 'CALL WAVE 1' : `LANE ${idx + 1}`, {
           fontFamily: FONT_UI,
           resolution: TEXT_RESOLUTION,
-          fontSize: '12px',
+          fontSize: this.vp.isCompactMobile ? '13.5px' : '12px',
           fontStyle: 'bold',
           color: '#ffe478',
-          backgroundColor: 'rgba(24,16,16,0.88)',
+          backgroundColor: 'rgba(24,16,16,0.9)',
           padding: { x: 6, y: 2 },
         })
         .setOrigin(0.5);
 
-      const hit = this.add.zone(0, 0, 56, 56).setInteractive({ useHandCursor: true });
+      const hit = this.add.zone(0, 0, hitS, hitS).setInteractive({ useHandCursor: true });
       hit.on('pointerover', () => {
-        this.showSkullTooltip(sx, sy);
+        if (!this.vp.isTouch) this.showSkullTooltip(container.x, container.y);
       });
       hit.on('pointerout', () => {
         this.skullTooltip.setVisible(false);
@@ -966,8 +1350,16 @@ export class HudScene extends Phaser.Scene {
 
     const baseScale = this.skullContainers.length >= 4 ? 0.84 : 1;
     const pulse = baseScale * (1 + Math.sin(this.time.now / 220) * 0.08);
-    this.skullContainers.forEach((container, idx) => {
+    for (const container of this.skullContainers) {
       container.setScale(pulse);
+    }
+
+    const cdTenths = state.waveCountdown !== null ? Math.ceil(state.waveCountdown * 10) : -1;
+    const skullKey = `${state.currentWave}:${cdTenths}:${this.skullContainers.length}`;
+    if (skullKey === this.lastSkullRenderKey) return;
+    this.lastSkullRenderKey = skullKey;
+
+    this.skullContainers.forEach((_container, idx) => {
       const g = this.skullGraphicsList[idx];
       const lbl = this.skullLabels[idx];
       g.clear();
@@ -1029,27 +1421,47 @@ export class HudScene extends Phaser.Scene {
   }
 
   private showRadialTooltip(x: number, y: number, text: string): void {
+    const compact = this.vp.isCompactMobile;
+    this.radialTooltipText.setWordWrapWidth(compact ? 620 : 760, true);
+    this.radialTooltipText.setFontSize(compact ? '14.5px' : '13px');
     this.radialTooltipText.setText(text);
     const b = this.radialTooltipText.getBounds();
-    const w = b.width + 22;
-    const h = b.height + 12;
-    const clampedX = Math.max(w / 2 + 12, Math.min(GAME_WIDTH - w / 2 - 12, x));
-    const clampedY = y < 120 ? y + 125 : y;
+    const w = b.width + 24;
+    const h = b.height + 14;
+    const minX = w / 2 + 14 + this.vp.safeLeftGame;
+    const maxX = GAME_WIDTH - w / 2 - 14 - this.vp.safeRightGame;
+    const clampedX = Math.max(minX, Math.min(maxX, x));
+    const minY = this.topBarHeight + h / 2 + 12;
+    const maxY = GAME_HEIGHT - this.vp.safeBottomGame - h / 2 - 14;
+    const rawY = y < minY + 46 ? y + 135 : y;
+    const clampedY = Math.max(minY, Math.min(maxY, rawY));
     this.radialTooltip.setPosition(clampedX, clampedY);
     this.radialTooltipBg.clear();
-    this.radialTooltipBg.fillStyle(0x161a1f, 0.95);
-    this.radialTooltipBg.fillRoundedRect(-w / 2, -h / 2, w, h, 8);
-    this.radialTooltipBg.lineStyle(1.5, 0xd9ae4c, 0.95);
-    this.radialTooltipBg.strokeRoundedRect(-w / 2, -h / 2, w, h, 8);
+    this.radialTooltipBg.fillStyle(0x161a1f, 0.96);
+    this.radialTooltipBg.fillRoundedRect(-w / 2, -h / 2, w, h, 9);
+    this.radialTooltipBg.lineStyle(1.8, 0xd9ae4c, 0.96);
+    this.radialTooltipBg.strokeRoundedRect(-w / 2, -h / 2, w, h, 9);
     this.radialTooltip.setVisible(true);
   }
 
-  private rebuildRadialMenu(): void {
+  private rebuildRadialMenu(preserveArmed = false): void {
     this.radialContainer.removeAll(true);
-    this.radialTooltip.setVisible(false);
+    if (!preserveArmed) {
+      this.radialTooltip.setVisible(false);
+    }
 
     const mode = this.battle.interactionMode;
     const st = this.battle.state;
+    const targetTag =
+      mode.kind === 'plot_menu'
+        ? `plot:${mode.plotId}`
+        : mode.kind === 'tower_menu'
+          ? `tower:${mode.towerId}`
+          : '';
+    if (!preserveArmed || targetTag !== this.lastRadialTargetTag) {
+      this.armedRadialKey = null;
+      this.lastRadialTargetTag = targetTag;
+    }
 
     if (mode.kind === 'plot_menu') {
       const plot = getMapDef(st.mapId).plots.find((p) => p.id === mode.plotId);
@@ -1063,10 +1475,16 @@ export class HudScene extends Phaser.Scene {
   }
 
   private buildEmptyPlotRing(plotX: number, plotY: number, plotId: string, gold: number): void {
-    const worldScale = getMapWorldScale(this.battle.state.mapId);
-    const cx = Math.max(110, Math.min(GAME_WIDTH - 110, plotX * worldScale));
-    const cy = Math.max(152, Math.min(GAME_HEIGHT - 122, plotY * worldScale));
-    const ringRadius = 78;
+    const compact = this.vp.isCompactMobile;
+    const ringRadius = compact ? 86 : 78;
+    const btnR = compact ? 31 : 28;
+    const hitSize = compact ? 68 : 60;
+    const projected = this.battle.worldToHud(plotX, plotY);
+    const padX = ringRadius + btnR + 14 + Math.max(this.vp.safeLeftGame, this.vp.safeRightGame);
+    const minY = this.topBarHeight + ringRadius + btnR + 20;
+    const maxY = GAME_HEIGHT - this.vp.safeBottomGame - ringRadius - btnR - 18;
+    const cx = Math.max(padX, Math.min(GAME_WIDTH - padX, projected.x));
+    const cy = Math.max(minY, Math.min(maxY, projected.y));
     const g = this.add.graphics();
     g.lineStyle(4, 0xdcb45c, 0.78);
     g.strokeCircle(cx, cy, ringRadius);
@@ -1081,51 +1499,57 @@ export class HudScene extends Phaser.Scene {
       angle: -Math.PI / 2 + (idx * Math.PI * 2) / count,
     }));
 
+    const redrawFns: (() => void)[] = [];
+
     for (const item of offsets) {
       const def = TOWER_DEFS[item.type];
       const cost = def.levels[0].cost;
       const affordable = gold >= cost;
+      const armKey = `build:${item.type}`;
       const bx = cx + Math.cos(item.angle) * ringRadius;
       const by = cy + Math.sin(item.angle) * ringRadius;
 
       const btnG = this.add.graphics();
       const drawBtn = (hover: boolean) => {
+        const armed = this.armedRadialKey === armKey;
+        const active = hover || armed;
         btnG.clear();
         btnG.fillStyle(0x121518, 0.78);
-        btnG.fillCircle(bx, by + 2, 29);
-        btnG.fillStyle(hover && affordable ? 0x3b4452 : affordable ? 0x242b33 : 0x1e2024, 1);
-        btnG.fillCircle(bx, by, 28);
-        btnG.lineStyle(hover ? 3 : 2, affordable ? (hover ? 0xffe478 : def.accentColor) : 0x5c4444, 1);
-        btnG.strokeCircle(bx, by, 28);
+        btnG.fillCircle(bx, by + 2, btnR + 1);
+        btnG.fillStyle(armed && affordable ? 0x264a32 : active && affordable ? 0x3b4452 : affordable ? 0x242b33 : 0x1e2024, 1);
+        btnG.fillCircle(bx, by, btnR);
+        btnG.lineStyle(armed ? 3.6 : active ? 3 : 2, armed ? 0x8ef29e : affordable ? (active ? 0xffe478 : def.accentColor) : 0x5c4444, 1);
+        btnG.strokeCircle(bx, by, btnR);
 
         // Cost pill at bottom of circle
-        btnG.fillStyle(affordable ? 0x2d2412 : 0x3a1c1c, 0.96);
-        btnG.fillRoundedRect(bx - 21, by + 15, 42, 16, 6);
-        btnG.lineStyle(1, affordable ? 0xe5b94c : 0xa34343, 1);
-        btnG.strokeRoundedRect(bx - 21, by + 15, 42, 16, 6);
+        const pillW = compact ? 46 : 42;
+        btnG.fillStyle(armed && affordable ? 0x1f522d : affordable ? 0x2d2412 : 0x3a1c1c, 0.96);
+        btnG.fillRoundedRect(bx - pillW / 2, by + btnR - 13, pillW, 17, 6);
+        btnG.lineStyle(1, armed && affordable ? 0x8ef29e : affordable ? 0xe5b94c : 0xa34343, 1);
+        btnG.strokeRoundedRect(bx - pillW / 2, by + btnR - 13, pillW, 17, 6);
       };
       drawBtn(false);
+      redrawFns.push(() => drawBtn(false));
 
-      const iconImg = this.add
-        .image(bx, by - 4, `tower-${item.type}-1`)
-        .setScale(0.27)
+      const iconImg = addGameSprite(this, bx, by - 4, `tower-${item.type}-1`)
+        .setScale(compact ? 0.3 : 0.27)
         .setAlpha(affordable ? 1 : 0.45);
 
       const costTxt = this.add
-        .text(bx, by + 23, `${cost}g`, {
+        .text(bx, by + btnR - 5, `${cost}g`, {
           fontFamily: FONT_UI,
-        resolution: TEXT_RESOLUTION,
-          fontSize: '11px',
+          resolution: TEXT_RESOLUTION,
+          fontSize: compact ? '12px' : '11px',
           fontStyle: 'bold',
           color: affordable ? '#ffd84d' : '#ff7b7b',
         })
         .setOrigin(0.5);
 
       const nameTxt = this.add
-        .text(bx, by - 36, def.shortName, {
+        .text(bx, by - btnR - 9, def.shortName, {
           fontFamily: FONT_UI,
-        resolution: TEXT_RESOLUTION,
-          fontSize: '11px',
+          resolution: TEXT_RESOLUTION,
+          fontSize: compact ? '12px' : '11px',
           fontStyle: 'bold',
           color: '#f5efe0',
           stroke: '#141414',
@@ -1133,23 +1557,36 @@ export class HudScene extends Phaser.Scene {
         })
         .setOrigin(0.5);
 
-      const zone = this.add.zone(bx, by, 60, 60).setInteractive({ useHandCursor: affordable });
+      const zone = this.add.zone(bx, by, hitSize, hitSize).setInteractive({ useHandCursor: affordable });
       zone.on('pointerover', () => {
+        if (this.vp.isTouch) return;
         drawBtn(true);
-        iconImg.setScale(0.3);
+        iconImg.setScale(compact ? 0.33 : 0.3);
         this.battle.setPreviewRange(plotX, plotY, def.levels[0].range, def.accentColor);
-        this.showRadialTooltip(cx, cy - 114, `${def.name} (${cost}g): ${def.description}`);
+        this.showRadialTooltip(cx, cy - ringRadius - 42, `${def.name} (${cost}g): ${def.description}`);
       });
       zone.on('pointerout', () => {
+        if (this.vp.isTouch) return;
         drawBtn(false);
-        iconImg.setScale(0.27);
+        iconImg.setScale(compact ? 0.3 : 0.27);
         this.battle.clearPreviewRange();
         this.radialTooltip.setVisible(false);
       });
-      zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+      zone.on('pointerdown', (p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
         ev.stopPropagation();
         this.battle.consumeUiClick();
+        const isTouchTap = p.wasTouch || this.vp.isTouch;
+        if (isTouchTap && this.armedRadialKey !== armKey) {
+          // Kingdom Rush 2-tap touch confirm: Tap 1 previews attack range & tower info, Tap 2 builds!
+          this.armedRadialKey = armKey;
+          for (const fn of redrawFns) fn();
+          this.battle.setPreviewRange(plotX, plotY, def.levels[0].range, def.accentColor);
+          const actionHint = affordable ? 'Tap again to build!' : 'Not enough gold';
+          this.showRadialTooltip(cx, cy - ringRadius - 46, `${def.name} (${cost}g): ${def.description}  ·  ${actionHint}`);
+          return;
+        }
         if (affordable) {
+          this.armedRadialKey = null;
           this.battle.actionBuildTower(plotId, item.type);
         }
       });
@@ -1184,10 +1621,14 @@ export class HudScene extends Phaser.Scene {
   }
 
   private buildTowerManageRing(tower: TowerEntity, gold: number): void {
-    const worldScale = getMapWorldScale(this.battle.state.mapId);
-    const cx = Math.max(104, Math.min(GAME_WIDTH - 104, tower.x * worldScale));
-    const cy = Math.max(146, Math.min(GAME_HEIGHT - 118, tower.y * worldScale));
-    const ringRadius = 64;
+    const compact = this.vp.isCompactMobile;
+    const ringRadius = compact ? 74 : 64;
+    const projected = this.battle.worldToHud(tower.x, tower.y);
+    const padX = ringRadius + 46 + Math.max(this.vp.safeLeftGame, this.vp.safeRightGame);
+    const minY = this.topBarHeight + ringRadius + 66;
+    const maxY = GAME_HEIGHT - this.vp.safeBottomGame - ringRadius - 46;
+    const cx = Math.max(padX, Math.min(GAME_WIDTH - padX, projected.x));
+    const cy = Math.max(minY, Math.min(maxY, projected.y));
     const def = TOWER_DEFS[tower.type];
     const upgradeCost = getUpgradeCost(tower);
     const sellRefund = getSellRefund(tower);
@@ -1206,17 +1647,19 @@ export class HudScene extends Phaser.Scene {
 
     // Header badge
     const header = this.add
-      .text(cx, cy - (canSpec ? 114 : 104), displayName, {
+      .text(cx, cy - (canSpec ? ringRadius + 52 : ringRadius + 42), displayName, {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
-        fontSize: '13px',
+        fontSize: compact ? '14px' : '13px',
         fontStyle: 'bold',
         color: '#ffe478',
-        backgroundColor: 'rgba(20,24,28,0.9)',
+        backgroundColor: 'rgba(20,24,28,0.92)',
         padding: { x: 10, y: 4 },
       })
       .setOrigin(0.5);
     this.radialContainer.add(header);
+
+    const redrawManageFns: (() => void)[] = [];
 
     // 1. UPGRADE or LV.3 BRANCHING SPECIALIZATION buttons (top)
     if (canSpec) {
@@ -1231,26 +1674,32 @@ export class HudScene extends Phaser.Scene {
         const specDef = TOWER_SPECIALIZATIONS[specId];
         const cost = specDef.lv3Stats.cost;
         const affordable = gold >= cost;
+        const armKey = `spec:${tower.id}:${specId}`;
         const angle = specAngles[idx];
-        const bx = cx + Math.cos(angle) * (ringRadius + 8);
-        const by = cy + Math.sin(angle) * (ringRadius + 8);
+        const bx = cx + Math.cos(angle) * (ringRadius + 10);
+        const by = cy + Math.sin(angle) * (ringRadius + 10);
+        const specBtnR = compact ? 31 : 28;
+        const specHit = compact ? 68 : 60;
 
         const btnG = this.add.graphics();
         const drawBtn = (hover: boolean) => {
+          const armed = this.armedRadialKey === armKey;
+          const active = hover || armed;
           btnG.clear();
           btnG.fillStyle(0x121518, 0.8);
-          btnG.fillCircle(bx, by + 2, 29);
-          btnG.fillStyle(hover && affordable ? 0x3b4452 : affordable ? 0x242b33 : 0x1e2024, 1);
-          btnG.fillCircle(bx, by, 28);
-          btnG.lineStyle(hover ? 3 : 2.2, affordable ? (hover ? 0xffe478 : specDef.accentColor) : 0x5c4444, 1);
-          btnG.strokeCircle(bx, by, 28);
+          btnG.fillCircle(bx, by + 2, specBtnR + 1);
+          btnG.fillStyle(armed && affordable ? 0x264a32 : active && affordable ? 0x3b4452 : affordable ? 0x242b33 : 0x1e2024, 1);
+          btnG.fillCircle(bx, by, specBtnR);
+          btnG.lineStyle(armed ? 3.6 : active ? 3 : 2.2, armed ? 0x8ef29e : affordable ? (active ? 0xffe478 : specDef.accentColor) : 0x5c4444, 1);
+          btnG.strokeCircle(bx, by, specBtnR);
 
-          btnG.fillStyle(affordable ? 0x2d2412 : 0x3a1c1c, 0.96);
-          btnG.fillRoundedRect(bx - 22, by + 15, 44, 16, 6);
-          btnG.lineStyle(1, affordable ? 0xe5b94c : 0xa34343, 1);
-          btnG.strokeRoundedRect(bx - 22, by + 15, 44, 16, 6);
+          btnG.fillStyle(armed && affordable ? 0x1f522d : affordable ? 0x2d2412 : 0x3a1c1c, 0.96);
+          btnG.fillRoundedRect(bx - 24, by + specBtnR - 13, 48, 17, 6);
+          btnG.lineStyle(1, armed && affordable ? 0x8ef29e : affordable ? 0xe5b94c : 0xa34343, 1);
+          btnG.strokeRoundedRect(bx - 24, by + specBtnR - 13, 48, 17, 6);
         };
         drawBtn(false);
+        redrawManageFns.push(() => drawBtn(false));
 
         const iconKey =
           tower.type === 'artillery'
@@ -1258,26 +1707,25 @@ export class HudScene extends Phaser.Scene {
               ? 'tower-artillery-4'
               : 'tower-artillery-3'
             : `tower-${tower.type}-4-${specId}`;
-        const iconImg = this.add
-          .image(bx, by - 4, iconKey)
-          .setScale(0.27)
+        const iconImg = addGameSprite(this, bx, by - 4, iconKey)
+          .setScale(compact ? 0.3 : 0.27)
           .setAlpha(affordable ? 1 : 0.45);
 
         const costTxt = this.add
-          .text(bx, by + 23, `${cost}g`, {
+          .text(bx, by + specBtnR - 5, `${cost}g`, {
             fontFamily: FONT_UI,
             resolution: TEXT_RESOLUTION,
-            fontSize: '11px',
+            fontSize: compact ? '12px' : '11px',
             fontStyle: 'bold',
             color: affordable ? '#ffd84d' : '#ff7b7b',
           })
           .setOrigin(0.5);
 
         const nameTxt = this.add
-          .text(bx, by - 36, specDef.shortName, {
+          .text(bx, by - specBtnR - 9, specDef.shortName, {
             fontFamily: FONT_UI,
             resolution: TEXT_RESOLUTION,
-            fontSize: '11px',
+            fontSize: compact ? '12px' : '11px',
             fontStyle: 'bold',
             color: '#f5efe0',
             stroke: '#141414',
@@ -1285,23 +1733,35 @@ export class HudScene extends Phaser.Scene {
           })
           .setOrigin(0.5);
 
-        const zone = this.add.zone(bx, by, 60, 60).setInteractive({ useHandCursor: affordable });
+        const zone = this.add.zone(bx, by, specHit, specHit).setInteractive({ useHandCursor: affordable });
         zone.on('pointerover', () => {
+          if (this.vp.isTouch) return;
           drawBtn(true);
-          iconImg.setScale(0.3);
+          iconImg.setScale(compact ? 0.33 : 0.3);
           this.battle.setPreviewRange(tower.x, tower.y, specDef.lv3Stats.range, specDef.accentColor);
-          this.showRadialTooltip(cx, cy + 108, `Lv.3 ${specDef.name} (${cost}g): ${specDef.description}`);
+          this.showRadialTooltip(cx, cy + ringRadius + 46, `Lv.3 ${specDef.name} (${cost}g): ${specDef.description}`);
         });
         zone.on('pointerout', () => {
+          if (this.vp.isTouch) return;
           drawBtn(false);
-          iconImg.setScale(0.27);
+          iconImg.setScale(compact ? 0.3 : 0.27);
           this.battle.clearPreviewRange();
           this.radialTooltip.setVisible(false);
         });
-        zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+        zone.on('pointerdown', (p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
           ev.stopPropagation();
           this.battle.consumeUiClick();
+          const isTouchTap = p.wasTouch || this.vp.isTouch;
+          if (isTouchTap && this.armedRadialKey !== armKey) {
+            this.armedRadialKey = armKey;
+            for (const fn of redrawManageFns) fn();
+            this.battle.setPreviewRange(tower.x, tower.y, specDef.lv3Stats.range, specDef.accentColor);
+            const hint = affordable ? 'Tap again to specialize!' : 'Not enough gold';
+            this.showRadialTooltip(cx, cy + ringRadius + 48, `Lv.3 ${specDef.name} (${cost}g): ${specDef.description}  ·  ${hint}`);
+            return;
+          }
           if (affordable) {
+            this.armedRadialKey = null;
             this.battle.actionSpecializeTower(tower.id, specId);
           }
         });
@@ -1313,13 +1773,18 @@ export class HudScene extends Phaser.Scene {
       const by = cy - ringRadius;
       const isMax = upgradeCost === null;
       const affordable = !isMax && gold >= upgradeCost;
+      const armKey = `upg:${tower.id}`;
+      const upgR = compact ? 28 : 25;
+      const upgHit = compact ? 64 : 54;
       const btnG = this.add.graphics();
       const drawBtn = (hover: boolean) => {
+        const armed = this.armedRadialKey === armKey;
+        const active = hover || armed;
         btnG.clear();
-        btnG.fillStyle(hover && affordable ? 0x2c4a34 : isMax ? 0x3b331d : 0x242b33, 1);
-        btnG.fillCircle(bx, by, 25);
-        btnG.lineStyle(hover ? 3 : 2, isMax ? 0xffd24c : affordable ? 0x6ce37c : 0x6b4545, 1);
-        btnG.strokeCircle(bx, by, 25);
+        btnG.fillStyle(armed && affordable ? 0x265c34 : active && affordable ? 0x2c4a34 : isMax ? 0x3b331d : 0x242b33, 1);
+        btnG.fillCircle(bx, by, upgR);
+        btnG.lineStyle(armed ? 3.6 : active ? 3 : 2, isMax ? 0xffd24c : armed ? 0xffe478 : affordable ? 0x6ce37c : 0x6b4545, 1);
+        btnG.strokeCircle(bx, by, upgR);
         if (isMax) {
           btnG.fillStyle(0xffd24c, 1);
           btnG.fillCircle(bx, by - 4, 7);
@@ -1336,12 +1801,13 @@ export class HudScene extends Phaser.Scene {
         }
       };
       drawBtn(false);
+      redrawManageFns.push(() => drawBtn(false));
 
       const label = this.add
-        .text(bx, by + 20, isMax ? 'MAX' : `${upgradeCost}g`, {
+        .text(bx, by + upgR - 3, isMax ? 'MAX' : `${upgradeCost}g`, {
           fontFamily: FONT_UI,
           resolution: TEXT_RESOLUTION,
-          fontSize: '11px',
+          fontSize: compact ? '12px' : '11px',
           fontStyle: 'bold',
           color: isMax ? '#ffd84d' : affordable ? '#8cf59a' : '#ff7b7b',
           backgroundColor: 'rgba(18,22,26,0.95)',
@@ -1349,78 +1815,93 @@ export class HudScene extends Phaser.Scene {
         })
         .setOrigin(0.5);
 
-      const zone = this.add.zone(bx, by, 54, 54).setInteractive({ useHandCursor: affordable });
-      zone.on('pointerover', () => {
-        drawBtn(true);
-        if (!isMax) {
-          const nextLevel = tower.level + 1;
-          const nextStats = getNextTowerStats(tower);
-          if (!nextStats) return;
-          this.battle.setPreviewRange(tower.x, tower.y, nextStats.range, 0x7ef28d);
-          const critPct = Math.round((nextStats.critChance ?? 0.1) * 100);
-          const spdStr = `${nextStats.fireRate.toFixed(2)}/s`;
-          const ultNote = nextStats.ultimateName
-            ? ` Unlocks 10s Ultimate: ${nextStats.ultimateName} — ${nextStats.ultimateDescription}`
-            : '';
-          let statDesc = `DMG ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, Crit ${critPct}%, Range ${nextStats.range}`;
-          if (tower.type === 'barracks') {
-            const sSpd = (nextStats.soldierAttackRate ?? 1.25).toFixed(2);
-            const spellNote = nextStats.spellName
-              ? `, ${nextStats.spellName} (${nextStats.spellCooldown}s)`
-              : '';
-            statDesc = `${nextStats.soldierCount ?? Math.min(10, nextLevel * 2)} Soldiers, ${(nextStats.soldierHp ?? 8500).toLocaleString()} HP, ${(nextStats.soldierDamage ?? 380).toLocaleString()} DMG, Speed ${sSpd}/s${spellNote}`;
-          } else if (tower.type === 'archer') {
-            const extraShot =
-              (nextStats.multiTargetCount ?? 1) > 1 ? `${nextStats.multiTargetCount}-arrow volley, ` : '';
-            const kbCd = nextStats.knockbackCooldown ?? nextStats.spellCooldown ?? 5;
-            statDesc = `${extraShot}DMG ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, Crit ${critPct}%, Range ${nextStats.range}, Windblast (${kbCd}s)`;
-          } else if (tower.type === 'ice') {
-            const bounces = nextStats.bounceCount ?? 0;
-            const boltNote =
-              bounces > 0
-                ? `Frost Bolt ${(nextStats.icicleDamage ?? 0).toLocaleString()} bounces up to ${bounces + 1} enemies, `
-                : `Frost Bolt ${(nextStats.icicleDamage ?? 0).toLocaleString()}, `;
-            const frz = (nextStats.freezeDuration ?? 1.5).toFixed(1);
-            statDesc = `${boltNote}Frost Nova ${nextStats.damage.toLocaleString()} (${nextStats.spellCooldown ?? 5}s, ${frz}s freeze)`;
-          } else if (tower.type === 'mage') {
-            const chains = nextStats.chainCount ?? 1;
-            const chainStr = chains > 1 ? `chains ${chains} enemies` : 'single target';
-            const spellNote = nextStats.spellName ? `, ${nextStats.spellName} (${nextStats.spellCooldown}s)` : '';
-            statDesc = `DMG ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, ${chainStr}${spellNote}`;
-          } else if (tower.type === 'artillery') {
-            const burstStr = (nextStats.burstCount ?? 1) > 1 ? `${nextStats.burstCount}-shot rapid fire, ` : '';
-            const bounceStr = (nextStats.bounceCount ?? 0) > 0 ? `, bounces ${nextStats.bounceCount}x + burn` : '';
-            statDesc = `${burstStr}DMG ${nextStats.damage.toLocaleString()}, Splash ${nextStats.splashRadius ?? 72}, Speed ${spdStr}, Range ${nextStats.range}${bounceStr}`;
-          } else if (tower.type === 'hydra') {
-            const burnDur = nextStats.burnDuration ?? 3;
-            const spellNote = nextStats.spellName ? `, ${nextStats.spellName} (${nextStats.spellCooldown}s)` : '';
-            statDesc =
-              nextStats.independentHeads && nextStats.independentHeads > 1
-                ? `${nextStats.independentHeads}x Fireballs ${nextStats.damage.toLocaleString()}, Burn ${(nextStats.burnDps ?? 0).toLocaleString()}/s (${burnDur}s)${spellNote}`
-                : `Fireblast ${nextStats.damage.toLocaleString()}, Splash ${nextStats.splashRadius ?? 62}, Burn ${(nextStats.burnDps ?? 0).toLocaleString()}/s (${burnDur}s)${spellNote}`;
-          }
-          const spec = tower.specialization ? TOWER_SPECIALIZATIONS[tower.specialization] : null;
-          let upgradeTitle = `Upgrade to Lv.${nextLevel} (${upgradeCost}g)`;
-          if (nextLevel >= 6) {
-            upgradeTitle = `⚡ OVERCHARGE Lv.${nextLevel} (${upgradeCost}g)`;
-          } else if (nextLevel === 5) {
-            upgradeTitle = `ULTIMATE Lv.5: ${spec ? spec.lv5Name : def.lv5Name ?? def.name} (${upgradeCost}g)`;
-          } else if (nextLevel === 4) {
-            upgradeTitle = `Upgrade to ${spec ? spec.lv4Name : def.lv4Name ?? def.name} Lv.4 (${upgradeCost}g)`;
-          }
-          const finalNote = nextLevel >= 6 ? '' : ultNote;
-          this.showRadialTooltip(cx, cy + 104, `${upgradeTitle}: ${statDesc}.${finalNote}`);
+      const buildUpgradeTooltipText = (): string | null => {
+        if (isMax) return null;
+        const nextLevel = tower.level + 1;
+        const nextStats = getNextTowerStats(tower);
+        if (!nextStats) return null;
+        this.battle.setPreviewRange(tower.x, tower.y, nextStats.range, 0x7ef28d);
+        const critPct = Math.round((nextStats.critChance ?? 0.1) * 100);
+        const spdStr = `${nextStats.fireRate.toFixed(2)}/s`;
+        const ultNote = nextStats.ultimateName
+          ? ` Unlocks 10s Ultimate: ${nextStats.ultimateName} — ${nextStats.ultimateDescription}`
+          : '';
+        let statDesc = `DMG ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, Crit ${critPct}%, Range ${nextStats.range}`;
+        if (tower.type === 'barracks') {
+          const sSpd = (nextStats.soldierAttackRate ?? 1.25).toFixed(2);
+          const spellNote = nextStats.spellName ? `, ${nextStats.spellName} (${nextStats.spellCooldown}s)` : '';
+          statDesc = `${nextStats.soldierCount ?? Math.min(10, nextLevel * 2)} Soldiers, ${(nextStats.soldierHp ?? 8500).toLocaleString()} HP, ${(nextStats.soldierDamage ?? 380).toLocaleString()} DMG, Speed ${sSpd}/s${spellNote}`;
+        } else if (tower.type === 'archer') {
+          const extraShot = (nextStats.multiTargetCount ?? 1) > 1 ? `${nextStats.multiTargetCount}-arrow volley, ` : '';
+          const kbCd = nextStats.knockbackCooldown ?? nextStats.spellCooldown ?? 5;
+          statDesc = `${extraShot}DMG ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, Crit ${critPct}%, Range ${nextStats.range}, Windblast (${kbCd}s)`;
+        } else if (tower.type === 'ice') {
+          const bounces = nextStats.bounceCount ?? 0;
+          const boltNote =
+            bounces > 0
+              ? `Frost Bolt ${(nextStats.icicleDamage ?? 0).toLocaleString()} bounces up to ${bounces + 1} enemies, `
+              : `Frost Bolt ${(nextStats.icicleDamage ?? 0).toLocaleString()}, `;
+          const frz = (nextStats.freezeDuration ?? 1.5).toFixed(1);
+          statDesc = `${boltNote}Frost Nova ${nextStats.damage.toLocaleString()} (${nextStats.spellCooldown ?? 5}s, ${frz}s freeze)`;
+        } else if (tower.type === 'mage') {
+          const chains = nextStats.chainCount ?? 1;
+          const chainStr = chains > 1 ? `chains ${chains} enemies` : 'single target';
+          const spellNote = nextStats.spellName ? `, ${nextStats.spellName} (${nextStats.spellCooldown}s)` : '';
+          statDesc = `DMG ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, ${chainStr}${spellNote}`;
+        } else if (tower.type === 'artillery') {
+          const burstStr = (nextStats.burstCount ?? 1) > 1 ? `${nextStats.burstCount}-shot rapid fire, ` : '';
+          const bounceStr = (nextStats.bounceCount ?? 0) > 0 ? `, bounces ${nextStats.bounceCount}x + burn` : '';
+          statDesc = `${burstStr}DMG ${nextStats.damage.toLocaleString()}, Splash ${nextStats.splashRadius ?? 72}, Speed ${spdStr}, Range ${nextStats.range}${bounceStr}`;
+        } else if (tower.type === 'hydra') {
+          const burnDur = nextStats.burnDuration ?? 3;
+          const spellNote = nextStats.spellName ? `, ${nextStats.spellName} (${nextStats.spellCooldown}s)` : '';
+          statDesc =
+            nextStats.independentHeads && nextStats.independentHeads > 1
+              ? `${nextStats.independentHeads}x Fireballs ${nextStats.damage.toLocaleString()}, Burn ${(nextStats.burnDps ?? 0).toLocaleString()}/s (${burnDur}s)${spellNote}`
+              : `Fireblast ${nextStats.damage.toLocaleString()}, Splash ${nextStats.splashRadius ?? 62}, Burn ${(nextStats.burnDps ?? 0).toLocaleString()}/s (${burnDur}s)${spellNote}`;
         }
+        const spec = tower.specialization ? TOWER_SPECIALIZATIONS[tower.specialization] : null;
+        let upgradeTitle = `Upgrade to Lv.${nextLevel} (${upgradeCost}g)`;
+        if (nextLevel >= 6) {
+          upgradeTitle = `⚡ OVERCHARGE Lv.${nextLevel} (${upgradeCost}g)`;
+        } else if (nextLevel === 5) {
+          upgradeTitle = `ULTIMATE Lv.5: ${spec ? spec.lv5Name : def.lv5Name ?? def.name} (${upgradeCost}g)`;
+        } else if (nextLevel === 4) {
+          upgradeTitle = `Upgrade to ${spec ? spec.lv4Name : def.lv4Name ?? def.name} Lv.4 (${upgradeCost}g)`;
+        }
+        const finalNote = nextLevel >= 6 ? '' : ultNote;
+        return `${upgradeTitle}: ${statDesc}.${finalNote}`;
+      };
+
+      const zone = this.add.zone(bx, by, upgHit, upgHit).setInteractive({ useHandCursor: affordable });
+      zone.on('pointerover', () => {
+        if (this.vp.isTouch) return;
+        drawBtn(true);
+        const desc = buildUpgradeTooltipText();
+        if (desc) this.showRadialTooltip(cx, cy + ringRadius + 46, desc);
       });
       zone.on('pointerout', () => {
+        if (this.vp.isTouch) return;
         drawBtn(false);
         this.battle.clearPreviewRange();
         this.radialTooltip.setVisible(false);
       });
-      zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+      zone.on('pointerdown', (p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
         ev.stopPropagation();
         this.battle.consumeUiClick();
+        const isTouchTap = p.wasTouch || this.vp.isTouch;
+        if (isTouchTap && !isMax && this.armedRadialKey !== armKey) {
+          this.armedRadialKey = armKey;
+          for (const fn of redrawManageFns) fn();
+          const desc = buildUpgradeTooltipText();
+          if (desc) {
+            const hint = affordable ? 'Tap again to upgrade!' : 'Not enough gold';
+            this.showRadialTooltip(cx, cy + ringRadius + 48, `${desc}  ·  ${hint}`);
+          }
+          return;
+        }
         if (affordable) {
+          this.armedRadialKey = null;
           this.battle.actionUpgradeTower(tower.id);
         }
       });
@@ -1431,13 +1912,15 @@ export class HudScene extends Phaser.Scene {
     {
       const bx = cx;
       const by = cy + ringRadius;
+      const sellR = compact ? 26 : 23;
+      const sellHit = compact ? 62 : 54;
       const btnG = this.add.graphics();
       const drawBtn = (hover: boolean) => {
         btnG.clear();
         btnG.fillStyle(hover ? 0x522a2a : 0x2e2124, 1);
-        btnG.fillCircle(bx, by, 23);
+        btnG.fillCircle(bx, by, sellR);
         btnG.lineStyle(hover ? 3 : 2, 0xe8685a, 1);
-        btnG.strokeCircle(bx, by, 23);
+        btnG.strokeCircle(bx, by, sellR);
         // Coin icon
         btnG.fillStyle(0xffd24c, 1);
         btnG.fillCircle(bx, by - 2, 8);
@@ -1447,10 +1930,10 @@ export class HudScene extends Phaser.Scene {
       drawBtn(false);
 
       const label = this.add
-        .text(bx, by + 20, `Sell +${sellRefund}g`, {
+        .text(bx, by + sellR - 2, `Sell +${sellRefund}g`, {
           fontFamily: FONT_UI,
-        resolution: TEXT_RESOLUTION,
-          fontSize: '11px',
+          resolution: TEXT_RESOLUTION,
+          fontSize: compact ? '12px' : '11px',
           fontStyle: 'bold',
           color: '#ffd84d',
           backgroundColor: 'rgba(28,18,18,0.95)',
@@ -1458,12 +1941,14 @@ export class HudScene extends Phaser.Scene {
         })
         .setOrigin(0.5);
 
-      const zone = this.add.zone(bx, by, 54, 54).setInteractive({ useHandCursor: true });
+      const zone = this.add.zone(bx, by, sellHit, sellHit).setInteractive({ useHandCursor: true });
       zone.on('pointerover', () => {
+        if (this.vp.isTouch) return;
         drawBtn(true);
-        this.showRadialTooltip(cx, cy + 104, `Sell ${def.name} for ${sellRefund}g (70% refund)`);
+        this.showRadialTooltip(cx, cy + ringRadius + 46, `Sell ${def.name} for ${sellRefund}g (70% refund)`);
       });
       zone.on('pointerout', () => {
+        if (this.vp.isTouch) return;
         drawBtn(false);
         this.radialTooltip.setVisible(false);
       });
@@ -1480,13 +1965,15 @@ export class HudScene extends Phaser.Scene {
     if (tower.type === 'barracks') {
       const bx = cx + ringRadius;
       const by = cy;
+      const sideR = compact ? 26 : 23;
+      const sideHit = compact ? 62 : 52;
       const btnG = this.add.graphics();
       const drawBtn = (hover: boolean) => {
         btnG.clear();
         btnG.fillStyle(hover ? 0x26446e : 0x1c2b42, 1);
-        btnG.fillCircle(bx, by, 23);
+        btnG.fillCircle(bx, by, sideR);
         btnG.lineStyle(hover ? 3 : 2, 0x60a5fa, 1);
-        btnG.strokeCircle(bx, by, 23);
+        btnG.strokeCircle(bx, by, sideR);
         // Rally Flag icon
         btnG.lineStyle(2.2, 0xf5efe0, 1);
         btnG.beginPath();
@@ -1499,10 +1986,10 @@ export class HudScene extends Phaser.Scene {
       drawBtn(false);
 
       const label = this.add
-        .text(bx, by + 20, 'Rally', {
+        .text(bx, by + sideR - 2, 'Rally', {
           fontFamily: FONT_UI,
           resolution: TEXT_RESOLUTION,
-          fontSize: '11px',
+          fontSize: compact ? '12px' : '11px',
           fontStyle: 'bold',
           color: '#93c5fd',
           backgroundColor: 'rgba(18,24,32,0.95)',
@@ -1510,12 +1997,14 @@ export class HudScene extends Phaser.Scene {
         })
         .setOrigin(0.5);
 
-      const zone = this.add.zone(bx, by, 52, 52).setInteractive({ useHandCursor: true });
+      const zone = this.add.zone(bx, by, sideHit, sideHit).setInteractive({ useHandCursor: true });
       zone.on('pointerover', () => {
+        if (this.vp.isTouch) return;
         drawBtn(true);
-        this.showRadialTooltip(cx, cy + 104, 'Move Rally Flag: reposition Barracks soldiers along the road');
+        this.showRadialTooltip(cx, cy + ringRadius + 46, 'Move Rally Flag: reposition Barracks soldiers along the road');
       });
       zone.on('pointerout', () => {
+        if (this.vp.isTouch) return;
         drawBtn(false);
         this.radialTooltip.setVisible(false);
       });
@@ -1529,18 +2018,22 @@ export class HudScene extends Phaser.Scene {
     } else {
       const bx = cx + ringRadius;
       const by = cy;
+      const sideR = compact ? 26 : 23;
+      const sideHit = compact ? 62 : 52;
       const modeNames: Record<TowerEntity['targeting'], string> = {
         first: 'First',
         strongest: 'Strong',
+        weakest: 'Weak',
+        last: 'Last',
         closest: 'Close',
       };
       const btnG = this.add.graphics();
       const drawBtn = (hover: boolean) => {
         btnG.clear();
         btnG.fillStyle(hover ? 0x2f435a : 0x202a36, 1);
-        btnG.fillCircle(bx, by, 23);
+        btnG.fillCircle(bx, by, sideR);
         btnG.lineStyle(hover ? 3 : 2, 0x7dd3fc, 1);
-        btnG.strokeCircle(bx, by, 23);
+        btnG.strokeCircle(bx, by, sideR);
         // Crosshair icon
         btnG.lineStyle(2, 0xe0f2fe, 1);
         btnG.strokeCircle(bx, by - 2, 7);
@@ -1554,10 +2047,10 @@ export class HudScene extends Phaser.Scene {
       drawBtn(false);
 
       const label = this.add
-        .text(bx, by + 20, modeNames[tower.targeting], {
+        .text(bx, by + sideR - 2, modeNames[tower.targeting], {
           fontFamily: FONT_UI,
-        resolution: TEXT_RESOLUTION,
-          fontSize: '11px',
+          resolution: TEXT_RESOLUTION,
+          fontSize: compact ? '12px' : '11px',
           fontStyle: 'bold',
           color: '#bae6fd',
           backgroundColor: 'rgba(18,24,32,0.95)',
@@ -1565,16 +2058,18 @@ export class HudScene extends Phaser.Scene {
         })
         .setOrigin(0.5);
 
-      const zone = this.add.zone(bx, by, 52, 52).setInteractive({ useHandCursor: true });
+      const zone = this.add.zone(bx, by, sideHit, sideHit).setInteractive({ useHandCursor: true });
       zone.on('pointerover', () => {
+        if (this.vp.isTouch) return;
         drawBtn(true);
         this.showRadialTooltip(
           cx,
-          cy + 104,
-          `Targeting: ${tower.targeting.toUpperCase()} (Click to cycle First, Strongest, Closest)`,
+          cy + ringRadius + 46,
+          `Targeting: ${tower.targeting.toUpperCase()} (Click to cycle First, Strongest, Weakest, Last, Closest)`,
         );
       });
       zone.on('pointerout', () => {
+        if (this.vp.isTouch) return;
         drawBtn(false);
         this.radialTooltip.setVisible(false);
       });
@@ -1630,7 +2125,7 @@ export class HudScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    const preview = this.add.image(-122, -6, texKey).setScale(0.46);
+    const preview = addGameSprite(this, -122, -6, texKey).setScale(0.46);
 
     const details = this.add
       .text(32, -16, `${towerLabel}\nRefund: +${refund}g (70%)`, {
@@ -1737,14 +2232,14 @@ export class HudScene extends Phaser.Scene {
     this.pausedOverlay = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(125).setVisible(false);
     const bg = this.add.graphics();
     bg.fillStyle(0x0f1216, 0.55);
-    bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2 + 54, GAME_WIDTH, GAME_HEIGHT - 54);
+    bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2 + this.topBarHeight, GAME_WIDTH, GAME_HEIGHT - this.topBarHeight);
     bg.fillStyle(0x1a1f26, 0.96);
-    bg.fillRoundedRect(-150, -56, 300, 112, 14);
+    bg.fillRoundedRect(-170, -64, 340, 128, 16);
     bg.lineStyle(2.5, 0xd9ae4c, 1);
-    bg.strokeRoundedRect(-150, -56, 300, 112, 14);
+    bg.strokeRoundedRect(-170, -64, 340, 128, 16);
 
     const title = this.add
-      .text(0, -14, 'PAUSED', {
+      .text(0, -18, 'PAUSED', {
         fontFamily: FONT_DISPLAY,
         fontSize: '30px',
         fontStyle: '800',
@@ -1753,21 +2248,30 @@ export class HudScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
     const sub = this.add
-      .text(0, 24, 'Press P or click Resume to continue', {
+      .text(0, 26, this.vp.isTouch ? 'Tap here or Resume to continue' : 'Press P or click Resume to continue', {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
-        fontSize: '14px',
+        fontSize: '14.5px',
         color: '#d2dbe3',
       })
       .setOrigin(0.5);
 
-    this.pausedOverlay.add([bg, title, sub]);
+    const resumeZone = this.add.zone(0, 0, 340, 128).setInteractive({ useHandCursor: true });
+    resumeZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+      ev.stopPropagation();
+      this.battle.consumeUiClick();
+      this.battle.togglePause();
+    });
+
+    this.pausedOverlay.add([bg, title, sub, resumeZone]);
   }
 
   private openSettingsModal(): void {
     this.settingsOverlay.removeAll(true);
+    const saved = loadProgress();
     const curMode = this.battle.getDamageBubbleMode();
-    const curMuted = this.isMuted;
+    const vols = soundEngine.getVolumes();
+    const curMuted = soundEngine.isMuted();
 
     const blocker = this.add
       .zone(0, 0, GAME_WIDTH, GAME_HEIGHT)
@@ -1778,17 +2282,16 @@ export class HudScene extends Phaser.Scene {
         this.settingsOverlay.setVisible(false);
       });
 
-    const panelW = 540;
-    const panelH = 310;
+    const panelW = 668;
+    const panelH = 594;
     const bg = this.add.graphics();
-    bg.fillStyle(0x090b10, 0.68);
+    bg.fillStyle(0x090b10, 0.72);
     bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT);
     bg.fillStyle(0x161b23, 0.98);
     bg.fillRoundedRect(-panelW / 2, -panelH / 2, panelW, panelH, 16);
     bg.lineStyle(2.5, 0xd9ae4c, 1);
     bg.strokeRoundedRect(-panelW / 2, -panelH / 2, panelW, panelH, 16);
 
-    // Stop clicks on panel itself from dismissing modal
     const panelHit = this.add
       .zone(0, 0, panelW, panelH)
       .setInteractive()
@@ -1798,73 +2301,76 @@ export class HudScene extends Phaser.Scene {
       });
 
     const title = this.add
-      .text(0, -118, '⚙ SETTINGS', {
+      .text(0, -260, '⚙ SETTINGS & MENU', {
         fontFamily: FONT_DISPLAY,
         resolution: TEXT_RESOLUTION,
-        fontSize: '26px',
+        fontSize: '25px',
         fontStyle: '800',
         color: '#ffe478',
       })
       .setOrigin(0.5);
 
+    this.settingsOverlay.add([blocker, bg, panelHit, title]);
+
+    const leftX = -298;
+
+    // 1. Damage Bubble Mode
     const dmgLabel = this.add
-      .text(-230, -68, 'Damage Bubble', {
+      .text(leftX, -214, 'Damage Numbers', {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
-        fontSize: '15px',
+        fontSize: '14.5px',
         fontStyle: 'bold',
         color: '#f5efe0',
       })
       .setOrigin(0, 0.5);
 
     const modeDescMap: Record<DamageBubbleMode, string> = {
-      graphical: 'Bold stacked hits — Hero stacks up to 8 layers, towers/others cap at 3 layers.',
-      minimal: 'Compact, much smaller numbers so towers and enemies stay completely clear.',
-      disable: 'Hide all floating damage numbers on the battlefield.',
+      graphical: 'Bold MapleStory-style numbers (Hero stacks 8x, towers cap 3x).',
+      minimal: 'Compact unobtrusive digits so towers & units stay crystal clear.',
+      disable: 'Hide floating damage numbers for maximum clarity.',
     };
-
     const dmgDesc = this.add
-      .text(-230, 8, modeDescMap[curMode], {
+      .text(leftX, -148, modeDescMap[curMode], {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
         fontSize: '12px',
         color: '#9fb0c2',
-        wordWrap: { width: 460 },
+        wordWrap: { width: 596 },
       })
       .setOrigin(0, 0.5);
-
-    this.settingsOverlay.add([blocker, bg, panelHit, title, dmgLabel, dmgDesc]);
+    this.settingsOverlay.add([dmgLabel, dmgDesc]);
 
     const modes: { id: DamageBubbleMode; label: string }[] = [
       { id: 'graphical', label: 'Graphical' },
       { id: 'minimal', label: 'Minimal' },
       { id: 'disable', label: 'Disable' },
     ];
-    const btnW = 144;
-    const btnH = 38;
     modes.forEach((m, idx) => {
-      const bx = -156 + idx * 156;
-      const by = -32;
+      const bx = -202 + idx * 202;
+      const by = -180;
+      const w = 188;
+      const h = 36;
       const active = curMode === m.id;
       const bG = this.add.graphics();
       const drawB = (hover: boolean) => {
         bG.clear();
         bG.fillStyle(active ? 0x2d4a3a : hover ? 0x2e3744 : 0x202630, 1);
-        bG.fillRoundedRect(bx - btnW / 2, by - btnH / 2, btnW, btnH, 9);
-        bG.lineStyle(active ? 2.5 : 1.5, active ? 0x6ee7b7 : hover ? 0xf2cb6c : 0x566270, 1);
-        bG.strokeRoundedRect(bx - btnW / 2, by - btnH / 2, btnW, btnH, 9);
+        bG.fillRoundedRect(bx - w / 2, by - h / 2, w, h, 8);
+        bG.lineStyle(active ? 2.2 : 1.4, active ? 0x6ee7b7 : hover ? 0xf2cb6c : 0x566270, 1);
+        bG.strokeRoundedRect(bx - w / 2, by - h / 2, w, h, 8);
       };
       drawB(false);
       const bTxt = this.add
         .text(bx, by, active ? `✓ ${m.label}` : m.label, {
           fontFamily: FONT_UI,
           resolution: TEXT_RESOLUTION,
-          fontSize: '14px',
+          fontSize: '13.5px',
           fontStyle: 'bold',
           color: active ? '#a7f3d0' : '#e2e8f0',
         })
         .setOrigin(0.5);
-      const bZone = this.add.zone(bx, by, btnW, btnH).setInteractive({ useHandCursor: true });
+      const bZone = this.add.zone(bx, by, w, h + 4).setInteractive({ useHandCursor: true });
       bZone.on('pointerover', () => drawB(true));
       bZone.on('pointerout', () => drawB(false));
       bZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
@@ -1876,67 +2382,281 @@ export class HudScene extends Phaser.Scene {
       this.settingsOverlay.add([bG, bTxt, bZone]);
     });
 
-    // Sound FX toggle row inside Settings
-    const sfxLabel = this.add
-      .text(-230, 62, 'Sound Effects (SFX)', {
-        fontFamily: FONT_UI,
-        resolution: TEXT_RESOLUTION,
-        fontSize: '15px',
-        fontStyle: 'bold',
-        color: '#f5efe0',
-      })
-      .setOrigin(0, 0.5);
-    const sfxG = this.add.graphics();
-    const sfxX = 148;
-    const sfxY = 62;
-    const drawSfx = (hover: boolean) => {
-      sfxG.clear();
-      sfxG.fillStyle(curMuted ? 0x3f2424 : 0x264435, 1);
-      sfxG.fillRoundedRect(sfxX - 78, sfxY - 17, 156, 34, 9);
-      sfxG.lineStyle(hover ? 2.5 : 1.5, curMuted ? 0xf87171 : 0x6ee7b7, 1);
-      sfxG.strokeRoundedRect(sfxX - 78, sfxY - 17, 156, 34, 9);
+    // Helper for crisp horizontal stepper/slider rows (taller touch-friendly targets)
+    const addSliderRow = (
+      rowY: number,
+      label: string,
+      value01: number,
+      accentHex: number,
+      onChange: (next: number) => void,
+    ) => {
+      const lbl = this.add
+        .text(leftX, rowY, label, {
+          fontFamily: FONT_UI,
+          resolution: TEXT_RESOLUTION,
+          fontSize: '14px',
+          fontStyle: 'bold',
+          color: '#f5efe0',
+        })
+        .setOrigin(0, 0.5);
+
+      const steps = [0, 0.25, 0.5, 0.75, 1.0];
+      const trackX = -86;
+      const stepW = 62;
+      const stepGap = 8;
+
+      const pctTxt = this.add
+        .text(298, rowY, `${Math.round(value01 * 100)}%`, {
+          fontFamily: FONT_UI,
+          resolution: TEXT_RESOLUTION,
+          fontSize: '13px',
+          fontStyle: 'bold',
+          color: '#ffe478',
+        })
+        .setOrigin(1, 0.5);
+
+      this.settingsOverlay.add([lbl, pctTxt]);
+
+      steps.forEach((stepVal, sIdx) => {
+        const sx = trackX + sIdx * (stepW + stepGap) + stepW / 2;
+        const selected = Math.abs(value01 - stepVal) < 0.08;
+        const filled = stepVal > 0 && value01 >= stepVal - 0.05;
+        const sG = this.add.graphics();
+        const drawStep = (hover: boolean) => {
+          sG.clear();
+          sG.fillStyle(selected ? accentHex : filled ? 0x2d3c4e : hover ? 0x2f3846 : 0x1e242e, selected ? 0.95 : 1);
+          sG.fillRoundedRect(sx - stepW / 2, rowY - 15, stepW, 30, 7);
+          sG.lineStyle(selected ? 2 : 1.2, selected ? 0xffffff : hover ? 0xf2cb6c : 0x4b5563, 1);
+          sG.strokeRoundedRect(sx - stepW / 2, rowY - 15, stepW, 30, 7);
+        };
+        drawStep(false);
+        const sTxt = this.add
+          .text(sx, rowY, `${Math.round(stepVal * 100)}%`, {
+            fontFamily: FONT_UI,
+            resolution: TEXT_RESOLUTION,
+            fontSize: '11.5px',
+            fontStyle: 'bold',
+            color: selected ? '#0f172a' : '#dbe5f0',
+          })
+          .setOrigin(0.5);
+        const sZone = this.add.zone(sx, rowY, stepW, 36).setInteractive({ useHandCursor: true });
+        sZone.on('pointerover', () => drawStep(true));
+        sZone.on('pointerout', () => drawStep(false));
+        sZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+          ev.stopPropagation();
+          this.battle.consumeUiClick();
+          onChange(stepVal);
+          this.openSettingsModal();
+        });
+        this.settingsOverlay.add([sG, sTxt, sZone]);
+      });
     };
-    drawSfx(false);
-    const sfxTxt = this.add
-      .text(sfxX, sfxY, curMuted ? '🔇 Muted' : '🔊 SFX On', {
+
+    // 2. Audio Mixer Bus Sliders (Master, Music, SFX)
+    addSliderRow(-104, 'Master Volume', curMuted ? 0 : vols.master, 0xf2cb6c, (v) => {
+      soundEngine.unlock();
+      if (v <= 0) {
+        soundEngine.setMuted(true);
+      } else {
+        soundEngine.setMasterVolume(v);
+        soundEngine.playCoinChime();
+      }
+      this.battle.events.emit('mute-changed', soundEngine.isMuted());
+    });
+    addSliderRow(-62, 'Music Volume', vols.music, 0x38bdf8, (v) => {
+      soundEngine.unlock();
+      soundEngine.setMusicVolume(v);
+    });
+    addSliderRow(-20, 'SFX Volume', vols.sfx, 0x4ade80, (v) => {
+      soundEngine.unlock();
+      soundEngine.setSfxVolume(v);
+      if (v > 0) soundEngine.playCoinChime();
+    });
+
+    // 3. Screen Shake & Game Feel
+    addSliderRow(24, 'Screen Shake', saved.shakeStrength, 0xff9f43, (v) => {
+      this.battle.applyUserSettings({ shakeStrength: v });
+    });
+
+    // 4. Graphics Quality (High / Balanced / Performance)
+    const qualLabel = this.add
+      .text(leftX, 72, 'Graphics Quality', {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
         fontSize: '14px',
         fontStyle: 'bold',
-        color: curMuted ? '#fca5a5' : '#a7f3d0',
+        color: '#f5efe0',
       })
-      .setOrigin(0.5);
-    const sfxZone = this.add.zone(sfxX, sfxY, 156, 34).setInteractive({ useHandCursor: true });
-    sfxZone.on('pointerover', () => drawSfx(true));
-    sfxZone.on('pointerout', () => drawSfx(false));
-    sfxZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
-      ev.stopPropagation();
-      this.battle.consumeUiClick();
-      this.battle.toggleMute();
-      this.openSettingsModal();
+      .setOrigin(0, 0.5);
+    this.settingsOverlay.add(qualLabel);
+
+    const qualities: { id: GraphicsQuality; label: string }[] = [
+      { id: 'high', label: 'High' },
+      { id: 'balanced', label: 'Balanced' },
+      { id: 'low', label: 'Performance' },
+    ];
+    qualities.forEach((q, idx) => {
+      const qx = -24 + idx * 128;
+      const qy = 72;
+      const qw = 118;
+      const qh = 32;
+      const active = saved.graphicsQuality === q.id;
+      const qG = this.add.graphics();
+      const drawQ = (hover: boolean) => {
+        qG.clear();
+        qG.fillStyle(active ? 0x264653 : hover ? 0x2e3744 : 0x1e242e, 1);
+        qG.fillRoundedRect(qx - qw / 2, qy - qh / 2, qw, qh, 7);
+        qG.lineStyle(active ? 2.2 : 1.3, active ? 0x38bdf8 : hover ? 0xf2cb6c : 0x4b5563, 1);
+        qG.strokeRoundedRect(qx - qw / 2, qy - qh / 2, qw, qh, 7);
+      };
+      drawQ(false);
+      const qTxt = this.add
+        .text(qx, qy, active ? `✓ ${q.label}` : q.label, {
+          fontFamily: FONT_UI,
+          resolution: TEXT_RESOLUTION,
+          fontSize: '12.5px',
+          fontStyle: 'bold',
+          color: active ? '#bae6fd' : '#e2e8f0',
+        })
+        .setOrigin(0.5);
+      const qZone = this.add.zone(qx, qy, qw, qh + 6).setInteractive({ useHandCursor: true });
+      qZone.on('pointerover', () => drawQ(true));
+      qZone.on('pointerout', () => drawQ(false));
+      qZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+        ev.stopPropagation();
+        this.battle.consumeUiClick();
+        this.battle.applyUserSettings({ graphicsQuality: q.id });
+        this.openSettingsModal();
+      });
+      this.settingsOverlay.add([qG, qTxt, qZone]);
+    });
+
+    // 5. Two clean toggle switches: Reduce Flashing & Auto-Next Wave
+    const addTogglePill = (cx: number, cy: number, w: number, label: string, enabled: boolean, onToggle: () => void) => {
+      const tG = this.add.graphics();
+      const drawT = (hover: boolean) => {
+        tG.clear();
+        tG.fillStyle(enabled ? 0x264435 : hover ? 0x2e3744 : 0x1f252e, 1);
+        tG.fillRoundedRect(cx - w / 2, cy - 19, w, 38, 9);
+        tG.lineStyle(hover ? 2.2 : 1.5, enabled ? 0x6ee7b7 : 0x5c6878, 1);
+        tG.strokeRoundedRect(cx - w / 2, cy - 19, w, 38, 9);
+      };
+      drawT(false);
+      const tTxt = this.add
+        .text(cx, cy, `${label}: ${enabled ? 'ON' : 'OFF'}`, {
+          fontFamily: FONT_UI,
+          resolution: TEXT_RESOLUTION,
+          fontSize: '13.5px',
+          fontStyle: 'bold',
+          color: enabled ? '#a7f3d0' : '#cbd5e1',
+        })
+        .setOrigin(0.5);
+      const tZone = this.add.zone(cx, cy, w, 42).setInteractive({ useHandCursor: true });
+      tZone.on('pointerover', () => drawT(true));
+      tZone.on('pointerout', () => drawT(false));
+      tZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+        ev.stopPropagation();
+        this.battle.consumeUiClick();
+        onToggle();
+        this.openSettingsModal();
+      });
+      this.settingsOverlay.add([tG, tTxt, tZone]);
+    };
+
+    addTogglePill(-152, 126, 288, 'Reduce Flashing', saved.reduceFlashing, () => {
+      this.battle.applyUserSettings({ reduceFlashing: !saved.reduceFlashing });
+    });
+    addTogglePill(152, 126, 288, 'Auto-Next Wave', saved.autoCallWave, () => {
+      this.battle.applyUserSettings({ autoCallWave: !saved.autoCallWave });
+    });
+
+    // 6. Quick Utility Row: Tower Wiki | Fullscreen (or Reset Zoom) | Restart Stage
+    const addActionPill = (
+      cx: number,
+      cy: number,
+      w: number,
+      label: string,
+      borderCol: number,
+      fillCol: number,
+      textCol: string,
+      onClick: () => void,
+    ) => {
+      const aG = this.add.graphics();
+      const drawA = (hover: boolean) => {
+        aG.clear();
+        aG.fillStyle(hover ? 0x354052 : fillCol, 1);
+        aG.fillRoundedRect(cx - w / 2, cy - 19, w, 38, 9);
+        aG.lineStyle(hover ? 2.2 : 1.5, hover ? 0xffe478 : borderCol, 1);
+        aG.strokeRoundedRect(cx - w / 2, cy - 19, w, 38, 9);
+      };
+      drawA(false);
+      const aTxt = this.add
+        .text(cx, cy, label, {
+          fontFamily: FONT_UI,
+          resolution: TEXT_RESOLUTION,
+          fontSize: '13.5px',
+          fontStyle: 'bold',
+          color: textCol,
+        })
+        .setOrigin(0.5);
+      const aZone = this.add.zone(cx, cy, w, 42).setInteractive({ useHandCursor: true });
+      aZone.on('pointerover', () => drawA(true));
+      aZone.on('pointerout', () => drawA(false));
+      aZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+        ev.stopPropagation();
+        this.battle.consumeUiClick();
+        onClick();
+      });
+      this.settingsOverlay.add([aG, aTxt, aZone]);
+    };
+
+    addActionPill(-202, 182, 188, '📖 Tower Wiki', 0xa78bfa, 0x231c35, '#ede9fe', () => {
+      if (typeof window !== 'undefined') {
+        const opened = window.open('wiki.html', '_blank', 'noopener,noreferrer');
+        if (!opened) window.location.href = 'wiki.html';
+      }
+    });
+
+    if (canToggleFullscreen()) {
+      const fsLabel = isFullscreenActive() ? '⛶ Exit Fullscreen' : '⛶ Fullscreen';
+      addActionPill(0, 182, 188, fsLabel, 0x38bdf8, 0x1a2c3a, '#e0f2fe', () => {
+        void toggleLandscapeFullscreen().then(() => {
+          if (this.settingsOverlay.visible) this.openSettingsModal();
+        });
+      });
+    } else {
+      addActionPill(0, 182, 188, '🔍 Reset Zoom', 0x38bdf8, 0x1a2c3a, '#e0f2fe', () => {
+        this.battle.resetCameraView();
+        this.settingsOverlay.setVisible(false);
+      });
+    }
+
+    addActionPill(202, 182, 188, '↻ Restart Stage', 0xf87171, 0x351d20, '#fecaca', () => {
+      this.settingsOverlay.setVisible(false);
+      this.battle.restartGame();
     });
 
     // Close / Done button
     const doneG = this.add.graphics();
-    const doneY = 118;
+    const doneY = 248;
     const drawDone = (hover: boolean) => {
       doneG.clear();
       doneG.fillStyle(hover ? 0x4a5568 : 0x2b3340, 1);
-      doneG.fillRoundedRect(-74, doneY - 18, 148, 36, 9);
+      doneG.fillRoundedRect(-96, doneY - 21, 192, 42, 10);
       doneG.lineStyle(2, hover ? 0xffe478 : 0x94a3b8, 1);
-      doneG.strokeRoundedRect(-74, doneY - 18, 148, 36, 9);
+      doneG.strokeRoundedRect(-96, doneY - 21, 192, 42, 10);
     };
     drawDone(false);
     const doneTxt = this.add
       .text(0, doneY, 'Done', {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
-        fontSize: '15px',
+        fontSize: '16px',
         fontStyle: 'bold',
         color: '#ffe478',
       })
       .setOrigin(0.5);
-    const doneZone = this.add.zone(0, doneY, 148, 36).setInteractive({ useHandCursor: true });
+    const doneZone = this.add.zone(0, doneY, 192, 46).setInteractive({ useHandCursor: true });
     doneZone.on('pointerover', () => drawDone(true));
     doneZone.on('pointerout', () => drawDone(false));
     doneZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
@@ -1945,27 +2665,26 @@ export class HudScene extends Phaser.Scene {
       this.settingsOverlay.setVisible(false);
     });
 
-    this.settingsOverlay.add([sfxLabel, sfxG, sfxTxt, sfxZone, doneG, doneTxt, doneZone]);
+    this.settingsOverlay.add([doneG, doneTxt, doneZone]);
     this.settingsOverlay.setVisible(true);
   }
 
   private createStartTip(): void {
     const heroName = this.battle.state.hero.name;
+    const compact = this.vp.isCompactMobile;
+    const tipCopy = this.vp.isTouch
+      ? `1. Tap plots to build (2-tap confirm)  ·  2. Tap ${heroName} to move  ·  3. Tap red skull to start`
+      : `1. Click stone plots to build towers    2. Click ${heroName} (or press H) to move    3. Click the red skull (or Space) to start`;
     this.startTipBanner = this.add
-      .text(
-        GAME_WIDTH / 2 + 120,
-        GAME_HEIGHT - 24,
-        `1. Click stone plots to build towers    2. Click ${heroName} (or press H) to move    3. Click the red skull (or Space) to start`,
-        {
-          fontFamily: FONT_UI,
-          resolution: TEXT_RESOLUTION,
-          fontSize: '12.5px',
-          fontStyle: 'bold',
-          color: '#f7efd8',
-          backgroundColor: 'rgba(20, 25, 22, 0.88)',
-          padding: { x: 14, y: 6 },
-        },
-      )
+      .text(compact ? GAME_WIDTH / 2 + 44 : GAME_WIDTH / 2 + 120, GAME_HEIGHT - 24 - this.vp.safeBottomGame, tipCopy, {
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
+        fontSize: compact ? '13px' : '12.5px',
+        fontStyle: 'bold',
+        color: '#f7efd8',
+        backgroundColor: 'rgba(20, 25, 22, 0.9)',
+        padding: { x: 14, y: 6 },
+      })
       .setOrigin(0.5)
       .setDepth(104);
   }
@@ -1987,8 +2706,8 @@ export class HudScene extends Phaser.Scene {
     bg.fillStyle(0x090c10, 0.78);
     bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT);
 
-    const modalW = 940;
-    const modalH = 644;
+    const modalW = 960;
+    const modalH = 656;
     bg.fillStyle(0x181d24, 0.98);
     bg.fillRoundedRect(-modalW / 2, -modalH / 2, modalW, modalH, 16);
     bg.lineStyle(3, 0xd4a64a, 1);
@@ -2129,7 +2848,7 @@ export class HudScene extends Phaser.Scene {
       hG.lineStyle(isSel ? 2.8 : 1.5, isSel ? 0xffe478 : hDef.accentColor, isSel ? 1 : 0.7);
       hG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 10);
 
-      const spr = this.add.image(cx - 86, cy + 2, hDef.spriteKey).setScale(0.4);
+      const spr = addGameSprite(this, cx - 86, cy + 2, hDef.spriteKey).setScale(0.4);
       const hName = this.add
         .text(cx + 22, cy - 20, `${hDef.name}`, {
           fontFamily: FONT_DISPLAY,
@@ -2182,10 +2901,10 @@ export class HudScene extends Phaser.Scene {
 
     DIFFICULTY_ORDER.forEach((dId, idx) => {
       const d = DIFFICULTIES[dId];
-      const cx = (idx - 1) * 246;
-      const cy = 176;
-      const w = 228;
-      const h = 50;
+      const cx = (idx - 1) * 296;
+      const cy = 178;
+      const w = 280;
+      const h = 58;
       const isSelected = this.selectedModalDiff === dId;
 
       const dG = this.add.graphics();
@@ -2195,20 +2914,22 @@ export class HudScene extends Phaser.Scene {
       dG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 10);
 
       const dTitle = this.add
-        .text(cx, cy - 9, d.name, {
+        .text(cx, cy - 11, d.name, {
           fontFamily: FONT_UI,
           resolution: TEXT_RESOLUTION,
-          fontSize: '14px',
+          fontSize: '14.5px',
           fontStyle: 'bold',
           color: d.color,
         })
         .setOrigin(0.5);
       const dSub = this.add
-        .text(cx, cy + 10, d.description, {
+        .text(cx, cy + 11, d.description, {
           fontFamily: FONT_UI,
           resolution: TEXT_RESOLUTION,
-          fontSize: '10px',
-          color: '#c9d3de',
+          fontSize: '11px',
+          color: '#cbd5e1',
+          align: 'center',
+          wordWrap: { width: w - 18 },
         })
         .setOrigin(0.5);
 
@@ -2226,11 +2947,11 @@ export class HudScene extends Phaser.Scene {
     // Bottom buttons: Launch Battle & Cancel
     const launchG = this.add.graphics();
     launchG.fillStyle(0x2d7a40, 1);
-    launchG.fillRoundedRect(-125, 232, 210, 48, 10);
+    launchG.fillRoundedRect(-125, 240, 210, 48, 10);
     launchG.lineStyle(2, 0x8ef29e, 1);
-    launchG.strokeRoundedRect(-125, 232, 210, 48, 10);
+    launchG.strokeRoundedRect(-125, 240, 210, 48, 10);
     const launchTxt = this.add
-      .text(-20, 256, 'LAUNCH BATTLE', {
+      .text(-20, 264, 'LAUNCH BATTLE', {
         fontFamily: FONT_DISPLAY,
         fontSize: '17px',
         fontStyle: '800',
@@ -2240,7 +2961,7 @@ export class HudScene extends Phaser.Scene {
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
-    const launchZone = this.add.zone(-20, 256, 210, 48).setInteractive({ useHandCursor: true });
+    const launchZone = this.add.zone(-20, 264, 210, 48).setInteractive({ useHandCursor: true });
     launchZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
       ev.stopPropagation();
       this.battle.consumeUiClick();
@@ -2250,11 +2971,11 @@ export class HudScene extends Phaser.Scene {
 
     const closeG = this.add.graphics();
     closeG.fillStyle(0x323944, 1);
-    closeG.fillRoundedRect(102, 232, 110, 48, 10);
+    closeG.fillRoundedRect(102, 240, 110, 48, 10);
     closeG.lineStyle(1.5, 0x6b7785, 1);
-    closeG.strokeRoundedRect(102, 232, 110, 48, 10);
+    closeG.strokeRoundedRect(102, 240, 110, 48, 10);
     const closeTxt = this.add
-      .text(157, 256, 'Close', {
+      .text(157, 264, 'Close', {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
         fontSize: '16px',
@@ -2262,7 +2983,7 @@ export class HudScene extends Phaser.Scene {
         color: '#e2e8f0',
       })
       .setOrigin(0.5);
-    const closeZone = this.add.zone(157, 256, 110, 48).setInteractive({ useHandCursor: true });
+    const closeZone = this.add.zone(157, 264, 110, 48).setInteractive({ useHandCursor: true });
     closeZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
       ev.stopPropagation();
       this.battle.consumeUiClick();
@@ -2611,12 +3332,15 @@ export class HudScene extends Phaser.Scene {
     }
     if (state.speedMultiplier !== this.lastSpeed) {
       this.lastSpeed = state.speedMultiplier;
-      this.speedBtnText.setText(state.speedMultiplier === 2 ? '2x Speed' : '1x Speed');
-      this.speedBtnText.setColor(state.speedMultiplier === 2 ? '#ffe478' : '#f4efe1');
+      this.speedBtnText.setText(this.vp.isCompactMobile ? `${state.speedMultiplier}x` : `${state.speedMultiplier}x Speed`);
+      this.speedBtnText.setColor(
+        state.speedMultiplier === 3 ? '#ff9f43' : state.speedMultiplier === 2 ? '#ffe478' : '#f4efe1',
+      );
     }
   }
 
   public refreshBestBadge(): void {
+    if (!this.bestText) return;
     const saved = loadProgress();
     const rec = saved.mapRecords[this.battle.state.mapId];
     this.bestText.setText(rec.bestScore > 0 ? `★ Best W${rec.bestWave} • ${rec.bestScore}` : '★ Best: —');

@@ -1,27 +1,52 @@
+:root {
+  --app-vw: 100vw;
+  --app-vh: 100dvh;
+  --sat: env(safe-area-inset-top, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 html,
 body {
   width: 100%;
   height: 100%;
+  min-height: 100%;
   overflow: hidden;
-  background: #141914;
+  overscroll-behavior: none;
+  touch-action: none;
+  background: radial-gradient(ellipse at center, #1d261f 0%, #111613 65%, #090c0b 100%);
   font-family: 'Fredoka', 'Trebuchet MS', system-ui, sans-serif;
   color: #f4efe1;
+  position: fixed;
+  inset: 0;
 }
 
 #app {
-  width: 100%;
-  height: 100%;
+  width: var(--app-vw, 100vw);
+  height: var(--app-vh, 100dvh);
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  /* Reserve hardware cutout margins (Dynamic Island / Notch) horizontally and top bar safely;
+     bottom Home Indicator clearance is handled inside Phaser HUD so the battlefield fills 100% height! */
+  padding-top: var(--sat);
+  padding-right: var(--sar);
+  padding-left: var(--sal);
+  padding-bottom: 0;
+  overflow: hidden;
+  position: relative;
 }
 
 #game-container {
@@ -30,9 +55,256 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+  touch-action: none;
+  overflow: hidden;
 }
 
 #game-container canvas {
   display: block;
+  touch-action: none;
+  max-width: 100%;
+  max-height: 100%;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+}
+
+html.is-compact-mobile #game-container canvas {
+  box-shadow: 0 0 28px rgba(0, 0, 0, 0.55);
+}
+
+/* ============================================================================
+   Dual-Screen / Surface Duo / Foldable Layout Support
+   ============================================================================ */
+#duo-companion-bar {
+  display: none;
+}
+
+/* Double-landscape / horizontal hinge (e.g. Surface Duo 720x1114 with top + bottom panes):
+   Keep the 16:9 battlefield 100% intact on the TOP pane and show a dedicated tactical deck on the BOTTOM pane! */
+@media (vertical-viewport-segments: 2) {
+  #app {
+    justify-content: flex-start;
+    padding-bottom: var(--sab);
+  }
+
+  #game-container {
+    width: 100%;
+    height: env(viewport-segment-height 0 0, 48.5%);
+    flex: 0 0 auto;
+  }
+
+  #duo-companion-bar {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 12px;
+    width: 100%;
+    height: env(viewport-segment-height 0 1, 48.5%);
+    margin-top: auto;
+    padding: 16px 20px calc(16px + var(--sab));
+    background: linear-gradient(180deg, #121720 0%, #0b0e14 100%);
+    border-top: 2px solid #c79d46;
+  }
+}
+
+/* Book / vertical hinge (e.g. Surface Duo 1114x720 spanned): keep clean horizontal frame */
+@media (horizontal-viewport-segments: 2) {
+  #app {
+    padding-left: max(var(--sal), 8px);
+    padding-right: max(var(--sar), 8px);
+    padding-bottom: var(--sab);
+  }
+}
+
+.duo-bar-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.duo-bar-title {
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #ffe478;
+}
+
+.duo-bar-hint {
+  font-size: 12px;
+  color: #9fb0c7;
+}
+
+.duo-bar-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.duo-btn {
+  appearance: none;
+  border: 1.5px solid #4f5c70;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #242d3b 0%, #181f29 100%);
+  color: #f4efe1;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  min-height: 54px;
+  padding: 10px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.duo-btn:active {
+  transform: scale(0.97);
+  border-color: #ffe478;
+}
+
+.duo-btn-wave {
+  border-color: #e0584e;
+  background: linear-gradient(180deg, #541c1d 0%, #341112 100%);
+  color: #ffe478;
+}
+
+.duo-btn-meteor {
+  border-color: #f97316;
+  background: linear-gradient(180deg, #4b2514 0%, #2b140b 100%);
+}
+
+.duo-btn-reinforce {
+  border-color: #60a5fa;
+  background: linear-gradient(180deg, #1b314d 0%, #112034 100%);
+}
+
+.duo-btn-hero {
+  border-color: #e5b94c;
+  background: linear-gradient(180deg, #3e3117 0%, #261e0e 100%);
+  color: #ffe478;
+}
+
+/* ============================================================================
+   Rotate-to-Landscape Overlay (Tall Portrait Mobile Phones)
+   ============================================================================ */
+#rotate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: calc(20px + var(--sat)) calc(20px + var(--sar)) calc(24px + var(--sab)) calc(20px + var(--sal));
+  background: radial-gradient(circle at 50% 30%, rgba(28, 36, 46, 0.96) 0%, rgba(10, 13, 18, 0.98) 72%);
+  backdrop-filter: blur(8px);
+}
+
+#rotate-overlay.visible {
+  display: flex;
+}
+
+.rotate-card {
+  width: 100%;
+  max-width: 340px;
+  padding: 28px 22px 24px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #181f2a 0%, #11161e 100%);
+  border: 2px solid #d4a64a;
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.72);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.rotate-phone-icon {
+  width: 78px;
+  height: 78px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rotate-phone-body {
+  width: 38px;
+  height: 66px;
+  border-radius: 10px;
+  border: 2.5px solid #ffe478;
+  background: #1d2633;
+  padding: 5px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  animation: rotate-phone-tilt 2.4s ease-in-out infinite;
+  box-shadow: 0 0 18px rgba(255, 228, 120, 0.25);
+}
+
+.rotate-phone-island {
+  width: 14px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: #ffe478;
+  opacity: 0.9;
+}
+
+.rotate-phone-screen {
+  flex: 1;
+  width: 100%;
+  border-radius: 5px;
+  background: linear-gradient(135deg, #2d4c2b 0%, #1d3221 100%);
+  border: 1px solid rgba(255, 228, 120, 0.35);
+}
+
+@keyframes rotate-phone-tilt {
+  0%,
+  20% {
+    transform: rotate(0deg);
+  }
+  50%,
+  75% {
+    transform: rotate(-90deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+.rotate-card h2 {
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: 20px;
+  font-weight: 800;
+  color: #ffe478;
+  letter-spacing: 0.03em;
+}
+
+.rotate-card p {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #cfd9e6;
+}
+
+#rotate-dismiss-btn {
+  margin-top: 6px;
+  min-height: 44px;
+  padding: 10px 20px;
+  border-radius: 10px;
+  border: 1.5px solid #6b7785;
+  background: #242d3b;
+  color: #e6edf5;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+#rotate-dismiss-btn:active {
+  background: #334054;
+  border-color: #ffe478;
 }

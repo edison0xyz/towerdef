@@ -4,6 +4,7 @@ import { getMapDef, getMapLanes, getMapWorldHeight, getMapWorldScale, getMapWorl
 import { closestPointOnAnyLane, samplePath, smoothCatmullRom, type RoadPath } from '../rules/path.ts';
 import type { BiomeType, MapId, Vec2 } from '../rules/types.ts';
 import { RENDER_DPR } from '../ui/typography.ts';
+import { addGameSprite } from './spriteManager.ts';
 
 function seededRandom(seed: number): () => number {
   let s = seed >>> 0;
@@ -623,8 +624,7 @@ export function drawBattlefieldMap(scene: Phaser.Scene, mapId: MapId): MapAnimat
     const sh = p.key.includes('tree') ? 18 * p.scale : 24 * p.scale;
     propShadowGraphics.fillEllipse(p.x + 2, p.y + 4, sw, sh);
 
-    const spr = scene.add
-      .image(p.x, p.y + 4, p.key)
+    const spr = addGameSprite(scene, p.x, p.y + 4, p.key)
       .setOrigin(0.5, 0.92)
       .setScale(p.scale)
       .setFlipX(Boolean(p.flip))

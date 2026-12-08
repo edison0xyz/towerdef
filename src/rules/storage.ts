@@ -1,6 +1,16 @@
-import type { DamageBubbleMode, DifficultyId, HeroId, MapId, MapRecord, PersistedProgress } from './types.ts';
+import type {
+  DamageBubbleMode,
+  DifficultyId,
+  GraphicsQuality,
+  HeroId,
+  MapId,
+  MapRecord,
+  PersistedProgress,
+} from './types.ts';
 
 const STORAGE_KEY = 'castle_rush_td_progress_v1';
+const STORAGE_BACKUP_KEY = 'castle_rush_td_progress_v1_bak';
+const SAVE_SCHEMA_VERSION = 2;
 
 const ALL_MAP_IDS: MapId[] = [
   'highlands',
@@ -12,6 +22,11 @@ const ALL_MAP_IDS: MapId[] = [
   'stormspire',
 ];
 const ALL_HERO_IDS: HeroId[] = ['gerald', 'lyra', 'ninja'];
+
+function clamp01(val: unknown, fallback: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(0, Math.min(1, val));
+}
 
 function emptyMapRecords(): Record<MapId, MapRecord> {
   return {
@@ -26,11 +41,19 @@ function emptyMapRecords(): Record<MapId, MapRecord> {
 }
 
 const DEFAULT_PROGRESS: PersistedProgress = {
+  version: SAVE_SCHEMA_VERSION,
   bestScore: 0,
   bestWave: 0,
   bestStars: 0,
   victories: 0,
   muted: false,
+  masterVolume: 0.85,
+  musicVolume: 0.52,
+  sfxVolume: 0.85,
+  shakeStrength: 1.0,
+  reduceFlashing: false,
+  graphicsQuality: 'high',
+  autoCallWave: false,
   damageBubbleMode: 'graphical',
   lastMapId: 'highlands',
   lastDifficulty: 'normal',
@@ -38,17 +61,41 @@ const DEFAULT_PROGRESS: PersistedProgress = {
   mapRecords: emptyMapRecords(),
 };
 
+function tryParseJson(raw: string | null): Partial<PersistedProgress> | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Partial<PersistedProgress>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function getDefaultGraphicsQuality(): GraphicsQuality {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    const isCoarse = window.matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints || 0) > 0;
+    const shortSide = Math.min(window.innerWidth || 1280, window.innerHeight || 720);
+    if (isCoarse && shortSide <= 540) {
+      return 'balanced';
+    }
+  }
+  return 'high';
+}
+
 export function loadProgress(): PersistedProgress {
+  const defaultQuality = getDefaultGraphicsQuality();
   try {
     if (typeof window === 'undefined' || !window.localStorage) {
-      return { ...DEFAULT_PROGRESS, mapRecords: emptyMapRecords() };
+      return { ...DEFAULT_PROGRESS, graphicsQuality: defaultQuality, mapRecords: emptyMapRecords() };
     }
-    const raw =
-      window.localStorage.getItem(STORAGE_KEY) ||
-      window.localStorage.getItem('bastion_rush_td_progress_v2') ||
-      window.localStorage.getItem('bastion_rush_td_progress_v1');
-    if (!raw) return { ...DEFAULT_PROGRESS, mapRecords: emptyMapRecords() };
-    const parsed = JSON.parse(raw) as Partial<PersistedProgress>;
+    const parsed =
+      tryParseJson(window.localStorage.getItem(STORAGE_KEY)) ||
+      tryParseJson(window.localStorage.getItem(STORAGE_BACKUP_KEY)) ||
+      tryParseJson(window.localStorage.getItem('bastion_rush_td_progress_v2')) ||
+      tryParseJson(window.localStorage.getItem('bastion_rush_td_progress_v1'));
+
+    if (!parsed) return { ...DEFAULT_PROGRESS, graphicsQuality: defaultQuality, mapRecords: emptyMapRecords() };
+
     const records = emptyMapRecords();
     if (parsed.mapRecords) {
       for (const id of ALL_MAP_IDS) {
@@ -87,12 +134,25 @@ export function loadProgress(): PersistedProgress {
         ? parsed.damageBubbleMode
         : 'graphical';
 
+    const graphicsQuality: GraphicsQuality =
+      parsed.graphicsQuality === 'balanced' || parsed.graphicsQuality === 'low'
+        ? parsed.graphicsQuality
+        : 'high';
+
     return {
+      version: SAVE_SCHEMA_VERSION,
       bestScore: typeof parsed.bestScore === 'number' && Number.isFinite(parsed.bestScore) ? parsed.bestScore : 0,
       bestWave: typeof parsed.bestWave === 'number' && Number.isFinite(parsed.bestWave) ? parsed.bestWave : 0,
       bestStars: typeof parsed.bestStars === 'number' && Number.isFinite(parsed.bestStars) ? parsed.bestStars : 0,
       victories: typeof parsed.victories === 'number' && Number.isFinite(parsed.victories) ? parsed.victories : 0,
       muted: Boolean(parsed.muted),
+      masterVolume: clamp01(parsed.masterVolume, DEFAULT_PROGRESS.masterVolume),
+      musicVolume: clamp01(parsed.musicVolume, DEFAULT_PROGRESS.musicVolume),
+      sfxVolume: clamp01(parsed.sfxVolume, DEFAULT_PROGRESS.sfxVolume),
+      shakeStrength: clamp01(parsed.shakeStrength, DEFAULT_PROGRESS.shakeStrength),
+      reduceFlashing: Boolean(parsed.reduceFlashing),
+      graphicsQuality,
+      autoCallWave: Boolean(parsed.autoCallWave),
       damageBubbleMode,
       lastMapId,
       lastDifficulty,
@@ -107,7 +167,12 @@ export function loadProgress(): PersistedProgress {
 export function saveProgress(next: PersistedProgress): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    const prev = window.localStorage.getItem(STORAGE_KEY);
+    if (prev) {
+      window.localStorage.setItem(STORAGE_BACKUP_KEY, prev);
+    }
+    const payload = JSON.stringify({ ...next, version: SAVE_SCHEMA_VERSION });
+    window.localStorage.setItem(STORAGE_KEY, payload);
   } catch {
     // Ignore private-mode / quota failures
   }
@@ -129,6 +194,27 @@ export function saveDamageBubbleMode(mode: DamageBubbleMode): void {
     ...current,
     damageBubbleMode: mode,
   });
+}
+
+export function saveUserSettings(
+  patch: Partial<
+    Pick<
+      PersistedProgress,
+      | 'muted'
+      | 'masterVolume'
+      | 'musicVolume'
+      | 'sfxVolume'
+      | 'shakeStrength'
+      | 'reduceFlashing'
+      | 'graphicsQuality'
+      | 'autoCallWave'
+      | 'damageBubbleMode'
+    >
+  >,
+): PersistedProgress {
+  const updated: PersistedProgress = { ...loadProgress(), ...patch };
+  saveProgress(updated);
+  return updated;
 }
 
 export function recordRunResult(

@@ -1,12 +1,13 @@
 import Phaser from 'phaser';
 import { GAME_HEIGHT, GAME_WIDTH } from '../rules/config.ts';
+import { getViewportMetrics } from './viewport.ts';
 
 /**
- * Clamp HiDPI backing-store scale to [1, 2] so Retina screens render at native
- * 2560x1440 sharpness without excessive GPU fill-rate cost on 3x mobile displays.
+ * Clamp HiDPI backing-store scale to [1, 2] on desktop/tablets and [1, 1.75] on compact phones
+ * so Retina displays render razor-sharp without overheating 3x mobile GPUs.
  */
 export const RENDER_DPR =
-  typeof window !== 'undefined' ? Math.min(Math.max(window.devicePixelRatio || 1, 1), 2) : 1;
+  typeof window !== 'undefined' ? getViewportMetrics().recommendedDpr : 1;
 
 /**
  * Oversample Phaser Text bitmaps so glyphs remain razor-sharp at every viewport scale.

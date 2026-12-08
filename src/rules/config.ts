@@ -18,7 +18,7 @@ import type {
   WaveDefinition,
 } from './types.ts';
 
-export const GAME_VERSION = '3.1.0';
+export const GAME_VERSION = '3.2.0';
 export const GAME_WIDTH = 1280;
 export const GAME_HEIGHT = 720;
 export const SELL_REFUND_RATE = 0.7;
@@ -38,6 +38,21 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '3.2.0',
+    date: '2026-12-08',
+    title: 'Performance Overhaul, Elemental Tower Combos, Adaptive Music & New Title Art',
+    tags: ['VFX', 'BALANCE', 'UI'],
+    changes: [
+      'Packed all 88 active game sprites into a single extruded 2048×2048 WebGL texture atlas (cutting ~88 HTTP fetches and WebGL texture binds to 1) with immutable CDN cache headers.',
+      'Replaced per-hit CanvasTexture damage uploads with a pre-baked HiDPI glyph atlas, moved projectiles/blood/scorches/sparks onto a pooled VFX sprite batch, added a 128px spatial hash grid for large Rampage waves, and dirty-checked HUD redraws.',
+      'Added Elemental Tower Combos: SHATTER (Physical/Explosive on Frozen = +14% brittle dmg), THERMAL SHOCK (Fire + Frost = +10% steam burst & armor shred), and SUPERCONDUCT (Mage Lightning on Chilled/Frozen = +12% dmg + conductive arc to a nearby foe).',
+      'Expanded tower targeting modes with Weakest and Last (alongside First, Strongest, Closest), added sub-stepped 3x game speed, and added optional Auto-Next Wave.',
+      'Built an adaptive layered medieval soundtrack (Calm → Combat → Boss/Rampage) with Master/Music/SFX mixer buses, automatic ducking under Ultimates & Boss kills, real-time micro hit-stop, zoom punch, Screen Shake & Reduce Flashing accessibility controls, and Graphics Quality presets.',
+      'Upgraded the Title & Loading screens with a new hand-painted Heraldic Crest logo, twilight fortress key art, tactical loading tips, and fixed text overflow across Difficulty, Stage, and Hero select screens.',
+      'Optimized mobile, iPhone (SE through 16 Pro Max), and dual-screen / Duo landscape play with Dynamic Island & Home Indicator safe areas, pinch-to-zoom & drag-pan camera, 2-tap touch tower radial previews, dedicated Cancel & zoom controls, iOS WebAudio guards, rotate-to-landscape guidance, and dual-screen hinge companion deck.',
+    ],
+  },
   {
     version: '3.1.0',
     date: '2026-12-08',
@@ -425,7 +440,7 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyConfig> = {
   normal: {
     id: 'normal',
     name: 'Standard',
-    description: '20 lives, normal enemy health',
+    description: '20 lives · Standard enemies',
     lives: 20,
     hpMult: 1.0,
     speedMult: 1.0,
@@ -435,7 +450,7 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyConfig> = {
   veteran: {
     id: 'veteran',
     name: 'Intermediate',
-    description: '15 lives, much tougher and faster enemies, +35% score',
+    description: '15 lives · Tougher & faster · +35% score',
     lives: 15,
     hpMult: 1.56,
     speedMult: 1.1,
@@ -445,7 +460,7 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyConfig> = {
   heroic: {
     id: 'heroic',
     name: 'Hell',
-    description: '10 lives, brutal enemies with relentless speed, +80% score',
+    description: '10 lives · Brutal & relentless · +80% score',
     lives: 10,
     hpMult: 2.35,
     speedMult: 1.18,
