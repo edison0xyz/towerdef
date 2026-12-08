@@ -269,9 +269,13 @@ export class TitleScene extends Phaser.Scene {
 
     // Sculpted heraldic banner ribbon backing behind title text (sits neatly over lower crest ribbons)
     const bannerG = this.add.graphics();
-    // Soft warm glow behind crest
-    bannerG.fillStyle(0xffaa33, 0.08);
-    bannerG.fillCircle(0, -28, 165);
+    // Soft feathered warm candlelit halo behind the crest (stays well inside top viewport edge, zero hard rim)
+    for (let ring = 5; ring >= 0; ring--) {
+      const r = 46 + ring * 14;
+      const a = 0.022 * Math.pow(1 - ring / 6, 1.5);
+      bannerG.fillStyle(0xffb444, a);
+      bannerG.fillCircle(0, -34, r);
+    }
 
     // Tapered heraldic title plaque (sleek angled medieval banner instead of a flat box)
     const drawBanner = (yCenter: number) => {

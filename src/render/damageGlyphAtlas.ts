@@ -97,7 +97,7 @@ export function ensureDamageGlyphAtlas(scene: Phaser.Scene): void {
       ctx.fillStyle = grad;
       ctx.fillText(ch, cx, cy);
 
-      const adv = Math.max(12, ctx.measureText(ch).width * 0.86);
+      const adv = Math.max(17, ctx.measureText(ch).width + (isCrit ? 4.8 : 4.2));
       registerFrame(`${prefix}_${d}`, x, rowY, cellW, cellH, adv);
     }
   };
@@ -158,7 +158,7 @@ export function ensureDamageGlyphAtlas(scene: Phaser.Scene): void {
       ctx.strokeText(ch, cx, cy);
       ctx.fillStyle = color;
       ctx.fillText(ch, cx, cy);
-      const adv = Math.max(7.5, ctx.measureText(ch).width * 0.9);
+      const adv = Math.max(9.5, ctx.measureText(ch).width + strokeW * 0.48);
       const key = ch === '!' ? `${prefix}_bang` : `${prefix}_${ch}`;
       registerFrame(key, x, rowY, cellW, cellH, adv);
     });
