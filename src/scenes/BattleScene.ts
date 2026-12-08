@@ -557,7 +557,7 @@ export class BattleScene extends Phaser.Scene {
         this.effects.spawnHealPulse(ev.x, ev.y, ev.radius, ev.amount);
         break;
       case 'damage_dealt':
-        this.effects.spawnDamageNumber(ev.x, ev.y, ev.amount, ev.damageType, ev.resisted, ev.isCrit, ev.stackIndex);
+        this.effects.spawnDamageNumber(ev.x, ev.y, ev.amount, ev.damageType, ev.resisted, ev.isCrit, ev.stackIndex, ev.enemyId);
         if (ev.isCrit) soundEngine.playCritHit();
         break;
       case 'enemy_killed': {

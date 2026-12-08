@@ -654,6 +654,7 @@ export type GameEvent =
   | { type: 'enemy_healed'; x: number; y: number; radius: number; amount: number }
   | {
       type: 'damage_dealt';
+      enemyId?: number;
       x: number;
       y: number;
       amount: number;

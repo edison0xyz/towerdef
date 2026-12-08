@@ -1386,6 +1386,7 @@ function damageEnemy(
   }
   state.events.push({
     type: 'damage_dealt',
+    enemyId: enemy.id,
     x: enemy.x,
     y: enemy.y - enemy.radius - (enemy.flying ? 26 : 6),
     amount: damage,

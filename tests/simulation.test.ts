@@ -1724,6 +1724,8 @@ test('Hero tuning (scaling crit, Radiant Cleave heal), 3-Hero Roster (Gerald/Lyr
       katEvs.push(...drainEvents(sKatana));
     }
     assert.equal(katEvs.filter((e) => e.type === 'hero_savage_slash').length, 6, 'Dual Katana Savage Blow must hit 6 consecutive times');
+    const savageDmgEvs = katEvs.filter((e) => e.type === 'damage_dealt' && e.enemyId === kTroll.id);
+    assert.ok(savageDmgEvs.length >= 6, 'Damage events must include enemyId for per-target 8-layer MapleStory damage stacking');
 
     sKatana.hero.cleaveCooldown = 0;
     drainEvents(sKatana);

@@ -271,8 +271,20 @@ interface DamageBadgeSlot {
   active: boolean;
 }
 
+interface DamageStackColumn {
+  anchorX: number;
+  lastY: number;
+  count: number;
+  colShift: number;
+  lastHitTime: number;
+}
+
 const MAX_POOLED_LABELS = 48;
-const MAX_POOLED_DAMAGE_BADGES = 56;
+const MAX_POOLED_DAMAGE_BADGES = 96;
+const MAX_DAMAGE_STACK_LAYERS = 8;
+const DAMAGE_STACK_ROW_STEP_Y = 20;
+const DAMAGE_STACK_WINDOW_SEC = 0.85;
+const DAMAGE_STACK_RISE_SPEED = 16;
 const MAX_CORPSES = 48;
 const MAX_BLOOD_POOLS = 68;
 const MAX_ADDITIVE_SPRITES = 150;
@@ -309,6 +321,9 @@ export class EffectsManager {
   // Pooled floating text labels & MapleStory HiDPI damage badges (zero GC churn!)
   private labelPool: FloatingLabel[] = [];
   private damagePool: DamageBadgeSlot[] = [];
+  private damageStacks = new Map<string, DamageStackColumn>();
+  private damageDepthSeq = 0;
+  private damageStackPruneTimer = 0;
   // Pooled additive glow/flame/plasma & normal smoke/mist volumetric sprites!
   private additivePool: VolumetricSprite[] = [];
   private vaporPool: VolumetricSprite[] = [];
@@ -790,7 +805,7 @@ export class EffectsManager {
     }
 
     const chars = valueText.split('');
-    const charWidths = chars.map((c) => Math.max(12, ctx.measureText(c).width * 0.88));
+    const charWidths = chars.map((c) => Math.max(11, ctx.measureText(c).width * 0.85));
     const totalW = charWidths.reduce((a, b) => a + b, 0);
 
     ctx.lineJoin = 'round';
@@ -867,24 +882,71 @@ export class EffectsManager {
     _resisted: boolean,
     isCrit = false,
     stackIndex?: number,
+    enemyId?: number,
   ): void {
-    const isStacked = stackIndex !== undefined;
-    const jitterX = isStacked ? (stackIndex % 2 === 0 ? -3 : 3) : (Math.random() - 0.5) * 16;
-    const stackOffsetY = isStacked ? stackIndex * 23 : 0;
+    const stackKey = enemyId !== undefined ? `e:${enemyId}` : `p:${Math.round(x / 46)}:${Math.round(y / 46)}`;
+    const now = this.fxTimeSec;
+    let stack = this.damageStacks.get(stackKey);
+    let row = 0;
+    let spawnX = x;
+    let spawnY = y - 8;
 
+    if (stack && now - stack.lastHitTime <= DAMAGE_STACK_WINDOW_SEC) {
+      const dtSincePrev = Math.max(0, now - stack.lastHitTime);
+      const prevCurrentY = stack.lastY - dtSincePrev * DAMAGE_STACK_RISE_SPEED;
+      if (stack.count < MAX_DAMAGE_STACK_LAYERS) {
+        row = stack.count;
+        spawnX = stack.anchorX;
+        spawnY = prevCurrentY - DAMAGE_STACK_ROW_STEP_Y;
+        stack.count += 1;
+        stack.lastY = spawnY;
+        stack.lastHitTime = now;
+      } else {
+        // After 8 stacked layers, open a neat neighboring column just like MapleStory boss stacks!
+        const nextShift = stack.colShift === 0 ? 1 : stack.colShift === 1 ? -1 : 0;
+        row = 0;
+        spawnX = x + nextShift * 54;
+        spawnY = y - 8;
+        stack.anchorX = spawnX;
+        stack.colShift = nextShift;
+        stack.count = 1;
+        stack.lastY = spawnY;
+        stack.lastHitTime = now;
+      }
+    } else {
+      row = stackIndex !== undefined ? stackIndex % MAX_DAMAGE_STACK_LAYERS : 0;
+      spawnX = x;
+      spawnY = y - 8 - row * DAMAGE_STACK_ROW_STEP_Y;
+      stack = {
+        anchorX: spawnX,
+        lastY: spawnY,
+        count: row + 1,
+        colShift: 0,
+        lastHitTime: now,
+      };
+      this.damageStacks.set(stackKey, stack);
+    }
+
+    const jitterX = row % 2 === 0 ? -2.5 : 2.5;
     const slot = this.acquireDamageSlot();
     this.paintMapleStoryDamage(slot, `${amount}`, isCrit);
     slot.active = true;
     slot.isCrit = isCrit;
-    slot.vy = isStacked ? -30 : isCrit ? -44 : -34;
-    slot.life = isCrit ? 1.0 : isStacked ? 0.92 : 0.82;
+    slot.vy = -DAMAGE_STACK_RISE_SPEED;
+    // Slower fade (~1.45-1.58s) so up to 8 layers remain stacked visibly with older bottom hits softly fading out!
+    slot.life = isCrit ? 1.58 : 1.45;
     slot.maxLife = slot.life;
+
+    // Strictly monotonic z-depth within [46, 50) so newer higher layers ALWAYS overlap cleanly on top of older layers below!
+    this.damageDepthSeq = (this.damageDepthSeq + 1) % 390;
+    const depth = 46 + this.damageDepthSeq * 0.01;
+
     slot.image
-      .setPosition(Math.round(x + jitterX), Math.round(y - 6 - stackOffsetY))
-      .setDepth(isCrit ? 49 : 46 + (isStacked ? Math.min(2, stackIndex * 0.1) : 0))
+      .setPosition(Math.round(spawnX + jitterX), Math.round(spawnY))
+      .setDepth(depth)
       .setAlpha(1)
-      .setAngle(isStacked ? 0 : (Math.random() - 0.5) * (isCrit ? 6 : 4))
-      .setScale(slot.baseScale * (isCrit ? 1.48 : 1.24))
+      .setAngle(0)
+      .setScale(slot.baseScale * (isCrit ? 1.34 : 1.2))
       .setVisible(true);
 
     if (isCrit) {
@@ -2625,7 +2687,18 @@ export class EffectsManager {
       l.text.setAlpha(Math.min(1, (l.life / l.maxLife) * 1.6));
     }
 
-    // Pooled MapleStory damage & crit popups
+    // Periodically prune expired damage stack columns so the Map stays tiny
+    this.damageStackPruneTimer += realDt;
+    if (this.damageStackPruneTimer >= 1.2) {
+      this.damageStackPruneTimer = 0;
+      for (const [k, st] of this.damageStacks) {
+        if (this.fxTimeSec - st.lastHitTime > DAMAGE_STACK_WINDOW_SEC * 2) {
+          this.damageStacks.delete(k);
+        }
+      }
+    }
+
+    // Pooled MapleStory damage & crit popups (up to 8 vertically stacked layers with slow, smooth fade)
     for (const d of this.damagePool) {
       if (!d.active) continue;
       d.life -= realDt;
@@ -2635,12 +2708,14 @@ export class EffectsManager {
         continue;
       }
       const elapsed = 1 - d.life / d.maxLife;
-      const peak = d.isCrit ? 1.48 : 1.24;
-      const settle = d.isCrit ? 1.12 : 0.96;
-      const popScale = elapsed < 0.14 ? peak - (elapsed / 0.14) * (peak - settle) : settle;
-      d.image.y += d.vy * (elapsed < 0.18 ? 0.55 : 1) * realDt;
+      const peak = d.isCrit ? 1.34 : 1.2;
+      const settle = d.isCrit ? 1.06 : 0.96;
+      const popScale = elapsed < 0.09 ? peak - (elapsed / 0.09) * (peak - settle) : settle;
+      d.image.y += d.vy * realDt;
       d.image.setScale(d.baseScale * popScale);
-      d.image.setAlpha(elapsed < 0.62 ? 1 : Math.max(0, 1 - (elapsed - 0.62) / 0.38));
+      // Hold full opacity for ~48% of life, then gently fade older bottom layers over the remaining ~52%
+      const alpha = elapsed < 0.48 ? 1 : Math.max(0, Math.pow(1 - (elapsed - 0.48) / 0.52, 1.3));
+      d.image.setAlpha(alpha);
     }
 
     this.scorchGraphics.clear();
@@ -3494,6 +3569,7 @@ export class EffectsManager {
     for (const s of this.vaporPool) s.sprite.destroy();
     this.labelPool = [];
     this.damagePool = [];
+    this.damageStacks.clear();
     this.additivePool = [];
     this.vaporPool = [];
     this.blastSprites = [];
