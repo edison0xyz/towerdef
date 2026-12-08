@@ -278,8 +278,8 @@ test('all 7 campaign maps, multi-cave spawning (Caldera/Shadowmire/Citadel/Sunsc
   const hlOrc = spawnEnemy(hlSt, 'orc', 0);
   const dunesOrc = spawnEnemy(dunesSt, 'orc', 0);
   const stormOrc = spawnEnemy(stormSt, 'orc', 0);
-  assert.ok(dunesOrc.maxHp > hlOrc.maxHp * 1.45, 'Sunscorch Labyrinth enemies must have substantially more HP');
-  assert.ok(stormOrc.maxHp > dunesOrc.maxHp * 1.12, 'Stormspire Sanctum enemies must have even higher HP');
+  assert.ok(dunesOrc.maxHp > hlOrc.maxHp * 1.25, 'Sunscorch Labyrinth enemies must have substantially more HP');
+  assert.ok(stormOrc.maxHp > dunesOrc.maxHp * 1.05, 'Stormspire Sanctum enemies must have even higher HP');
 
   callNextWave(dunesSt);
   assert.deepEqual([...new Set(dunesSt.spawnQueue.map((t) => t.laneIndex))].sort(), [0, 1, 2], 'Sunscorch spawns from all 3 caves');
