@@ -829,32 +829,37 @@ export class SpriteManager {
       }
     }
 
-    const pipSpacing = tower.level >= 6 ? 6.8 : tower.level >= 5 ? 7.6 : 8.5;
-    const startX = tower.x - ((tower.level - 1) * pipSpacing) / 2;
-    for (let i = 0; i < tower.level; i++) {
+    const visiblePips = Math.min(5, tower.level);
+    const overchargeTier = Math.max(0, tower.level - 5);
+    const pipSpacing = visiblePips >= 5 ? 7.6 : 8.5;
+    const startX = tower.x - ((visiblePips - 1) * pipSpacing) / 2;
+    for (let i = 0; i < visiblePips; i++) {
+      const isAscended = overchargeTier >= 6 && i < overchargeTier - 5;
+      const isOvercharged = overchargeTier > 0 && i < overchargeTier;
       const isLv4Pip = i === 3 && Boolean(tower.specialization);
-      const isMaxPip = (tower.type === 'barracks' && i === 5) || (tower.type !== 'barracks' && i === 4);
-      const isBarracksLv5 = tower.type === 'barracks' && i === 4;
-      const pipCol = isMaxPip
-        ? 0xfff08a
-        : isBarracksLv5
-          ? 0x60a5fa
-          : isLv4Pip
-            ? tower.specialization === 'multishot'
-              ? 0x34d399
-              : tower.specialization === 'rapid'
-                ? 0xf97316
-                : tower.specialization === 'fireblast'
-                  ? 0xff4500
-                  : 0xffb703
-            : 0xffd24c;
+      const isMaxPip = i === 4;
+      const pipCol = isAscended
+        ? 0xff5ec4
+        : isOvercharged
+          ? 0x38bdf8
+          : isMaxPip
+            ? 0xfff08a
+            : isLv4Pip
+              ? tower.specialization === 'multishot'
+                ? 0x34d399
+                : tower.specialization === 'rapid'
+                  ? 0xf97316
+                  : tower.specialization === 'fireblast'
+                    ? 0xff4500
+                    : 0xffb703
+              : 0xffd24c;
       const px = startX + i * pipSpacing;
       const py = tower.y + 16;
       ug.fillStyle(0x21190e, 1);
-      ug.fillCircle(px, py, isMaxPip ? 5.2 : isLv4Pip || isBarracksLv5 ? 4.7 : 4.2);
+      ug.fillCircle(px, py, isOvercharged || isMaxPip ? 5.2 : isLv4Pip ? 4.7 : 4.2);
       ug.fillStyle(pipCol, 1);
-      ug.fillCircle(px, py, isMaxPip ? 3.6 : isLv4Pip || isBarracksLv5 ? 3.1 : 2.8);
-      if (isMaxPip) {
+      ug.fillCircle(px, py, isOvercharged || isMaxPip ? 3.6 : isLv4Pip ? 3.1 : 2.8);
+      if (isOvercharged || isMaxPip) {
         ug.fillStyle(0xffffff, 0.95);
         ug.fillCircle(px - 0.8, py - 0.8, 1.3);
       }

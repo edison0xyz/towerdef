@@ -18,7 +18,7 @@ import type {
   WaveDefinition,
 } from './types.ts';
 
-export const GAME_VERSION = '3.0.0';
+export const GAME_VERSION = '3.1.0';
 export const GAME_WIDTH = 1280;
 export const GAME_HEIGHT = 720;
 export const SELL_REFUND_RATE = 0.7;
@@ -38,6 +38,18 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '3.1.0',
+    date: '2026-12-08',
+    title: 'Damage Bubble Settings, Hero-Only High Stacks & Endless Lv.6+ Tower Overcharge',
+    tags: ['UI', 'BALANCE', 'VFX'],
+    changes: [
+      'Added an in-game ⚙ Settings modal with a Damage Bubble toggle: Graphical (bold MapleStory-style), Minimal (compact & much smaller), or Disable (hidden), persisted locally.',
+      'Rebalanced damage number stacking so towers and other sources cap cleanly at 3 vertical layers (never covering towers), while Hero hits continue stacking high up to 8 layers.',
+      'Unlocked Endless Lv.6+ Overcharge upgrades on every tower: pay steeply escalating gold (+68% at Lv.6, ×1.52 per further level) for surging damage, skill/ultimate power, crit chance, speed, and range.',
+      'Steeply scaled late-game Waves 6–10 mob HP (up to 8.6× on Wave 10), late-wave Boss HP (1.45×), and Endless Rampage HP (×1.42 per tier) alongside higher late-wave & Rampage bounties.',
+    ],
+  },
   {
     version: '3.0.0',
     date: '2026-12-08',
@@ -117,7 +129,7 @@ export const CHANGELOG: ChangelogEntry[] = [
  * Wave HP scaling curve (10 waves on every map):
  * - Fair onboarding on Wave 1, steeply escalating into hard late-game sieges across Waves 4–10
  */
-export const WAVE_HP_MULTIPLIERS = [0.86, 1.0, 1.18, 1.4, 1.68, 2.02, 2.46, 3.0, 3.55, 4.15] as const;
+export const WAVE_HP_MULTIPLIERS = [0.86, 1.0, 1.2, 1.48, 1.85, 2.45, 3.35, 4.65, 6.4, 8.6] as const;
 
 export function getWaveHpMultiplier(waveNumber: number): number {
   if (waveNumber <= 0) return 1.0;
@@ -125,7 +137,7 @@ export function getWaveHpMultiplier(waveNumber: number): number {
     return WAVE_HP_MULTIPLIERS[waveNumber - 1];
   }
   const extra = waveNumber - WAVE_HP_MULTIPLIERS.length;
-  return WAVE_HP_MULTIPLIERS[WAVE_HP_MULTIPLIERS.length - 1] * Math.pow(1.16, extra);
+  return WAVE_HP_MULTIPLIERS[WAVE_HP_MULTIPLIERS.length - 1] * Math.pow(1.42, extra);
 }
 
 export const REINFORCEMENTS_COOLDOWN = 15;
