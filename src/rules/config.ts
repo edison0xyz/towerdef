@@ -449,6 +449,10 @@ interface EnemyDifficulty {
   readonly speedMult: number;
   readonly lateHpMult?: number;
   readonly bossHpMult?: number;
+  readonly finaleBossSpeedMult?: number;
+  readonly finaleBossProtection?: number;
+  readonly woundedBossLeakCost?: number;
+  readonly enemyOverrides?: Partial<Record<EnemyType, Partial<Pick<EnemyDefinition, 'maxHp' | 'armor'>>>>;
 }
 
 const CAMPAIGN_ENEMY_DIFFICULTY: Record<MapId, Record<DifficultyId, EnemyDifficulty>> = {
@@ -463,27 +467,40 @@ const CAMPAIGN_ENEMY_DIFFICULTY: Record<MapId, Record<DifficultyId, EnemyDifficu
     heroic: { hpMult: 2.29, speedMult: 1.15 },
   },
   caldera: {
-    normal: { hpMult: 1.3, speedMult: 1 },
+    normal: { hpMult: 1.71, speedMult: 1.095, lateHpMult: 1.11, bossHpMult: 1.1 },
     veteran: { hpMult: 1.94, speedMult: 1.1 },
     heroic: { hpMult: 2.3, speedMult: 1.18 },
   },
   shadowmire: {
-    normal: { hpMult: 1.38, speedMult: 1, lateHpMult: 1.05 },
+    normal: {
+      hpMult: 1.38, speedMult: 1, lateHpMult: 1.05, bossHpMult: 1.1,
+      finaleBossSpeedMult: 2.05, finaleBossProtection: 0.75, woundedBossLeakCost: 5,
+    },
     veteran: { hpMult: 1.56, speedMult: 1.1 },
     heroic: { hpMult: 2.05, speedMult: 1.15 },
   },
   citadel: {
-    normal: { hpMult: 1.19, speedMult: 1.025 },
+    normal: {
+      hpMult: 1.219, speedMult: 1.061, lateHpMult: 1.006, bossHpMult: 1.006,
+      finaleBossSpeedMult: 1.8, woundedBossLeakCost: 5,
+    },
     veteran: { hpMult: 1.23, speedMult: 1.08 },
     heroic: { hpMult: 1.48, speedMult: 1.13 },
   },
   sunken_dunes: {
-    normal: { hpMult: 1.36, speedMult: 1.04, lateHpMult: 1.25, bossHpMult: 1.35 },
+    normal: {
+      hpMult: 1.3, speedMult: 1.035, lateHpMult: 1.3, bossHpMult: 1.38,
+      finaleBossSpeedMult: 1.9, finaleBossProtection: 0.68, woundedBossLeakCost: 4,
+      enemyOverrides: { juggernaut: { maxHp: 106480, armor: 0.79 }, deathknight: { armor: 0.6 } },
+    },
     veteran: { hpMult: 1.42, speedMult: 1.08, lateHpMult: 1.22, bossHpMult: 1.33 },
     heroic: { hpMult: 1.64, speedMult: 1.13, lateHpMult: 1.12, bossHpMult: 1.2 },
   },
   stormspire: {
-    normal: { hpMult: 1.21, speedMult: 1.035, lateHpMult: 1.2, bossHpMult: 1.06 },
+    normal: {
+      hpMult: 1.205, speedMult: 1.035, lateHpMult: 1.205, bossHpMult: 1.065,
+      finaleBossSpeedMult: 1.4, finaleBossProtection: 0.28, woundedBossLeakCost: 3,
+    },
     veteran: { hpMult: 1.24, speedMult: 1.09, lateHpMult: 1.19, bossHpMult: 1.04 },
     heroic: { hpMult: 1.48, speedMult: 1.13, lateHpMult: 1.08, bossHpMult: 1.02 },
   },

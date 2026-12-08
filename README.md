@@ -38,6 +38,7 @@ npm run build    # Type-check and build for production (dist/)
 ```
 
 The balance benchmark runs five fixed seeds per map, difficulty, and player profile.
+The full regression gate uses ten seeds for the Sunscorch mono-archer check.
 It reports wins, flawless clears, remaining lives (including losses), per-wave leaks,
 and tower damage/usage. For targeted tuning, set `BENCH_MAP` (e.g. `stormspire`),
 `BENCH_DIFFICULTY` (`normal`, `veteran`, or `heroic`), or `BENCH_SEEDS` (1–10).

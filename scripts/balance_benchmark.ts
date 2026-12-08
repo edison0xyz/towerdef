@@ -114,13 +114,18 @@ function analyseMapCurve(mapId: MapId, difficulty: DifficultyId = 'normal'): Wav
     let cursor = 0;
     for (const g of wave.groups) {
       cursor += g.delayBefore ?? 0;
-      const def = ENEMY_DEFS[g.type];
+      const base = ENEMY_DEFS[g.type];
+      const def = { ...base, ...enemyDifficulty.enemyOverrides?.[g.type] };
+      const finale = def.isBoss && waveNum === waves.length;
+      const protection = finale ? enemyDifficulty.finaleBossProtection ?? 0 : 0;
       const rawHp = def.maxHp * mapDef.enemyHpMult * getCampaignEnemyHpMultiplier(mapId, difficulty, waveNum, Boolean(def.isBoss));
       // Effective HP accounts for armor & resists (mixed defense faces ~half of physical armor / magic resist)
-      const avgMitigation = Math.min(0.65, def.armor * 0.45 + (def.magicResist ?? 0) * 0.35 + (def.fireResist ?? 0) * 0.2);
+      const baseMitigation = def.armor * 0.45 + (def.magicResist ?? 0) * 0.35 + (def.fireResist ?? 0) * 0.2;
+      const avgMitigation = Math.min(0.65, baseMitigation + (1 - baseMitigation) * protection);
       const ehp = rawHp / (1 - avgMitigation);
       totalEhp += ehp * g.count;
-      const crossing = killZone / (def.speed * enemyDifficulty.speedMult);
+      const finaleSpeed = finale ? enemyDifficulty.finaleBossSpeedMult ?? 1 : 1;
+      const crossing = killZone / (def.speed * enemyDifficulty.speedMult * finaleSpeed);
       burstDps = Math.max(burstDps, ehp / crossing);
       const groupEnd = cursor + Math.max(0, g.count - 1) * g.spacing + crossing;
       maxGroupEnd = Math.max(maxGroupEnd, groupEnd);
@@ -492,7 +497,9 @@ function main(): void {
   const mixedOutcomes: SimOutcome[] = [];
 
   function printScenario(mapId: MapId, difficulty: DifficultyId, profile: Archetype, hero: HeroId, mixed = false): ScenarioSummary {
-    const outcomes = seeds.map((seed) => runHeadlessSim(mapId, profile, hero, difficulty, seed));
+    const scenarioSeeds = mapId === 'sunken_dunes' && profile === 'mono_archer' && fullRun ? SEEDS : seeds;
+    const outcomes = scenarioSeeds.map((seed) => runHeadlessSim(mapId, profile, hero, difficulty, seed));
+    const scenarioCount = outcomes.length;
     if (mixed) mixedOutcomes.push(...outcomes);
     const wins = outcomes.filter((outcome) => outcome.status === 'victory').length;
     const clean = outcomes.filter((outcome) => outcome.status === 'victory' && outcome.livesLeft === outcome.maxLives).length;
@@ -501,11 +508,11 @@ function main(): void {
       outcome.leaksByWave.slice(0, 3).reduce((sum, lives) => sum + lives, 0) >= outcome.maxLives / 2,
     ).length;
     const timedOut = outcomes.filter((outcome) => outcome.status === 'playing').length;
-    const meanLives = outcomes.reduce((sum, outcome) => sum + outcome.livesLeft, 0) / seedCount;
-    const meanReached = outcomes.reduce((sum, outcome) => sum + outcome.waveReached, 0) / seedCount;
+    const meanLives = outcomes.reduce((sum, outcome) => sum + outcome.livesLeft, 0) / scenarioCount;
+    const meanReached = outcomes.reduce((sum, outcome) => sum + outcome.waveReached, 0) / scenarioCount;
     const leaks = Array.from({ length: 10 }, (_, index) => outcomes.reduce((sum, outcome) => sum + outcome.leaksByWave[index], 0));
     console.log([
-      mapId, difficulty, profile, hero, `${wins}/${seedCount}`, `${clean}/${seedCount}`, timedOut,
+      mapId, difficulty, profile, hero, `${wins}/${scenarioCount}`, `${clean}/${scenarioCount}`, timedOut,
       `${meanLives.toFixed(1)}/${DIFFICULTIES[difficulty].lives}`, meanReached.toFixed(1),
       leaks.map((sum, index) => sum ? `W${index + 1}:${sum}` : '').filter(Boolean).join(' ') || '—',
     ].join(' | '));
@@ -523,6 +530,7 @@ function main(): void {
   console.log(`\n3) CAMPAIGN SIMULATION (seeds: ${seeds.join(', ')})`);
   console.log('Map | Difficulty | Profile | Hero | Wins | Flawless | Timed out | Mean lives | Mean wave | Total lives lost by wave');
   let standardCasualMaps = 0;
+  let standardCasualWins = 0;
   let standardCasualLeakyRuns = 0;
   let standardMixedLeakyWins = 0;
   let intermediateBalancedMaps = 0;
@@ -536,6 +544,7 @@ function main(): void {
         if (difficulty === 'normal') {
           if (profile === 'casual') {
             if (result.wins > seedCount / 2) standardCasualMaps++;
+            standardCasualWins += result.wins;
             standardCasualLeakyRuns += result.leaky;
           } else {
             standardMixedLeakyWins += result.wins - result.clean;
@@ -560,6 +569,7 @@ function main(): void {
     }
   }
   if (standardCasualMaps <= MAP_ORDER.length / 2) gateFailures.push('Standard casual: expected a majority of seeds to win on most maps');
+  if (standardCasualWins < seedCount * MAP_ORDER.length * 0.7) gateFailures.push('Standard casual: expected at least 70% wins');
   if (standardCasualLeakyRuns < seedCount * MAP_ORDER.length * 0.2) gateFailures.push('Standard casual: expected leaks in at least 20% of runs');
   if (standardMixedLeakyWins < MAP_ORDER.length / 2) gateFailures.push('Standard mixed: too few victories with leaks');
   if (intermediateBalancedMaps <= MAP_ORDER.length / 2) gateFailures.push('Intermediate balanced: expected a majority of seeds to win on most maps');

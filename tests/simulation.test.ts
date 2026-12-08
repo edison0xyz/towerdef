@@ -273,7 +273,7 @@ test('all 7 campaign maps, multi-cave spawning (Caldera/Shadowmire/Citadel/Sunsc
   const nOrc = spawnEnemy(normalSt, 'orc', 0);
   const iOrc = spawnEnemy(intermediateSt, 'orc', 0);
   const hOrc = spawnEnemy(hellSt, 'orc', 1);
-  assert.ok(iOrc.maxHp > nOrc.maxHp * 1.14, 'Intermediate enemies should have +16% HP');
+  assert.ok(iOrc.maxHp > nOrc.maxHp * 1.13, 'Intermediate Caldera enemies should have at least 13% more HP');
   assert.ok(hOrc.maxHp > nOrc.maxHp * 1.25, 'Hell enemies should have +28% HP');
   assert.equal(hOrc.laneIndex, 1, 'Caldera should spawn onto lane 1 cleanly');
 
@@ -363,6 +363,40 @@ test('campaign enemy health and speed climb on every map without changing Rampag
       assert.equal(rampageOrc.speed, ENEMY_DEFS.orc.speed * DIFFICULTIES[difficulty].speedMult * 1.025);
     }
   }
+});
+
+test('Standard finale leaks reward wounding the boss without changing earlier waves or higher difficulties', () => {
+  for (const [difficulty, wave, health, expected] of [
+    ['normal', 10, 0.5, 3],
+    ['normal', 10, 1, 20],
+    ['normal', 9, 0.5, 20],
+    ['veteran', 10, 0.5, 20],
+  ] as const) {
+    const state = createGameState('stormspire', difficulty);
+    state.currentWave = wave;
+    state.hero.alive = false;
+    state.hero.respawnTimer = 999;
+    const enemy = spawnEnemy(state, 'elderdragon');
+    const tuning = getCampaignEnemyDifficulty(state.mapId, difficulty);
+    const speedMult = wave === state.totalWaves ? tuning.finaleBossSpeedMult ?? 1 : 1;
+    assert.equal(enemy.speed, ENEMY_DEFS.elderdragon.speed * tuning.speedMult * speedMult);
+    enemy.hp = enemy.maxHp * health;
+    enemy.pathDistance = getMapLanes(state.mapId)[0].totalLength;
+    stepSimulation(state, 1 / 60);
+    assert.equal(state.lives, Math.max(0, state.maxLives - expected));
+    assert.ok(drainEvents(state).some(event => event.type === 'enemy_leaked' && event.livesLost === expected));
+  }
+});
+
+test('Sunscorch only reinforces Juggernaut armor in Standard campaign', () => {
+  const standard = createGameState('sunken_dunes', 'normal');
+  const intermediate = createGameState('sunken_dunes', 'veteran');
+  const normalJuggernaut = spawnEnemy(standard, 'juggernaut');
+  assert.ok(normalJuggernaut.armor > ENEMY_DEFS.juggernaut.armor);
+  assert.equal(spawnEnemy(intermediate, 'juggernaut').armor, ENEMY_DEFS.juggernaut.armor);
+  standard.status = 'victory';
+  assert.equal(enterRampageMode(standard), true);
+  assert.equal(spawnEnemy(standard, 'juggernaut').armor, ENEMY_DEFS.juggernaut.armor);
 });
 
 test('reinforcements expire after 12s, meteor blasts enemies, hero levels up, and early wave reduces cooldowns', () => {

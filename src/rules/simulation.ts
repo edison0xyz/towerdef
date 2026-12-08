@@ -998,9 +998,15 @@ function startWaveInternal(state: GameState, waveNumber: number, earlyBonusGold:
 }
 
 export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): EnemyEntity {
-  const def = ENEMY_DEFS[type];
+  const base = ENEMY_DEFS[type];
   const mapDef = getMapDef(state.mapId);
-  const diff = state.rampageMode ? DIFFICULTIES[state.difficulty] : getCampaignEnemyDifficulty(state.mapId, state.difficulty);
+  const campaign = state.rampageMode ? undefined : getCampaignEnemyDifficulty(state.mapId, state.difficulty);
+  const diff = campaign ?? DIFFICULTIES[state.difficulty];
+  const overrides = campaign?.enemyOverrides?.[type];
+  const def = overrides ? { ...base, ...overrides } : base;
+  const finaleBoss = def.isBoss && state.currentWave === state.totalWaves;
+  const protection = finaleBoss ? campaign?.finaleBossProtection ?? 0 : 0;
+  const armorWithProtection = (resist: number) => resist + (1 - resist) * protection;
   const lanes = getMapLanes(state.mapId);
   const safeLane = laneIndex % lanes.length;
   const start = samplePath(lanes[safeLane], 0);
@@ -1008,7 +1014,9 @@ export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): En
     ? diff.hpMult * (def.isBoss ? 1 + (state.rampageTier - 1) * 0.28 : getWaveHpMultiplier(state.totalWaves + state.rampageTier))
     : getCampaignEnemyHpMultiplier(state.mapId, state.difficulty, state.currentWave, Boolean(def.isBoss));
   const scaledHp = Math.round(def.maxHp * hpMult * mapDef.enemyHpMult);
-  const scaledSpeed = def.speed * diff.speedMult * (state.rampageMode ? 1 + Math.min(0.28, state.rampageTier * 0.025) : 1);
+  const scaledSpeed = def.speed * diff.speedMult * (state.rampageMode
+    ? 1 + Math.min(0.28, state.rampageTier * 0.025)
+    : finaleBoss ? campaign?.finaleBossSpeedMult ?? 1 : 1);
   const spreadTable = [-14, -7, 0, 7, 14];
   const laneOffset = def.isBoss ? 0 : spreadTable[(state.nextEntityId * 3) % spreadTable.length];
   const perpX = -start.dy;
@@ -1025,9 +1033,9 @@ export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): En
     hp: scaledHp,
     maxHp: scaledHp,
     speed: scaledSpeed,
-    armor: def.armor,
-    magicResist: def.magicResist ?? 0,
-    fireResist: def.fireResist ?? 0,
+    armor: armorWithProtection(def.armor),
+    magicResist: armorWithProtection(def.magicResist ?? 0),
+    fireResist: armorWithProtection(def.fireResist ?? 0),
     slowResist: def.slowResist ?? 0,
     stunResist: def.stunResist ?? 0,
     enrageSpeedMult: def.enrageSpeedMult ?? 1,
@@ -1571,7 +1579,8 @@ export function stepSimulation(state: GameState, rawDt: number): void {
   const mapDef = getMapDef(state.mapId);
   const lanes = getMapLanes(state.mapId);
   const diff = DIFFICULTIES[state.difficulty];
-  const enemyHpMult = state.rampageMode ? diff.hpMult : getCampaignEnemyDifficulty(state.mapId, state.difficulty).hpMult;
+  const campaign = state.rampageMode ? undefined : getCampaignEnemyDifficulty(state.mapId, state.difficulty);
+  const enemyHpMult = campaign?.hpMult ?? diff.hpMult;
   state.elapsedTime += dt;
 
   // 1. Spell cooldowns
@@ -3450,7 +3459,9 @@ export function stepSimulation(state: GameState, rawDt: number): void {
 
     if (e.pathDistance >= lane.totalLength) {
       state.enemies.splice(i, 1);
-      state.lives = Math.max(0, state.lives - e.livesCost);
+      const woundedBossCost = e.isBoss && state.currentWave === state.totalWaves ? campaign?.woundedBossLeakCost : undefined;
+      const livesLost = woundedBossCost === undefined ? e.livesCost : Math.max(woundedBossCost, Math.ceil(e.livesCost * (e.hp / e.maxHp) ** 3));
+      state.lives = Math.max(0, state.lives - livesLost);
       state.lastLeakTime = state.elapsedTime;
       const endPt = lane.waypoints[lane.waypoints.length - 1];
       state.events.push({
@@ -3458,7 +3469,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         x: endPt.x,
         y: endPt.y,
         enemyType: e.type,
-        livesLost: e.livesCost,
+        livesLost,
       });
 
       if (state.lives <= 0) {
