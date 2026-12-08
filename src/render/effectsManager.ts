@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import type { DamageType, EnemyType, Vec2 } from '../rules/types.ts';
 import { getCameraBaseScroll, RENDER_DPR, uiTextStyle } from '../ui/typography.ts';
+import { ensureVfxTextures, sampleFireColor, VFX_TEX } from './vfxTextures.ts';
 
 interface Particle {
   x: number;
@@ -180,6 +181,30 @@ interface LineBeam {
   maxLife: number;
 }
 
+interface VolumetricSprite {
+  sprite: Phaser.GameObjects.Image;
+  active: boolean;
+  additive: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  gravity: number;
+  drag: number;
+  swayAmp: number;
+  swayFreq: number;
+  swayPhase: number;
+  startScale: number;
+  endScale: number;
+  startAlpha: number;
+  angle: number;
+  vAngle: number;
+  tint: number;
+  fireRamp: boolean;
+  life: number;
+  maxLife: number;
+}
+
 interface FloatingLabel {
   text: Phaser.GameObjects.Text;
   vy: number;
@@ -204,6 +229,8 @@ const MAX_POOLED_LABELS = 48;
 const MAX_POOLED_DAMAGE_BADGES = 56;
 const MAX_CORPSES = 48;
 const MAX_BLOOD_POOLS = 68;
+const MAX_ADDITIVE_SPRITES = 150;
+const MAX_VAPOR_SPRITES = 88;
 const BADGE_CANVAS_W = 236;
 const BADGE_CANVAS_H = 74;
 
@@ -232,6 +259,10 @@ export class EffectsManager {
   // Pooled floating text labels & MapleStory HiDPI damage badges (zero GC churn!)
   private labelPool: FloatingLabel[] = [];
   private damagePool: DamageBadgeSlot[] = [];
+  // Pooled additive glow/flame/plasma & normal smoke/mist volumetric sprites!
+  private additivePool: VolumetricSprite[] = [];
+  private vaporPool: VolumetricSprite[] = [];
+  private fxTimeSec = 0;
 
   // Trauma-based camera shake (decays in real time, smooth summed sines)
   private trauma = 0;
@@ -240,8 +271,183 @@ export class EffectsManager {
 
   constructor(scene: Phaser.Scene) {
     this.scene = scene;
+    ensureVfxTextures(scene);
     this.scorchGraphics = scene.add.graphics().setDepth(4);
     this.fxGraphics = scene.add.graphics().setDepth(35);
+  }
+
+  private acquireVolumetric(additive: boolean, texKey: string, depth: number): VolumetricSprite {
+    const pool = additive ? this.additivePool : this.vaporPool;
+    const cap = additive ? MAX_ADDITIVE_SPRITES : MAX_VAPOR_SPRITES;
+    let slot = pool.find((s) => !s.active);
+    if (!slot) {
+      if (pool.length < cap) {
+        const sprite = this.scene.add
+          .image(-999, -999, texKey)
+          .setVisible(false)
+          .setDepth(depth)
+          .setBlendMode(additive ? Phaser.BlendModes.ADD : Phaser.BlendModes.NORMAL);
+        slot = {
+          sprite,
+          active: false,
+          additive,
+          x: 0,
+          y: 0,
+          vx: 0,
+          vy: 0,
+          gravity: 0,
+          drag: 1,
+          swayAmp: 0,
+          swayFreq: 0,
+          swayPhase: 0,
+          startScale: 0.5,
+          endScale: 0.5,
+          startAlpha: 1,
+          angle: 0,
+          vAngle: 0,
+          tint: 0xffffff,
+          fireRamp: false,
+          life: 0,
+          maxLife: 0.5,
+        };
+        pool.push(slot);
+      } else {
+        slot = pool.reduce((oldest, cur) => (cur.life < oldest.life ? cur : oldest), pool[0]);
+      }
+    }
+    if (slot.sprite.texture.key !== texKey) {
+      slot.sprite.setTexture(texKey);
+    }
+    slot.sprite.setDepth(depth);
+    slot.active = true;
+    slot.sprite.setVisible(true);
+    return slot;
+  }
+
+  public spawnAdditiveGlow(
+    x: number,
+    y: number,
+    color: number,
+    startScale: number,
+    endScale: number,
+    life: number,
+    alpha = 0.72,
+    texKey: string = VFX_TEX.SOFT_GLOW,
+    depth = 36,
+  ): void {
+    const s = this.acquireVolumetric(true, texKey, depth);
+    s.x = x;
+    s.y = y;
+    s.vx = 0;
+    s.vy = 0;
+    s.gravity = 0;
+    s.drag = 1;
+    s.swayAmp = 0;
+    s.swayFreq = 0;
+    s.swayPhase = 0;
+    s.startScale = startScale;
+    s.endScale = endScale;
+    s.startAlpha = alpha;
+    s.angle = Math.random() * 360;
+    s.vAngle = 0;
+    s.tint = color;
+    s.fireRamp = false;
+    s.life = life;
+    s.maxLife = life;
+    s.sprite.setPosition(x, y).setScale(startScale).setAlpha(alpha).setTint(color).setAngle(s.angle);
+  }
+
+  public spawnFlameWisp(x: number, y: number, scale = 0.42, life = 0.45, vx = 0, vy = -46): void {
+    const s = this.acquireVolumetric(true, VFX_TEX.FLAME_WISP, 36);
+    s.x = x;
+    s.y = y;
+    s.vx = vx + (Math.random() - 0.5) * 26;
+    s.vy = vy - Math.random() * 32;
+    s.gravity = -45; // thermal upward buoyancy!
+    s.drag = 0.96;
+    s.swayAmp = 14 + Math.random() * 14;
+    s.swayFreq = 9 + Math.random() * 6;
+    s.swayPhase = Math.random() * Math.PI * 2;
+    s.startScale = scale * (0.75 + Math.random() * 0.35);
+    s.endScale = scale * 0.22;
+    s.startAlpha = 0.92;
+    s.angle = (Math.random() - 0.5) * 22;
+    s.vAngle = (Math.random() - 0.5) * 40;
+    s.tint = 0xfff8d6;
+    s.fireRamp = true;
+    s.life = life * (0.8 + Math.random() * 0.4);
+    s.maxLife = s.life;
+    s.sprite.setPosition(x, y).setScale(s.startScale).setAlpha(s.startAlpha).setTint(s.tint).setAngle(s.angle);
+  }
+
+  public spawnSmokePuff(x: number, y: number, startScale = 0.34, endScale = 0.92, life = 0.95, tint = 0x262120, alpha = 0.52): void {
+    const s = this.acquireVolumetric(false, VFX_TEX.SMOKE_PUFF, 33);
+    s.x = x;
+    s.y = y;
+    s.vx = (Math.random() - 0.5) * 24;
+    s.vy = -22 - Math.random() * 24; // warm smoke drifts upward
+    s.gravity = -14;
+    s.drag = 0.97;
+    s.swayAmp = 10 + Math.random() * 10;
+    s.swayFreq = 3.2 + Math.random() * 2;
+    s.swayPhase = Math.random() * Math.PI * 2;
+    s.startScale = startScale;
+    s.endScale = endScale;
+    s.startAlpha = alpha;
+    s.angle = Math.random() * 360;
+    s.vAngle = (Math.random() - 0.5) * 35;
+    s.tint = tint;
+    s.fireRamp = false;
+    s.life = life * (0.85 + Math.random() * 0.3);
+    s.maxLife = s.life;
+    s.sprite.setPosition(x, y).setScale(startScale).setAlpha(alpha).setTint(tint).setAngle(s.angle);
+  }
+
+  public spawnColdMist(x: number, y: number, startScale = 0.35, endScale = 1.05, life = 1.1, vx = 0, vy = 10, alpha = 0.36): void {
+    // Sub-zero heavy vapor sinks downward and billows laterally across the road!
+    const s = this.acquireVolumetric(false, VFX_TEX.SMOKE_PUFF, 21);
+    s.x = x;
+    s.y = y;
+    s.vx = vx + (Math.random() - 0.5) * 28;
+    s.vy = vy + Math.random() * 12;
+    s.gravity = 16; // cold mist sinks!
+    s.drag = 0.95;
+    s.swayAmp = 8;
+    s.swayFreq = 2.6;
+    s.swayPhase = Math.random() * Math.PI * 2;
+    s.startScale = startScale;
+    s.endScale = endScale;
+    s.startAlpha = alpha;
+    s.angle = Math.random() * 360;
+    s.vAngle = (Math.random() - 0.5) * 24;
+    s.tint = 0xcbf6ff;
+    s.fireRamp = false;
+    s.life = life * (0.8 + Math.random() * 0.35);
+    s.maxLife = s.life;
+    s.sprite.setPosition(x, y).setScale(startScale).setAlpha(alpha).setTint(s.tint).setAngle(s.angle);
+  }
+
+  public spawnFrostFlake(x: number, y: number, vx: number, vy: number, scale = 0.34, life = 0.55): void {
+    const s = this.acquireVolumetric(true, VFX_TEX.FROST_FLAKE, 36);
+    s.x = x;
+    s.y = y;
+    s.vx = vx;
+    s.vy = vy;
+    s.gravity = 24;
+    s.drag = 0.96;
+    s.swayAmp = 12;
+    s.swayFreq = 5;
+    s.swayPhase = Math.random() * Math.PI * 2;
+    s.startScale = scale;
+    s.endScale = scale * 0.35;
+    s.startAlpha = 0.9;
+    s.angle = Math.random() * 360;
+    s.vAngle = (Math.random() > 0.5 ? 1 : -1) * (140 + Math.random() * 120);
+    s.tint = 0xdbf8ff;
+    s.fireRamp = false;
+    s.life = life;
+    s.maxLife = life;
+    s.sprite.setPosition(x, y).setScale(scale).setAlpha(0.9).setTint(s.tint).setAngle(s.angle);
   }
 
   addTrauma(amount: number): void {
@@ -1593,6 +1799,7 @@ export class EffectsManager {
   }
 
   update(realDt: number): void {
+    this.fxTimeSec += realDt;
     for (const [id, rem] of this.towerPopTimers.entries()) {
       const next = rem - realDt;
       if (next <= 0) this.towerPopTimers.delete(id);
@@ -2181,6 +2388,41 @@ export class EffectsManager {
       }
     }
 
+    // Update pooled Additive (glow/flame/frost/plasma) & Normal (smoke/cold mist) volumetric sprites!
+    const stepPool = (pool: VolumetricSprite[]) => {
+      for (const s of pool) {
+        if (!s.active) continue;
+        s.life -= realDt;
+        if (s.life <= 0) {
+          s.active = false;
+          s.sprite.setVisible(false);
+          continue;
+        }
+        const t = 1 - s.life / s.maxLife;
+        s.vy += s.gravity * realDt;
+        const dragStep = Math.pow(s.drag, realDt * 60);
+        s.vx *= dragStep;
+        s.vy *= dragStep;
+        const sway = s.swayAmp > 0 ? Math.sin(this.fxTimeSec * s.swayFreq + s.swayPhase) * s.swayAmp * realDt : 0;
+        s.x += s.vx * realDt + sway;
+        s.y += s.vy * realDt;
+        s.angle += s.vAngle * realDt;
+
+        const curScale = s.startScale + (s.endScale - s.startScale) * t;
+        // Soft fade-in on first 14%, smooth fade-out over the remaining lifetime
+        const alphaEnv = t < 0.14 ? t / 0.14 : Math.pow(1 - (t - 0.14) / 0.86, 1.35);
+        s.sprite.setPosition(s.x, s.y);
+        s.sprite.setScale(curScale);
+        s.sprite.setAngle(s.angle);
+        s.sprite.setAlpha(s.startAlpha * Math.max(0, Math.min(1, alphaEnv)));
+        if (s.fireRamp) {
+          s.sprite.setTint(sampleFireColor(t));
+        }
+      }
+    };
+    stepPool(this.vaporPool);
+    stepPool(this.additivePool);
+
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= realDt;
@@ -2243,8 +2485,12 @@ export class EffectsManager {
     }
     for (const b of this.blastSprites) b.sprite.destroy();
     for (const c of this.corpses) c.sprite.destroy();
+    for (const s of this.additivePool) s.sprite.destroy();
+    for (const s of this.vaporPool) s.sprite.destroy();
     this.labelPool = [];
     this.damagePool = [];
+    this.additivePool = [];
+    this.vaporPool = [];
     this.blastSprites = [];
     this.corpses = [];
     this.bloodPools = [];
