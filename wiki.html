@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Castle Rush — Tower Wiki, Heroes & Changelog</title>
+    <title>Castle Rush — Tower Wiki, Heroes &amp; Changelog</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -12,14 +12,15 @@
     />
     <style>
       :root {
-        --bg: #0f131a;
-        --panel: #171d27;
-        --card: #1d2431;
-        --border: #2f3a4d;
+        --bg: #0e1219;
+        --panel: #161c27;
+        --card: #1d2534;
+        --card-soft: #131823;
+        --border: #2c374c;
         --gold: #ffe074;
         --gold-dim: #c79d46;
-        --text: #eef2f6;
-        --muted: #a6b4c8;
+        --text: #eef2f7;
+        --muted: #9fb0c7;
         --red: #f87171;
         --green: #4ade80;
         --blue: #38bdf8;
@@ -29,9 +30,12 @@
       * {
         box-sizing: border-box;
       }
+      html {
+        scroll-behavior: smooth;
+      }
       body {
         margin: 0;
-        background: radial-gradient(circle at top, #1b2232 0%, var(--bg) 55%);
+        background: radial-gradient(circle at top, #1b2232 0%, var(--bg) 52%);
         color: var(--text);
         font-family: 'Fredoka', system-ui, -apple-system, sans-serif;
         line-height: 1.55;
@@ -39,13 +43,13 @@
       header {
         position: sticky;
         top: 0;
-        z-index: 20;
-        background: rgba(15, 19, 26, 0.94);
-        backdrop-filter: blur(8px);
+        z-index: 30;
+        background: rgba(14, 18, 25, 0.96);
+        backdrop-filter: blur(10px);
         border-bottom: 2px solid var(--gold-dim);
       }
       .header-inner {
-        max-width: 1180px;
+        max-width: 1120px;
         margin: 0 auto;
         padding: 14px 24px;
         display: flex;
@@ -62,7 +66,7 @@
       .brand h1 {
         margin: 0;
         font-family: 'Cinzel', Georgia, serif;
-        font-size: 24px;
+        font-size: 22px;
         color: var(--gold);
         letter-spacing: 0.04em;
       }
@@ -80,29 +84,45 @@
         flex-wrap: wrap;
         gap: 8px;
       }
-      nav a {
+      .tab-btn,
+      .back-btn {
         color: var(--text);
         text-decoration: none;
-        padding: 7px 14px;
-        border-radius: 8px;
+        padding: 8px 16px;
+        border-radius: 9px;
         background: var(--card);
-        border: 1px solid var(--border);
+        border: 1.5px solid var(--border);
+        font-family: inherit;
         font-weight: 600;
         font-size: 14px;
-        transition: border-color 0.15s, background 0.15s;
+        cursor: pointer;
+        transition: border-color 0.15s, background 0.15s, color 0.15s;
       }
-      nav a:hover {
-        border-color: var(--gold);
+      .tab-btn:hover,
+      .back-btn:hover {
+        border-color: var(--gold-dim);
         background: #263144;
       }
-      main {
-        max-width: 1180px;
-        margin: 0 auto;
-        padding: 28px 24px 64px;
+      .tab-btn.active {
+        background: linear-gradient(180deg, #3a2f16 0%, #261f10 100%);
+        border-color: var(--gold);
+        color: var(--gold);
       }
-      section {
-        margin-bottom: 48px;
-        scroll-margin-top: 84px;
+      .back-btn {
+        background: #1b2a22;
+        border-color: #365944;
+        color: #bbf7d0;
+      }
+      main {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 28px 24px 72px;
+      }
+      .wiki-section {
+        display: none;
+      }
+      .wiki-section.active {
+        display: block;
       }
       h2 {
         font-family: 'Cinzel', Georgia, serif;
@@ -110,61 +130,102 @@
         color: var(--gold);
         margin: 0 0 8px;
         border-bottom: 1.5px solid var(--border);
-        padding-bottom: 8px;
+        padding-bottom: 10px;
       }
       .section-lead {
         color: var(--muted);
         margin: 0 0 22px;
         font-size: 15px;
+        max-width: 920px;
       }
-      .grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
-        gap: 18px;
+      .jump-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 24px;
       }
-      .card {
+      .jump-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 14px;
+        border-radius: 999px;
         background: var(--panel);
         border: 1.5px solid var(--border);
-        border-radius: 14px;
-        padding: 18px;
+        color: var(--text);
+        text-decoration: none;
+        font-size: 13.5px;
+        font-weight: 600;
+        transition: border-color 0.15s, transform 0.12s;
+      }
+      .jump-pill:hover {
+        border-color: var(--gold);
+        transform: translateY(-1px);
+      }
+      .jump-pill img {
+        width: 24px;
+        height: 24px;
+        object-fit: contain;
+      }
+      .row-stack {
         display: flex;
         flex-direction: column;
-        gap: 12px;
+        gap: 28px;
+      }
+      .row-card {
+        background: var(--panel);
+        border: 1.5px solid var(--border);
+        border-radius: 16px;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+        scroll-margin-top: 86px;
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.25);
       }
       .card-head {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
-        gap: 14px;
+        gap: 18px;
+        padding-bottom: 16px;
+        border-bottom: 1px solid var(--border);
       }
       .card-head img {
-        width: 68px;
-        height: 68px;
+        width: 84px;
+        height: 84px;
         object-fit: contain;
-        background: #121720;
-        border: 1px solid var(--border);
-        border-radius: 10px;
-        padding: 4px;
+        background: #101520;
+        border: 1.5px solid var(--border);
+        border-radius: 12px;
+        padding: 6px;
+        flex-shrink: 0;
+      }
+      .card-head-body {
+        flex: 1;
+        min-width: 240px;
       }
       .card-head h3 {
         margin: 0;
         font-family: 'Cinzel', Georgia, serif;
-        font-size: 19px;
+        font-size: 22px;
         color: #fff8df;
       }
       .sub {
         color: var(--muted);
-        font-size: 13px;
-        margin-top: 2px;
+        font-size: 14.5px;
+        margin-top: 4px;
       }
       .badges {
         display: flex;
         flex-wrap: wrap;
-        gap: 6px;
+        gap: 7px;
+        margin-top: 10px;
       }
       .badge {
         font-size: 12px;
         font-weight: 700;
-        padding: 2px 8px;
+        padding: 3px 9px;
         border-radius: 6px;
         background: #253042;
         border: 1px solid #3c4d69;
@@ -177,43 +238,136 @@
       .badge.exp { background: #3a2614; border-color: #f59e0b; color: #fef3c7; }
       .badge.tag { background: #262336; border-color: #818cf8; color: #e0e7ff; }
       .badge.boss { background: #45141a; border-color: #ef4444; color: #fecaca; }
-      .skill-box {
+      .sub-block-title {
+        font-family: 'Cinzel', Georgia, serif;
+        font-size: 15px;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--gold);
+        margin: 0 0 10px;
+      }
+      .skills-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 12px;
+      }
+      .skill-card {
         background: var(--card);
-        border-left: 3.5px solid var(--gold-dim);
-        border-radius: 8px;
-        padding: 10px 12px;
+        border: 1px solid var(--border);
+        border-left: 4px solid var(--gold-dim);
+        border-radius: 10px;
+        padding: 12px 14px;
+        font-size: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .skill-card.ultimate {
+        border-left-color: #f59e0b;
+        background: linear-gradient(135deg, #272116 0%, #1d2433 100%);
+      }
+      .skill-card.branch {
+        border-left-color: #38bdf8;
+      }
+      .skill-top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .skill-name {
+        font-weight: 700;
+        color: #fff6d6;
+        font-size: 15px;
+      }
+      .unlock-pill {
+        font-size: 11.5px;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #273348;
+        border: 1px solid #485d80;
+        color: #cbd5e1;
+      }
+      .unlock-pill.lv3 {
+        background: #173447;
+        border-color: #38bdf8;
+        color: #bae6fd;
+      }
+      .unlock-pill.lv4 {
+        background: #2b1d45;
+        border-color: #a855f7;
+        color: #e9d5ff;
+      }
+      .unlock-pill.lv5 {
+        background: #3d2810;
+        border-color: #fbbf24;
+        color: #fde68a;
+      }
+      .skill-desc {
+        color: #d6e0ee;
         font-size: 13.5px;
       }
-      .skill-box strong {
-        color: var(--gold);
+      .branch-table-block {
+        margin-top: 14px;
+      }
+      .branch-table-title {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin: 0 0 8px;
+        font-size: 15px;
+        font-weight: 700;
+        color: #fff4cc;
+      }
+      .table-scroll {
+        width: 100%;
+        overflow-x: auto;
+        border-radius: 10px;
+        border: 1px solid #263144;
+        background: var(--card-soft);
       }
       table {
         width: 100%;
+        min-width: 760px;
         border-collapse: collapse;
-        font-size: 13px;
-        background: #131821;
-        border-radius: 8px;
-        overflow: hidden;
+        font-size: 13.5px;
       }
-      th, td {
-        padding: 6px 8px;
-        border-bottom: 1px solid #232d3d;
+      th,
+      td {
+        padding: 10px 12px;
+        border-bottom: 1px solid #222c3d;
         text-align: left;
+        vertical-align: top;
       }
       th {
         color: var(--gold);
-        background: #1b2230;
+        background: #1b2231;
         font-weight: 700;
+        white-space: nowrap;
+      }
+      td.col-tier {
+        font-weight: 700;
+        color: #fff3c4;
+        white-space: nowrap;
+      }
+      td.col-num {
+        white-space: nowrap;
       }
       tr:last-child td {
         border-bottom: none;
+      }
+      tbody tr:hover {
+        background: rgba(255, 224, 116, 0.04);
       }
       .changelog-entry {
         background: var(--panel);
         border: 1.5px solid var(--border);
         border-radius: 14px;
-        padding: 20px;
-        margin-bottom: 16px;
+        padding: 20px 24px;
+        margin-bottom: 18px;
       }
       .changelog-head {
         display: flex;
@@ -229,7 +383,7 @@
         color: var(--gold);
       }
       .changelog-entry ul {
-        margin: 8px 0 0;
+        margin: 10px 0 0;
         padding-left: 20px;
       }
       .changelog-entry li {
@@ -251,16 +405,20 @@
         flex-direction: column;
         gap: 8px;
       }
+      .monster-card .card-head {
+        padding-bottom: 8px;
+      }
       .monster-card .card-head img {
-        width: 56px;
-        height: 56px;
+        width: 60px;
+        height: 60px;
       }
       .stat-row {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px;
-        font-size: 12.5px;
+        gap: 10px;
+        font-size: 13px;
         color: var(--muted);
+        margin-top: 4px;
       }
       .stat-row span strong {
         color: var(--text);
@@ -279,19 +437,19 @@
       <div class="header-inner">
         <div class="brand">
           <h1>CASTLE RUSH WIKI</h1>
-          <span class="ver-pill" id="game-version">v2.0.0</span>
+          <span class="ver-pill" id="game-version">v3.0.0</span>
         </div>
-        <nav>
-          <a href="#towers">Towers &amp; Skills</a>
-          <a href="#heroes">Heroes</a>
-          <a href="#monsters">Monsters &amp; Rampage</a>
-          <a href="#changelog">Changelog</a>
-          <a href="./index.html">⚔ Back to Game</a>
+        <nav id="wiki-tabs">
+          <button class="tab-btn active" data-tab="towers" type="button">Towers</button>
+          <button class="tab-btn" data-tab="heroes" type="button">Heroes</button>
+          <button class="tab-btn" data-tab="monsters" type="button">Monsters</button>
+          <button class="tab-btn" data-tab="changelog" type="button">Changelog</button>
+          <a class="back-btn" href="./index.html">Back to Game</a>
         </nav>
       </div>
     </header>
     <main id="wiki-root"></main>
-    <footer>Castle Rush Tower Defense • Official Live Data Reference &amp; Versioned Changelog</footer>
+    <footer>Castle Rush Tower Defense — Official Live Data Reference &amp; Changelog</footer>
     <script type="module" src="/src/wiki.ts"></script>
   </body>
 </html>
