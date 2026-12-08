@@ -2,7 +2,15 @@ import type { DifficultyId, HeroId, MapId, MapRecord, PersistedProgress } from '
 
 const STORAGE_KEY = 'castle_rush_td_progress_v1';
 
-const ALL_MAP_IDS: MapId[] = ['highlands', 'frostpeak', 'caldera', 'shadowmire', 'citadel'];
+const ALL_MAP_IDS: MapId[] = [
+  'highlands',
+  'frostpeak',
+  'caldera',
+  'shadowmire',
+  'citadel',
+  'sunken_dunes',
+  'stormspire',
+];
 const ALL_HERO_IDS: HeroId[] = ['gerald', 'lyra', 'ninja'];
 
 function emptyMapRecords(): Record<MapId, MapRecord> {
@@ -12,6 +20,8 @@ function emptyMapRecords(): Record<MapId, MapRecord> {
     caldera: { bestScore: 0, bestWave: 0, bestStars: 0, bestRampageSeconds: 0, bestRampageKills: 0 },
     shadowmire: { bestScore: 0, bestWave: 0, bestStars: 0, bestRampageSeconds: 0, bestRampageKills: 0 },
     citadel: { bestScore: 0, bestWave: 0, bestStars: 0, bestRampageSeconds: 0, bestRampageKills: 0 },
+    sunken_dunes: { bestScore: 0, bestWave: 0, bestStars: 0, bestRampageSeconds: 0, bestRampageKills: 0 },
+    stormspire: { bestScore: 0, bestWave: 0, bestStars: 0, bestRampageSeconds: 0, bestRampageKills: 0 },
   };
 }
 

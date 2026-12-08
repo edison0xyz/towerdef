@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { GAME_HEIGHT, GAME_WIDTH, ROAD_WIDTH } from '../rules/config.ts';
-import { getMapDef, getMapLanes } from '../rules/maps.ts';
+import { getMapDef, getMapLanes, getMapWorldHeight, getMapWorldScale, getMapWorldWidth } from '../rules/maps.ts';
 import { closestPointOnAnyLane, samplePath, smoothCatmullRom, type RoadPath } from '../rules/path.ts';
 import type { BiomeType, MapId, Vec2 } from '../rules/types.ts';
 import { RENDER_DPR } from '../ui/typography.ts';
@@ -195,6 +195,66 @@ const BIOMES: Record<BiomeType, BiomePalette> = {
     sparkleHex: 0xf5d0fe,
     propTint: 0x86789c,
   },
+  desert: {
+    gradTop: '#c48d4e',
+    gradMid: '#ad743c',
+    gradBot: '#8b572b',
+    hillLight: 'rgba(244, 206, 134, 0.36)',
+    hillDark: 'rgba(84, 42, 18, 0.32)',
+    slopeRim: 'rgba(255, 224, 158, 0.34)',
+    slopeShadow: 'rgba(72, 34, 14, 0.38)',
+    tuftLight: 'rgba(232, 188, 118, 0.28)',
+    tuftDark: 'rgba(98, 54, 24, 0.24)',
+    roadLip: 'rgba(86, 44, 18, 0.62)',
+    roadInk: '#3d2412',
+    roadBorder: '#8c6137',
+    roadBody: '#d9b57c',
+    roadCenter: '#ebd09e',
+    rutColor: 'rgba(136, 92, 46, 0.3)',
+    edgeStones: ['#9c754b', '#b58d5e', '#7d5a36'],
+    innerStones: ['#c9a168', '#dfc08c', '#f0d7a8', '#b08853'],
+    grassStroke: '#6d5e26',
+    flowerA: '#ff9f43',
+    flowerB: '#fef08a',
+    streamBank: 'rgba(78, 52, 24, 0.78)',
+    streamEdge: '#5c4b2c',
+    streamDeep: '#0d6e7a',
+    streamMid: '#18a3ad',
+    streamGlow: 'rgba(103, 232, 249, 0.65)',
+    rippleHex: 0xa5f3fc,
+    sparkleHex: 0xecfeff,
+    propTint: 0xd4a977,
+  },
+  storm: {
+    gradTop: '#263847',
+    gradMid: '#1c2b38',
+    gradBot: '#131d27',
+    hillLight: 'rgba(74, 118, 148, 0.32)',
+    hillDark: 'rgba(8, 14, 22, 0.48)',
+    slopeRim: 'rgba(125, 211, 252, 0.26)',
+    slopeShadow: 'rgba(6, 12, 18, 0.52)',
+    tuftLight: 'rgba(90, 134, 166, 0.24)',
+    tuftDark: 'rgba(12, 22, 32, 0.36)',
+    roadLip: 'rgba(10, 18, 28, 0.78)',
+    roadInk: '#0d1520',
+    roadBorder: '#3b4e63',
+    roadBody: '#556c82',
+    roadCenter: '#6d879e',
+    rutColor: 'rgba(24, 38, 54, 0.38)',
+    edgeStones: ['#334659', '#455c73', '#243342'],
+    innerStones: ['#4d6378', '#617a91', '#7792ab', '#3e5266'],
+    grassStroke: '#38637a',
+    flowerA: '#38bdf8',
+    flowerB: '#fde047',
+    streamBank: 'rgba(12, 26, 40, 0.86)',
+    streamEdge: '#1b3b54',
+    streamDeep: '#0369a1',
+    streamMid: '#0ea5e9',
+    streamGlow: 'rgba(186, 230, 253, 0.72)',
+    rippleHex: 0x7dd3fc,
+    sparkleHex: 0xfef08a,
+    propTint: 0x7fa3bd,
+  },
 };
 
 export interface MapAnimatedLayers {
@@ -215,6 +275,9 @@ function buildPainterlyTerrainCanvas(scene: Phaser.Scene, mapId: MapId): Phaser.
   const mapDef = getMapDef(mapId);
   const lanes = getMapLanes(mapId);
   const pal = BIOMES[mapDef.biome];
+  const worldScale = getMapWorldScale(mapId);
+  const worldW = getMapWorldWidth(mapId);
+  const worldH = getMapWorldHeight(mapId);
   const texKey = `battlefield-terrain-${mapId}`;
 
   if (scene.textures.exists(texKey)) {
@@ -227,26 +290,26 @@ function buildPainterlyTerrainCanvas(scene: Phaser.Scene, mapId: MapId): Phaser.
   );
   if (!tex) throw new Error('Failed to create terrain canvas');
   const ctx = tex.getContext();
-  ctx.scale(RENDER_DPR, RENDER_DPR);
+  ctx.scale(RENDER_DPR * worldScale, RENDER_DPR * worldScale);
   const rand = seededRandom(mapDef.stageNumber * 31337 + 71);
 
   // 1. Biome gradient base
-  const bgGrad = ctx.createLinearGradient(0, 50, GAME_WIDTH, GAME_HEIGHT);
+  const bgGrad = ctx.createLinearGradient(0, 50 / worldScale, worldW, worldH);
   bgGrad.addColorStop(0, pal.gradTop);
   bgGrad.addColorStop(0.5, pal.gradMid);
   bgGrad.addColorStop(1, pal.gradBot);
   ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+  ctx.fillRect(0, 0, worldW, worldH);
 
   // 2. Organic sculpted terrain hills & subtle curved slope terraces!
   const hillCenters = [
-    { x: 210, y: 310, rx: 220, ry: 160, light: true },
-    { x: 460, y: 340, rx: 230, ry: 175, light: true },
-    { x: 720, y: 320, rx: 245, ry: 185, light: true },
-    { x: 980, y: 365, rx: 220, ry: 170, light: true },
-    { x: 640, y: 95, rx: 380, ry: 95, light: false },
-    { x: 165, y: 645, rx: 260, ry: 105, light: false },
-    { x: 960, y: 650, rx: 280, ry: 110, light: false },
+    { x: worldW * 0.16, y: worldH * 0.43, rx: worldW * 0.17, ry: worldH * 0.22, light: true },
+    { x: worldW * 0.36, y: worldH * 0.47, rx: worldW * 0.18, ry: worldH * 0.24, light: true },
+    { x: worldW * 0.56, y: worldH * 0.44, rx: worldW * 0.19, ry: worldH * 0.26, light: true },
+    { x: worldW * 0.77, y: worldH * 0.51, rx: worldW * 0.17, ry: worldH * 0.24, light: true },
+    { x: worldW * 0.5, y: worldH * 0.13, rx: worldW * 0.3, ry: worldH * 0.13, light: false },
+    { x: worldW * 0.13, y: worldH * 0.9, rx: worldW * 0.2, ry: worldH * 0.15, light: false },
+    { x: worldW * 0.75, y: worldH * 0.9, rx: worldW * 0.22, ry: worldH * 0.15, light: false },
   ];
   for (const h of hillCenters) {
     const r = Math.max(h.rx, h.ry);
@@ -275,10 +338,13 @@ function buildPainterlyTerrainCanvas(scene: Phaser.Scene, mapId: MapId): Phaser.
     ctx.stroke();
   }
 
-  // Painterly organic brushstrokes across the ground
-  for (let i = 0; i < 620; i++) {
-    const gx = rand() * GAME_WIDTH;
-    const gy = 56 + rand() * (GAME_HEIGHT - 56);
+  // Painterly organic brushstrokes across the ground (scaled by map area)
+  const areaMult = (worldW * worldH) / (GAME_WIDTH * GAME_HEIGHT);
+  const strokeCount = Math.round(620 * Math.min(2.2, areaMult));
+  const topSafe = 56 / worldScale;
+  for (let i = 0; i < strokeCount; i++) {
+    const gx = rand() * worldW;
+    const gy = topSafe + rand() * (worldH - topSafe);
     ctx.fillStyle = rand() > 0.45 ? pal.tuftLight : pal.tuftDark;
     ctx.beginPath();
     ctx.ellipse(gx, gy, 9 + rand() * 15, 3 + rand() * 5, (rand() - 0.5) * 0.7, 0, Math.PI * 2);
@@ -338,23 +404,36 @@ function buildPainterlyTerrainCanvas(scene: Phaser.Scene, mapId: MapId): Phaser.
     drawRoadDetails(ctx, lane, pal, rand);
   }
 
-  // Subtle biome surface details (grass tufts / snowdrifts / warm volcanic cracks)
-  for (let i = 0; i < 140; i++) {
-    const x = 36 + rand() * (GAME_WIDTH - 72);
-    const y = 74 + rand() * (GAME_HEIGHT - 102);
-    if (x < 295 && y > 585) continue;
+  // Subtle biome surface details (grass tufts / snowdrifts / desert ripples / storm rune cracks)
+  const detailCount = Math.round(140 * Math.min(2.2, areaMult));
+  for (let i = 0; i < detailCount; i++) {
+    const x = 36 + rand() * (worldW - 72);
+    const y = topSafe + 18 + rand() * (worldH - topSafe - 48);
+    if (x * worldScale < 295 && y * worldScale > 585) continue;
     if (closestPointOnAnyLane(lanes, x, y).distToPoint < ROAD_WIDTH * 0.5 + 10) continue;
 
-    if (mapDef.biome === 'volcanic' || mapDef.biome === 'abyss') {
+    if (mapDef.biome === 'volcanic' || mapDef.biome === 'abyss' || mapDef.biome === 'storm') {
       if (rand() < 0.35) {
         ctx.strokeStyle =
-          mapDef.biome === 'abyss' ? 'rgba(192, 132, 252, 0.38)' : 'rgba(255, 112, 36, 0.35)';
+          mapDef.biome === 'abyss'
+            ? 'rgba(192, 132, 252, 0.38)'
+            : mapDef.biome === 'storm'
+              ? 'rgba(125, 211, 252, 0.36)'
+              : 'rgba(255, 112, 36, 0.35)';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.moveTo(x, y);
         ctx.lineTo(x + (rand() - 0.5) * 14, y + (rand() - 0.5) * 8);
         ctx.stroke();
       }
+    } else if (mapDef.biome === 'desert') {
+      // Wind-swept sand ripple ridges & hardy desert scrub
+      ctx.strokeStyle = 'rgba(244, 210, 148, 0.34)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x - 10, y);
+      ctx.quadraticCurveTo(x, y - 3, x + 10, y + 1);
+      ctx.stroke();
     } else {
       ctx.strokeStyle = pal.grassStroke;
       ctx.lineWidth = 1.5;
@@ -377,23 +456,26 @@ function buildPainterlyTerrainCanvas(scene: Phaser.Scene, mapId: MapId): Phaser.
 
   // Atmospheric vignette
   const vig = ctx.createRadialGradient(
-    GAME_WIDTH / 2,
-    GAME_HEIGHT / 2,
-    GAME_WIDTH * 0.36,
-    GAME_WIDTH / 2,
-    GAME_HEIGHT / 2,
-    GAME_WIDTH * 0.65,
+    worldW / 2,
+    worldH / 2,
+    worldW * 0.36,
+    worldW / 2,
+    worldH / 2,
+    worldW * 0.65,
   );
   vig.addColorStop(0, 'rgba(0,0,0,0)');
-  vig.addColorStop(1, mapDef.biome === 'volcanic' ? 'rgba(10, 5, 5, 0.42)' : 'rgba(14, 24, 16, 0.26)');
+  vig.addColorStop(
+    1,
+    mapDef.biome === 'volcanic' || mapDef.biome === 'storm' ? 'rgba(10, 8, 12, 0.42)' : 'rgba(14, 24, 16, 0.26)',
+  );
   ctx.fillStyle = vig;
-  ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+  ctx.fillRect(0, 0, worldW, worldH);
 
   tex.refresh();
   return scene.add
     .image(0, 0, texKey)
     .setOrigin(0, 0)
-    .setDisplaySize(GAME_WIDTH, GAME_HEIGHT)
+    .setDisplaySize(worldW, worldH)
     .setDepth(0);
 }
 
@@ -531,8 +613,9 @@ export function drawBattlefieldMap(scene: Phaser.Scene, mapId: MapId): MapAnimat
   const propShadowGraphics = scene.add.graphics().setDepth(3);
   const propSprites: Phaser.GameObjects.Image[] = [];
 
+  const worldScale = getMapWorldScale(mapId);
   for (const p of mapDef.natureProps) {
-    if (p.x < 305 && p.y > 580) continue;
+    if (p.x * worldScale < 305 && p.y * worldScale > 580) continue;
     if (closestPointOnAnyLane(lanes, p.x, p.y).distToPoint < ROAD_WIDTH * 0.5 + 10) continue;
 
     propShadowGraphics.fillStyle(0x162216, 0.42);
@@ -545,15 +628,15 @@ export function drawBattlefieldMap(scene: Phaser.Scene, mapId: MapId): MapAnimat
       .setOrigin(0.5, 0.92)
       .setScale(p.scale)
       .setFlipX(Boolean(p.flip))
-      .setDepth(10 + p.y * 0.01);
+      .setDepth(10 + p.y * 0.0075);
     if (pal.propTint !== null) {
       spr.setTint(pal.propTint);
     }
     propSprites.push(spr);
   }
 
-  const caveAccents = scene.add.graphics().setDepth(16);
-  const castleOverlay = scene.add.graphics().setDepth(19);
+  const caveAccents = scene.add.graphics().setDepth(18.8);
+  const castleOverlay = scene.add.graphics().setDepth(19.2);
 
   return { mapId, biome: mapDef.biome, terrainImage, propSprites, streamRipples, caveAccents, castleOverlay };
 }

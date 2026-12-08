@@ -16,19 +16,20 @@ export const TEXT_RESOLUTION = Math.max(2, Math.ceil(RENDER_DPR));
 export const FONT_DISPLAY = '"Cinzel", Georgia, "Times New Roman", serif';
 export const FONT_UI = '"Fredoka", "Trebuchet MS", system-ui, sans-serif';
 
-export function getCameraBaseScroll(): { x: number; y: number } {
-  // With viewport (GAME_WIDTH * DPR, GAME_HEIGHT * DPR) and zoom = DPR,
-  // centering world (GAME_WIDTH/2, GAME_HEIGHT/2) maps world (0..1280, 0..720) 1:1 to screen!
+export function getCameraBaseScroll(worldScale = 1): { x: number; y: number } {
+  // With viewport (GAME_WIDTH * DPR, GAME_HEIGHT * DPR) and zoom = DPR * worldScale,
+  // mapping world (0..GAME_WIDTH/worldScale, 0..GAME_HEIGHT/worldScale) cleanly fills the entire viewport!
+  const zoom = RENDER_DPR * worldScale;
   return {
-    x: (GAME_WIDTH * (1 - RENDER_DPR)) / 2,
-    y: (GAME_HEIGHT * (1 - RENDER_DPR)) / 2,
+    x: (GAME_WIDTH * RENDER_DPR * (1 / zoom - 1)) / 2,
+    y: (GAME_HEIGHT * RENDER_DPR * (1 / zoom - 1)) / 2,
   };
 }
 
-export function setupRetinaCamera(scene: Phaser.Scene): void {
+export function setupRetinaCamera(scene: Phaser.Scene, worldScale = 1): void {
   const cam = scene.cameras.main;
-  const base = getCameraBaseScroll();
-  cam.setZoom(RENDER_DPR);
+  const base = getCameraBaseScroll(worldScale);
+  cam.setZoom(RENDER_DPR * worldScale);
   cam.setScroll(base.x, base.y);
 }
 
