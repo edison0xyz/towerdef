@@ -16,7 +16,7 @@ import type {
   WaveDefinition,
 } from './types.ts';
 
-export const GAME_VERSION = '2.1.0';
+export const GAME_VERSION = '2.2.0';
 export const GAME_WIDTH = 1280;
 export const GAME_HEIGHT = 720;
 export const SELL_REFUND_RATE = 0.7;
@@ -31,11 +31,23 @@ export interface ChangelogEntry {
   version: string;
   date: string;
   title: string;
-  tags: ('BALANCE' | 'HEROES' | 'MONSTERS' | 'MODE' | 'UI' | 'VFX')[];
+  tags: ('BALANCE' | 'HEROES' | 'MONSTERS' | 'MODE' | 'UI' | 'VFX' | 'MAPS')[];
   changes: string[];
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '2.2.0',
+    date: '2026-12-08',
+    title: 'Grand-Scale Complex Maps: Sunscorch Labyrinth & Stormspire Sanctum',
+    tags: ['MAPS', 'BALANCE', 'UI'],
+    changes: [
+      'Added Grand-Scale zoomed-out battlefield camera support so expansive maps render units, towers, and roads smaller to fit dramatically longer, multi-switchback labyrinths while keeping HUD controls crisp.',
+      'Added Stage 6 — Sunscorch Labyrinth (Desert Canyon biome): 3-cave dual-crossroads braided desert maze with 24 build plots, ~2× longer winding routes, tougher enemies, and 10 custom waves culminating in Twin Magma Golems & an Elder Dragon.',
+      'Added Stage 7 — Stormspire Sanctum (Storm Highlands biome): massive 4-cave triple-nexus spiral fortress with 28 build plots, sprawling long lanes, heavily fortified high-HP armies, and 10 epic siege waves culminating in an Abyssal Void Dragon + Elder Dragon cataclysm.',
+      'Updated the Campaign & Stage Select modals across the Title screen and in-game HUD to showcase all 7 stages with GRAND map badges.',
+    ],
+  },
   {
     version: '2.1.0',
     date: '2026-12-08',
@@ -1903,6 +1915,254 @@ export const WAVES_BY_MAP: Record<MapId, WaveDefinition[]> = {
         { type: 'necromancer', count: 6, spacing: 0.95, delayBefore: 0.4 },
       ],
       clearBonus: 260,
+    },
+  ],
+  sunken_dunes: [
+    {
+      index: 1,
+      title: 'Sandstorm Skirmishers',
+      preview: '16× Venom Spider, 12× Goblin Raider, 6× Orc across 3 desert caves',
+      groups: [
+        { type: 'spider', count: 16, spacing: 0.52 },
+        { type: 'goblin', count: 12, spacing: 0.62, delayBefore: 0.8 },
+        { type: 'orc', count: 6, spacing: 0.9, delayBefore: 0.7 },
+      ],
+      clearBonus: 95,
+    },
+    {
+      index: 2,
+      title: 'Dune Raiders',
+      preview: '12× Orc Brute, 14× Venom Spider, 4× Orc Shaman',
+      groups: [
+        { type: 'orc', count: 12, spacing: 0.8 },
+        { type: 'spider', count: 14, spacing: 0.48, delayBefore: 0.6 },
+        { type: 'shaman', count: 4, spacing: 1.25, delayBefore: 0.5 },
+      ],
+      clearBonus: 115,
+    },
+    {
+      index: 3,
+      title: 'Mirage Wing Assault',
+      preview: '10× Orc Brute, 8× Bat Rider, 6× Cinder Drake (Fire Res), 5× Gargoyle',
+      groups: [
+        { type: 'orc', count: 10, spacing: 0.78 },
+        { type: 'bat', count: 8, spacing: 0.78, delayBefore: 0.6 },
+        { type: 'cinderdrake', count: 6, spacing: 0.96, delayBefore: 0.6 },
+        { type: 'gargoyle', count: 5, spacing: 1.05, delayBefore: 0.6 },
+      ],
+      clearBonus: 135,
+    },
+    {
+      index: 4,
+      title: 'Sun-Forged Phalanx',
+      preview: '12× Armored Knight, 8× Minotaur Warlord, 5× Orc Shaman',
+      groups: [
+        { type: 'knight', count: 12, spacing: 0.82 },
+        { type: 'minotaur', count: 8, spacing: 1.1, delayBefore: 0.7 },
+        { type: 'shaman', count: 5, spacing: 1.15, delayBefore: 0.5 },
+      ],
+      clearBonus: 155,
+    },
+    {
+      index: 5,
+      title: 'Canyon Ambush',
+      preview: '10× Berserker, 5× Runic Spellbreaker, 5× Shadow Archer, 3× Necromancer',
+      groups: [
+        { type: 'berserker', count: 10, spacing: 0.65 },
+        { type: 'spellbreaker', count: 5, spacing: 1.15, delayBefore: 0.7 },
+        { type: 'shadowarcher', count: 5, spacing: 0.85, delayBefore: 0.6 },
+        { type: 'necromancer', count: 3, spacing: 1.3, delayBefore: 0.5 },
+      ],
+      clearBonus: 175,
+    },
+    {
+      index: 6,
+      title: 'Desert Wyrm Flight',
+      preview: '3× Crimson Dragon (Air!), 6× Bone Juggernaut, 6× Death Knight',
+      groups: [
+        { type: 'dragon', count: 3, spacing: 2.3 },
+        { type: 'juggernaut', count: 6, spacing: 1.4, laneIndex: 0, delayBefore: 0.6 },
+        { type: 'deathknight', count: 6, spacing: 1.2, laneIndex: 1, delayBefore: 0.6 },
+        { type: 'minotaur', count: 6, spacing: 1.2, laneIndex: 2, delayBefore: 0.6 },
+      ],
+      clearBonus: 195,
+    },
+    {
+      index: 7,
+      title: 'Obsidian Caravan',
+      preview: '7× Cinder Drake, 6× Death Knight, 6× Spellbreaker, 4× Necromancer',
+      groups: [
+        { type: 'cinderdrake', count: 7, spacing: 0.78 },
+        { type: 'deathknight', count: 6, spacing: 1.05, delayBefore: 0.6 },
+        { type: 'spellbreaker', count: 6, spacing: 0.95, delayBefore: 0.5 },
+        { type: 'necromancer', count: 4, spacing: 1.05, delayBefore: 0.4 },
+      ],
+      clearBonus: 240,
+    },
+    {
+      index: 8,
+      title: 'Scorched Cataclysm',
+      preview: '3× Crimson Dragon, 5× Bone Juggernaut, 7× Gargoyle, 4× Necromancer',
+      groups: [
+        { type: 'dragon', count: 3, spacing: 2.15 },
+        { type: 'juggernaut', count: 5, spacing: 1.35, delayBefore: 0.6 },
+        { type: 'gargoyle', count: 7, spacing: 0.72, delayBefore: 0.5 },
+        { type: 'necromancer', count: 4, spacing: 1.0, delayBefore: 0.4 },
+      ],
+      clearBonus: 270,
+    },
+    {
+      index: 9,
+      title: 'Sands of Ruin',
+      preview: '5× Crimson Dragon, 7× Death Knight, 7× Minotaur, 7× Spellbreaker, 8× Shadow Archer',
+      groups: [
+        { type: 'shadowarcher', count: 8, spacing: 0.52 },
+        { type: 'dragon', count: 5, spacing: 1.85, delayBefore: 0.6 },
+        { type: 'deathknight', count: 7, spacing: 0.98, delayBefore: 0.5 },
+        { type: 'minotaur', count: 7, spacing: 0.98, delayBefore: 0.5 },
+        { type: 'spellbreaker', count: 7, spacing: 0.9, delayBefore: 0.4 },
+      ],
+      clearBonus: 300,
+    },
+    {
+      index: 10,
+      title: 'Wrath of the Sunscorch Titans',
+      preview: 'BOSSES: 2× Magma Golem + Crimson Elder Dragon + 6× Juggernaut & 7× Death Knight',
+      groups: [
+        { type: 'golem', count: 1, spacing: 2.0, laneIndex: 0 },
+        { type: 'elderdragon', count: 1, spacing: 2.0, laneIndex: 1, delayBefore: 1.2 },
+        { type: 'golem', count: 1, spacing: 2.0, laneIndex: 2, delayBefore: 1.4 },
+        { type: 'juggernaut', count: 6, spacing: 1.25, delayBefore: 0.7 },
+        { type: 'deathknight', count: 7, spacing: 0.98, delayBefore: 0.5 },
+        { type: 'necromancer', count: 5, spacing: 1.0, delayBefore: 0.4 },
+      ],
+      clearBonus: 360,
+    },
+  ],
+  stormspire: [
+    {
+      index: 1,
+      title: 'Four-Gate Tempest',
+      preview: '16× Venom Spider, 12× Goblin Raider, 8× Orc across ALL 4 CAVES!',
+      groups: [
+        { type: 'spider', count: 16, spacing: 0.52 },
+        { type: 'goblin', count: 12, spacing: 0.62, delayBefore: 0.8 },
+        { type: 'orc', count: 8, spacing: 0.9, delayBefore: 0.8 },
+      ],
+      clearBonus: 68,
+    },
+    {
+      index: 2,
+      title: 'Thunderhead Vanguard',
+      preview: '12× Orc, 12× Shadow Archer, 10× Berserker, 4× Necromancer (4 Lanes)',
+      groups: [
+        { type: 'orc', count: 12, spacing: 0.76 },
+        { type: 'shadowarcher', count: 12, spacing: 0.68, delayBefore: 0.7 },
+        { type: 'berserker', count: 10, spacing: 0.62, delayBefore: 0.6 },
+        { type: 'necromancer', count: 4, spacing: 1.2, delayBefore: 0.5 },
+      ],
+      clearBonus: 84,
+    },
+    {
+      index: 3,
+      title: 'Gale-Wing Swarm',
+      preview: '12× Dread Gargoyle, 10× Cinder Drake, 12× Bat Rider, 8× Minotaur',
+      groups: [
+        { type: 'bat', count: 12, spacing: 0.64 },
+        { type: 'gargoyle', count: 12, spacing: 0.72, delayBefore: 0.6 },
+        { type: 'cinderdrake', count: 10, spacing: 0.78, delayBefore: 0.6 },
+        { type: 'minotaur', count: 8, spacing: 1.15, delayBefore: 0.6 },
+      ],
+      clearBonus: 102,
+    },
+    {
+      index: 4,
+      title: 'Sanctum Breakers',
+      preview: '10× Runic Spellbreaker, 8× Death Knight, 8× Bone Juggernaut (4 Lanes)',
+      groups: [
+        { type: 'spellbreaker', count: 10, spacing: 0.88 },
+        { type: 'deathknight', count: 8, spacing: 1.05, delayBefore: 0.7 },
+        { type: 'juggernaut', count: 8, spacing: 1.25, delayBefore: 0.7 },
+      ],
+      clearBonus: 122,
+    },
+    {
+      index: 5,
+      title: 'Lightning Siege',
+      preview: '4× Crimson Dragon, 10× Minotaur, 16× Berserker, 6× Necromancer',
+      groups: [
+        { type: 'berserker', count: 16, spacing: 0.44 },
+        { type: 'dragon', count: 4, spacing: 2.1, delayBefore: 0.8 },
+        { type: 'minotaur', count: 10, spacing: 0.95, delayBefore: 0.6 },
+        { type: 'necromancer', count: 6, spacing: 1.0, delayBefore: 0.5 },
+      ],
+      clearBonus: 142,
+    },
+    {
+      index: 6,
+      title: 'Tempest Dreadknights',
+      preview: '10× Death Knight, 8× Bone Juggernaut, 12× Spellbreaker, 12× Cinder Drake',
+      groups: [
+        { type: 'deathknight', count: 10, spacing: 0.92, laneIndex: 0 },
+        { type: 'juggernaut', count: 8, spacing: 1.15, laneIndex: 1, delayBefore: 0.5 },
+        { type: 'spellbreaker', count: 12, spacing: 0.76, laneIndex: 2, delayBefore: 0.5 },
+        { type: 'cinderdrake', count: 12, spacing: 0.68, laneIndex: 3, delayBefore: 0.5 },
+      ],
+      clearBonus: 164,
+    },
+    {
+      index: 7,
+      title: 'Skyfire Convergence',
+      preview: '6× Crimson Dragon, 14× Gargoyle, 12× Shadow Archer, 10× Death Knight',
+      groups: [
+        { type: 'dragon', count: 6, spacing: 1.75 },
+        { type: 'gargoyle', count: 14, spacing: 0.54, delayBefore: 0.6 },
+        { type: 'shadowarcher', count: 12, spacing: 0.52, delayBefore: 0.5 },
+        { type: 'deathknight', count: 10, spacing: 0.88, delayBefore: 0.5 },
+        { type: 'necromancer', count: 6, spacing: 0.92, delayBefore: 0.4 },
+      ],
+      clearBonus: 186,
+    },
+    {
+      index: 8,
+      title: 'Sanctum Reckoning',
+      preview: 'BOSS: Magma Golem + 6× Crimson Dragon, 10× Bone Juggernaut, 12× Spellbreaker',
+      groups: [
+        { type: 'golem', count: 1, spacing: 2.0, laneIndex: 1 },
+        { type: 'dragon', count: 6, spacing: 1.7, delayBefore: 0.7 },
+        { type: 'juggernaut', count: 10, spacing: 1.05, delayBefore: 0.6 },
+        { type: 'spellbreaker', count: 12, spacing: 0.74, delayBefore: 0.5 },
+        { type: 'necromancer', count: 6, spacing: 0.9, delayBefore: 0.4 },
+      ],
+      clearBonus: 215,
+    },
+    {
+      index: 9,
+      title: "Stormlord's Armada",
+      preview: 'BOSS: Crimson Elder Dragon + 7× Crimson Dragon, 12× Death Knight, 12× Minotaur',
+      groups: [
+        { type: 'elderdragon', count: 1, spacing: 2.0, laneIndex: 2 },
+        { type: 'dragon', count: 7, spacing: 1.55, delayBefore: 0.7 },
+        { type: 'deathknight', count: 12, spacing: 0.84, delayBefore: 0.5 },
+        { type: 'minotaur', count: 12, spacing: 0.84, delayBefore: 0.5 },
+        { type: 'shadowarcher', count: 14, spacing: 0.44, delayBefore: 0.4 },
+      ],
+      clearBonus: 250,
+    },
+    {
+      index: 10,
+      title: 'Apocalypse of the Stormspire',
+      preview: 'APEX CATACLYSM: Abyssal Void Dragon + Crimson Elder Dragon + 6× Crimson Dragon, 10× Juggernaut, 12× Death Knight',
+      groups: [
+        { type: 'voiddragon', count: 1, spacing: 2.0, laneIndex: 0 },
+        { type: 'elderdragon', count: 1, spacing: 2.0, laneIndex: 3, delayBefore: 1.2 },
+        { type: 'dragon', count: 6, spacing: 1.75, delayBefore: 0.8 },
+        { type: 'juggernaut', count: 10, spacing: 1.0, delayBefore: 0.6 },
+        { type: 'deathknight', count: 12, spacing: 0.84, delayBefore: 0.5 },
+        { type: 'spellbreaker', count: 12, spacing: 0.76, delayBefore: 0.4 },
+        { type: 'necromancer', count: 8, spacing: 0.86, delayBefore: 0.4 },
+      ],
+      clearBonus: 400,
     },
   ],
 };

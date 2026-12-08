@@ -702,8 +702,8 @@ export class TitleScene extends Phaser.Scene {
     bg.fillStyle(0x080a0f, 0.8);
     bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT);
 
-    const modalW = 840;
-    const modalH = 540;
+    const modalW = 930;
+    const modalH = 556;
     bg.fillStyle(0x161b23, 0.98);
     bg.fillRoundedRect(-modalW / 2, -modalH / 2, modalW, modalH, 16);
     bg.lineStyle(3, 0xd4a64a, 1);
@@ -711,7 +711,7 @@ export class TitleScene extends Phaser.Scene {
 
     const blocker = this.add.zone(0, 0, GAME_WIDTH, GAME_HEIGHT).setInteractive();
     const title = this.add
-      .text(0, -232, 'CASTLE RUSH — CAMPAIGN & DIFFICULTY', {
+      .text(0, -240, 'CASTLE RUSH — CAMPAIGN & DIFFICULTY', {
         fontFamily: FONT_DISPLAY,
         fontSize: '22px',
         fontStyle: '800',
@@ -728,30 +728,33 @@ export class TitleScene extends Phaser.Scene {
       caldera: 0x7d3526,
       shadowmire: 0x264c3c,
       citadel: 0x482463,
+      sunken_dunes: 0xa86f34,
+      stormspire: 0x1e405c,
     };
 
     MAP_ORDER.forEach((id, idx) => {
       const m = MAPS[id];
       const rec = saved.mapRecords[id];
-      const inTop = idx < 3;
-      const cx = inTop ? (idx - 1) * 258 : idx === 3 ? -140 : 140;
-      const cy = inTop ? -126 : 16;
-      const w = 240;
-      const h = 128;
+      const inTop = idx < 4;
+      const cx = inTop ? (idx - 1.5) * 222 : (idx - 5) * 246;
+      const cy = inTop ? -134 : 10;
+      const w = inTop ? 208 : 230;
+      const h = 126;
       const isSel = this.selectedMap === id;
+      const isGrand = (m.worldScale ?? 1) < 0.9;
 
       const cardG = this.add.graphics();
       cardG.fillStyle(isSel ? 0x2a3444 : 0x1e242e, 1);
       cardG.fillRoundedRect(cx - w / 2, cy - h / 2, w, h, 10);
       cardG.fillStyle(swatches[id], 0.92);
       cardG.fillRoundedRect(cx - w / 2 + 8, cy - h / 2 + 8, w - 16, 32, 6);
-      cardG.lineStyle(isSel ? 3 : 1.5, isSel ? 0xffe478 : 0x4f5a68, 1);
+      cardG.lineStyle(isSel ? 3 : 1.5, isSel ? 0xffe478 : isGrand ? 0x38bdf8 : 0x4f5a68, 1);
       cardG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 10);
 
       const st = this.add
-        .text(cx, cy - 40, `STAGE ${m.stageNumber} • ${getMapWaves(id).length}W`, {
+        .text(cx, cy - 39, `S${m.stageNumber} • ${getMapWaves(id).length}W${isGrand ? ' • GRAND' : ''}`, {
           fontFamily: FONT_DISPLAY,
-          fontSize: '12px',
+          fontSize: '11px',
           fontStyle: '800',
           color: '#ffffff',
           resolution: TEXT_RESOLUTION,
@@ -761,16 +764,25 @@ export class TitleScene extends Phaser.Scene {
       const nm = this.add
         .text(cx, cy - 6, m.name, {
           fontFamily: FONT_DISPLAY,
-          fontSize: '14px',
+          fontSize: '13px',
           fontStyle: '700',
           color: '#f7f1e1',
           resolution: TEXT_RESOLUTION,
         })
         .setOrigin(0.5);
 
+      const sub = this.add
+        .text(cx, cy + 14, isGrand ? `${m.caves.length} Caves • ${Math.round(m.enemyHpMult * 100)}% HP` : `${m.caves.length} Lane${m.caves.length > 1 ? 's' : ''}`, {
+          fontFamily: FONT_UI,
+          fontSize: '10px',
+          color: isGrand ? '#7dd3fc' : '#94a3b8',
+          resolution: TEXT_RESOLUTION,
+        })
+        .setOrigin(0.5);
+
       const stars = rec.bestStars > 0 ? '★'.repeat(rec.bestStars) + '☆'.repeat(3 - rec.bestStars) : '☆☆☆';
       const rc = this.add
-        .text(cx, cy + 32, `${stars}  ${rec.bestScore > 0 ? `${rec.bestScore} pts` : 'Ready'}`, {
+        .text(cx, cy + 38, `${stars}  ${rec.bestScore > 0 ? `${rec.bestScore} pts` : 'Ready'}`, {
           fontFamily: FONT_UI,
           fontSize: '12px',
           fontStyle: 'bold',
@@ -789,7 +801,7 @@ export class TitleScene extends Phaser.Scene {
         this.openStageModal(labelToSync);
       });
 
-      this.stageModal.add([cardG, st, nm, rc, z]);
+      this.stageModal.add([cardG, st, nm, sub, rc, z]);
     });
 
     DIFFICULTY_ORDER.forEach((dId, idx) => {

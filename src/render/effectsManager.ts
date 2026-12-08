@@ -319,10 +319,12 @@ export class EffectsManager {
   // Trauma-based camera shake (decays in real time, smooth summed sines)
   private trauma = 0;
   private shakeTime = 0;
+  private worldScale = 1;
   private towerPopTimers = new Map<number, number>();
 
-  constructor(scene: Phaser.Scene) {
+  constructor(scene: Phaser.Scene, worldScale = 1) {
     this.scene = scene;
+    this.worldScale = worldScale;
     ensureVfxTextures(scene);
     this.scorchGraphics = scene.add.graphics().setDepth(4);
     this.fxGraphics = scene.add.graphics().setDepth(35);
@@ -2237,11 +2239,11 @@ export class EffectsManager {
     }
 
     const cam = this.scene.cameras.main;
-    const base = getCameraBaseScroll();
+    const base = getCameraBaseScroll(this.worldScale);
     if (this.trauma > 0) {
       this.trauma = Math.max(0, this.trauma - 2.6 * realDt);
       this.shakeTime += realDt * 34;
-      const shake = this.trauma * this.trauma;
+      const shake = (this.trauma * this.trauma) / this.worldScale;
       const ox = 5.5 * shake * Math.sin(this.shakeTime * 1.7);
       const oy = 4.0 * shake * Math.sin(this.shakeTime * 2.3);
       cam.setScroll(base.x + ox, base.y + oy);

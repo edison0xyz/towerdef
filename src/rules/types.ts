@@ -58,8 +58,8 @@ export type DamageType = 'physical' | 'magic' | 'explosive' | 'frost' | 'fire';
 export type TargetingMode = 'first' | 'strongest' | 'closest';
 export type SpellType = 'reinforcements' | 'meteor';
 export type GameStatus = 'playing' | 'victory' | 'defeat';
-export type MapId = 'highlands' | 'frostpeak' | 'caldera' | 'shadowmire' | 'citadel';
-export type BiomeType = 'meadow' | 'snow' | 'volcanic' | 'swamp' | 'abyss';
+export type MapId = 'highlands' | 'frostpeak' | 'caldera' | 'shadowmire' | 'citadel' | 'sunken_dunes' | 'stormspire';
+export type BiomeType = 'meadow' | 'snow' | 'volcanic' | 'swamp' | 'abyss' | 'desert' | 'storm';
 export type DifficultyId = 'normal' | 'veteran' | 'heroic';
 
 export interface DifficultyConfig {
@@ -210,6 +210,7 @@ export interface MapDefinition {
   biome: BiomeType;
   startingGold: number;
   enemyHpMult: number; // balances enemy durability relative to lane length
+  worldScale?: number; // optional camera zoom (< 1 = grand-scale zoomed-out battlefield with longer paths)
   controlLanes: Vec2[][]; // control points smoothed via Catmull-Rom spline
   plots: PlotConfig[];
   heroSpawn: Vec2;

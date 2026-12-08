@@ -144,7 +144,7 @@ export class SpriteManager {
         .image(c.x, c.y, 'landmark-cave')
         .setOrigin(0.5, 0.88)
         .setScale(0.62)
-        .setDepth(10 + (c.y - 36) * 0.01);
+        .setDepth(10 + (c.y - 36) * 0.0075);
       if (mapDef.biome === 'snow') cave.setTint(0xdbefff);
       else if (mapDef.biome === 'volcanic') cave.setTint(0xb89c94);
       else if (mapDef.biome === 'swamp') cave.setTint(0x8fae99);
@@ -156,7 +156,7 @@ export class SpriteManager {
       .image(mapDef.castlePos.x, mapDef.castlePos.y, 'landmark-castle')
       .setOrigin(0.5, 0.88)
       .setScale(0.72)
-      .setDepth(10 + (mapDef.castlePos.y - 50) * 0.01);
+      .setDepth(10 + (mapDef.castlePos.y - 50) * 0.0075);
 
     this.heroSprite = scene.add.image(0, 0, 'ally-hero').setOrigin(0.5, 0.92).setScale(0.52);
     this.shadowPartnerSprite = scene.add
@@ -362,7 +362,7 @@ export class SpriteManager {
     const recoilSq = tower.type === 'artillery' ? tower.fireAnim * 0.11 : tower.fireAnim * 0.04;
     spr.setPosition(tower.x, tower.y + 12);
     spr.setScale(baseScale * popScale * (1 + recoilSq), baseScale * popScale * (1 - recoilSq));
-    spr.setDepth(10 + tower.y * 0.01);
+    spr.setDepth(10 + tower.y * 0.0075);
 
     const gg = this.groundFxGraphics;
     gg.fillStyle(0x1b3016, 0.52);
@@ -684,7 +684,7 @@ export class SpriteManager {
     spr.setScale(soldierScale);
     spr.setFlipX(s.facing < 0);
     spr.setRotation(tilt);
-    spr.setDepth(10 + s.y * 0.01);
+    spr.setDepth(10 + s.y * 0.0075);
 
     if (s.hurtFlash > 0) {
       spr.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
@@ -806,7 +806,7 @@ export class SpriteManager {
     this.heroSprite.setScale(scale);
     this.heroSprite.setFlipX(h.facing < 0);
     this.heroSprite.setRotation(extraRot + (moving && h.attackAnim <= 0 && h.cleaveAnim <= 0 ? Math.sin(h.walkPhase) * 0.05 : 0));
-    this.heroSprite.setDepth(10 + h.y * 0.01);
+    this.heroSprite.setDepth(10 + h.y * 0.0075);
 
     if (h.hurtFlash > 0) {
       this.heroSprite.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
@@ -827,7 +827,7 @@ export class SpriteManager {
       this.shadowPartnerSprite.setScale(scale * 0.96);
       this.shadowPartnerSprite.setFlipX(h.facing < 0);
       this.shadowPartnerSprite.setRotation(h.shadowAttackAnim > 0 ? h.facing * 0.14 : 0);
-      this.shadowPartnerSprite.setDepth(9.95 + h.shadowY * 0.01);
+      this.shadowPartnerSprite.setDepth(9.95 + h.shadowY * 0.0075);
       this.shadowPartnerSprite.setTint(0x8b5cf6).setTintMode(Phaser.TintModes.MULTIPLY);
       this.shadowPartnerSprite.setAlpha(0.58 + (h.shadowAttackAnim > 0 ? 0.22 : Math.sin(timeSec * 5) * 0.08));
       this.groundFxGraphics.fillStyle(0x6d28d9, 0.28);
@@ -994,7 +994,7 @@ export class SpriteManager {
     spr.setFlipX(e.facing < 0);
     spr.setRotation(wobble + attackTilt + stunTilt);
     // Flying units draw cleanly above ground towers & units
-    spr.setDepth(e.flying ? 22 + e.y * 0.005 : 10 + e.y * 0.01);
+    spr.setDepth(e.flying ? 21.5 + e.y * 0.002 : 10 + e.y * 0.0075);
 
     const enraged = e.enrageSpeedMult > 1 && e.hp < e.maxHp * 0.5;
     if (e.hurtFlash > 0) {

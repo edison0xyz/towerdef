@@ -1,7 +1,16 @@
+import { GAME_HEIGHT, GAME_WIDTH } from './config.ts';
 import { buildSmoothRoadPath, type RoadPath } from './path.ts';
 import type { MapDefinition, MapId } from './types.ts';
 
-export const MAP_ORDER: MapId[] = ['highlands', 'frostpeak', 'caldera', 'shadowmire', 'citadel'];
+export const MAP_ORDER: MapId[] = [
+  'highlands',
+  'frostpeak',
+  'caldera',
+  'shadowmire',
+  'citadel',
+  'sunken_dunes',
+  'stormspire',
+];
 
 export const MAPS: Record<MapId, MapDefinition> = {
   highlands: {
@@ -440,7 +449,291 @@ export const MAPS: Record<MapId, MapDefinition> = {
       { x: 920, y: 638, key: 'prop-rock-slate', scale: 0.46 },
     ],
   },
+
+  sunken_dunes: {
+    id: 'sunken_dunes',
+    stageNumber: 6,
+    name: 'Sunscorch Labyrinth',
+    subtitle: 'GRAND • 3 Caves • Dual-Crossroads Desert Maze',
+    biome: 'desert',
+    startingGold: 580,
+    enemyHpMult: 1.48,
+    worldScale: 0.72,
+    controlLanes: [
+      // Lane 0 (North Canyon Switchback): 1778x1000 grand battlefield
+      [
+        { x: 92, y: 175 },
+        { x: 365, y: 150 },
+        { x: 385, y: 360 },
+        { x: 245, y: 415 },
+        { x: 475, y: 505 },
+        { x: 685, y: 475 },
+        { x: 775, y: 195 },
+        { x: 1055, y: 170 },
+        { x: 1195, y: 510 },
+        { x: 1355, y: 855 },
+        { x: 1545, y: 745 },
+        { x: 1565, y: 515 },
+        { x: 1672, y: 510 },
+      ],
+      // Lane 1 (Mid Sandstone Gorge)
+      [
+        { x: 92, y: 465 },
+        { x: 245, y: 315 },
+        { x: 455, y: 270 },
+        { x: 540, y: 550 },
+        { x: 685, y: 475 },
+        { x: 845, y: 745 },
+        { x: 975, y: 545 },
+        { x: 1095, y: 735 },
+        { x: 1195, y: 510 },
+        { x: 1345, y: 205 },
+        { x: 1555, y: 235 },
+        { x: 1565, y: 515 },
+        { x: 1672, y: 510 },
+      ],
+      // Lane 2 (South Dune Ravine)
+      [
+        { x: 92, y: 735 },
+        { x: 275, y: 795 },
+        { x: 435, y: 625 },
+        { x: 565, y: 775 },
+        { x: 685, y: 475 },
+        { x: 765, y: 905 },
+        { x: 1085, y: 895 },
+        { x: 1195, y: 510 },
+        { x: 1355, y: 635 },
+        { x: 1475, y: 365 },
+        { x: 1565, y: 515 },
+        { x: 1672, y: 510 },
+      ],
+    ],
+    plots: [
+      // West canyon ridges & switchback pockets
+      { id: 'd1', x: 235, y: 215 },
+      { id: 'd2', x: 315, y: 555 },
+      { id: 'd3', x: 175, y: 615 },
+      { id: 'd4', x: 435, y: 745 },
+      { id: 'd5', x: 515, y: 175 },
+      { id: 'd6', x: 605, y: 395 },
+      // West Crossroads prime killzone surrounds
+      { id: 'd7', x: 645, y: 785 },
+      { id: 'd8', x: 565, y: 905 },
+      // Central canyon islands between West & East Crossroads
+      { id: 'd9', x: 895, y: 295 },
+      { id: 'd10', x: 795, y: 445 },
+      { id: 'd11', x: 845, y: 615 },
+      { id: 'd12', x: 935, y: 825 },
+      { id: 'd13', x: 1065, y: 385 },
+      { id: 'd14', x: 1095, y: 515 },
+      // East Crossroads & Citadel approach plateaus
+      { id: 'd15', x: 1205, y: 275 },
+      { id: 'd16', x: 1215, y: 725 },
+      { id: 'd17', x: 1295, y: 435 },
+      { id: 'd18', x: 1385, y: 725 },
+      { id: 'd19', x: 1465, y: 265 },
+      { id: 'd20', x: 1485, y: 905 },
+      // Deep backline sniper & siege ridges
+      { id: 'd21', x: 665, y: 128 },
+      { id: 'd22', x: 1185, y: 122 },
+      { id: 'd23', x: 1635, y: 395 },
+      { id: 'd24', x: 1635, y: 625 },
+    ],
+    heroSpawn: { x: 685, y: 475 },
+    caves: [
+      { x: 84, y: 210 },
+      { x: 84, y: 500 },
+      { x: 84, y: 770 },
+    ],
+    castlePos: { x: 1682, y: 560 },
+    streams: [
+      [
+        { x: 855, y: 75 },
+        { x: 945, y: 120 },
+        { x: 1145, y: 115 },
+        { x: 1285, y: 75 },
+      ],
+      [
+        { x: 1580, y: 75 },
+        { x: 1665, y: 175 },
+        { x: 1785, y: 255 },
+      ],
+      [
+        { x: 1595, y: 1005 },
+        { x: 1685, y: 890 },
+        { x: 1785, y: 810 },
+      ],
+    ],
+    natureProps: [
+      { x: 128, y: 315, key: 'prop-rock-slate', scale: 0.44 },
+      { x: 465, y: 895, key: 'prop-rock-slate', scale: 0.48 },
+      { x: 685, y: 955, key: 'prop-rock-slate', scale: 0.42, flip: true },
+      { x: 1245, y: 935, key: 'prop-rock-slate', scale: 0.48 },
+      { x: 1420, y: 118, key: 'prop-rock-slate', scale: 0.44, flip: true },
+      { x: 1665, y: 245, key: 'prop-rock-slate', scale: 0.42 },
+      { x: 1695, y: 815, key: 'prop-rock-slate', scale: 0.46 },
+    ],
+  },
+
+  stormspire: {
+    id: 'stormspire',
+    stageNumber: 7,
+    name: 'Stormspire Sanctum',
+    subtitle: 'GRAND • 4 Caves • Triple-Nexus Spiral Fortress',
+    biome: 'storm',
+    startingGold: 620,
+    enemyHpMult: 1.72,
+    worldScale: 0.66,
+    controlLanes: [
+      // Lane 0 (Far North Cliff): 1939x1091 mega grand battlefield
+      [
+        { x: 92, y: 175 },
+        { x: 355, y: 150 },
+        { x: 385, y: 345 },
+        { x: 565, y: 175 },
+        { x: 665, y: 355 },
+        { x: 775, y: 545 },
+        { x: 925, y: 185 },
+        { x: 1245, y: 175 },
+        { x: 1415, y: 345 },
+        { x: 1535, y: 545 },
+        { x: 1665, y: 845 },
+        { x: 1755, y: 705 },
+        { x: 1824, y: 545 },
+      ],
+      // Lane 1 (Upper West Gate)
+      [
+        { x: 92, y: 405 },
+        { x: 255, y: 505 },
+        { x: 465, y: 345 },
+        { x: 595, y: 515 },
+        { x: 775, y: 545 },
+        { x: 925, y: 815 },
+        { x: 1145, y: 315 },
+        { x: 1335, y: 515 },
+        { x: 1415, y: 335 },
+        { x: 1535, y: 545 },
+        { x: 1665, y: 255 },
+        { x: 1755, y: 395 },
+        { x: 1824, y: 545 },
+      ],
+      // Lane 2 (Lower West Gate)
+      [
+        { x: 92, y: 635 },
+        { x: 255, y: 585 },
+        { x: 465, y: 745 },
+        { x: 615, y: 615 },
+        { x: 775, y: 545 },
+        { x: 925, y: 305 },
+        { x: 1145, y: 785 },
+        { x: 1335, y: 575 },
+        { x: 1425, y: 755 },
+        { x: 1535, y: 545 },
+        { x: 1665, y: 845 },
+        { x: 1755, y: 705 },
+        { x: 1824, y: 545 },
+      ],
+      // Lane 3 (Far South Chasm)
+      [
+        { x: 92, y: 845 },
+        { x: 355, y: 925 },
+        { x: 525, y: 795 },
+        { x: 655, y: 965 },
+        { x: 775, y: 545 },
+        { x: 945, y: 955 },
+        { x: 1275, y: 955 },
+        { x: 1425, y: 755 },
+        { x: 1535, y: 545 },
+        { x: 1665, y: 255 },
+        { x: 1755, y: 395 },
+        { x: 1824, y: 545 },
+      ],
+    ],
+    plots: [
+      // Outer Western Ramparts (4-cave triage)
+      { id: 't1', x: 235, y: 265 },
+      { id: 't2', x: 215, y: 745 },
+      { id: 't3', x: 355, y: 545 },
+      { id: 't4', x: 465, y: 128 },
+      { id: 't5', x: 465, y: 495 },
+      { id: 't6', x: 485, y: 985 },
+      { id: 't7', x: 575, y: 325 },
+      { id: 't8', x: 605, y: 765 },
+      // West Bastion Nexus Killzone
+      { id: 't9', x: 775, y: 365 },
+      { id: 't10', x: 775, y: 735 },
+      { id: 't11', x: 745, y: 175 },
+      { id: 't12', x: 785, y: 935 },
+      // Sanctum Ring Courtyard Islands (central double-braid)
+      { id: 't13', x: 1035, y: 245 },
+      { id: 't14', x: 915, y: 545 },
+      { id: 't15', x: 1035, y: 855 },
+      { id: 't16', x: 1175, y: 545 },
+      { id: 't17', x: 1275, y: 275 },
+      { id: 't18', x: 1285, y: 845 },
+      { id: 't19', x: 1445, y: 545 },
+      // Inner Gate Crucible & Final Approach Bastions
+      { id: 't20', x: 1515, y: 225 },
+      { id: 't21', x: 1515, y: 875 },
+      { id: 't22', x: 1665, y: 445 },
+      { id: 't23', x: 1665, y: 655 },
+      { id: 't24', x: 1735, y: 545 },
+      { id: 't25', x: 1755, y: 215 },
+      { id: 't26', x: 1775, y: 885 },
+      // High backline sky-watch perches
+      { id: 't27', x: 1345, y: 125 },
+      { id: 't28', x: 1115, y: 1055 },
+    ],
+    heroSpawn: { x: 775, y: 545 },
+    caves: [
+      { x: 84, y: 210 },
+      { x: 84, y: 440 },
+      { x: 84, y: 670 },
+      { x: 84, y: 880 },
+    ],
+    castlePos: { x: 1836, y: 595 },
+    streams: [
+      [
+        { x: 795, y: 82 },
+        { x: 915, y: 124 },
+        { x: 1055, y: 112 },
+        { x: 1345, y: 118 },
+        { x: 1465, y: 82 },
+      ],
+      [
+        { x: 1720, y: 82 },
+        { x: 1815, y: 195 },
+        { x: 1945, y: 280 },
+      ],
+      [
+        { x: 1735, y: 1095 },
+        { x: 1825, y: 970 },
+        { x: 1945, y: 880 },
+      ],
+    ],
+    natureProps: [
+      { x: 148, y: 305, key: 'prop-rock-slate', scale: 0.44 },
+      { x: 148, y: 535, key: 'prop-rock-slate', scale: 0.44, flip: true },
+      { x: 565, y: 985, key: 'prop-rock-slate', scale: 0.48 },
+      { x: 925, y: 1035, key: 'prop-rock-slate', scale: 0.44 },
+      { x: 1365, y: 1035, key: 'prop-rock-slate', scale: 0.48, flip: true },
+      { x: 1585, y: 135, key: 'prop-tree-pine', scale: 0.52 },
+      { x: 1625, y: 975, key: 'prop-tree-pine', scale: 0.52, flip: true },
+    ],
+  },
 };
+
+export function getMapWorldScale(mapId: MapId): number {
+  return MAPS[mapId].worldScale ?? 1;
+}
+
+export function getMapWorldWidth(mapId: MapId): number {
+  return Math.round(GAME_WIDTH / getMapWorldScale(mapId));
+}
+
+export function getMapWorldHeight(mapId: MapId): number {
+  return Math.round(GAME_HEIGHT / getMapWorldScale(mapId));
+}
 
 const cachedLanes = new Map<MapId, RoadPath[]>();
 

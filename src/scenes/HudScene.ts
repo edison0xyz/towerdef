@@ -17,7 +17,7 @@ import {
   TOWER_ORDER,
   TOWER_SPECIALIZATIONS,
 } from '../rules/config.ts';
-import { getMapDef, MAP_ORDER, MAPS } from '../rules/maps.ts';
+import { getMapDef, getMapWorldScale, MAP_ORDER, MAPS } from '../rules/maps.ts';
 import { canChooseHeroWeapon, canSpecializeTower, getNextTowerStats, getSellRefund, getUpgradeCost } from '../rules/simulation.ts';
 import { loadProgress } from '../rules/storage.ts';
 import type {
@@ -800,19 +800,20 @@ export class HudScene extends Phaser.Scene {
 
   private createNextWaveSkull(): void {
     const mapDef = getMapDef(this.battle.state.mapId);
+    const scale = getMapWorldScale(this.battle.state.mapId);
     this.skullContainers = [];
     this.skullGraphicsList = [];
     this.skullLabels = [];
 
     mapDef.caves.forEach((cavePos, idx) => {
-      const sx = cavePos.x + 64;
-      const sy = cavePos.y - 36;
+      const sx = Math.max(48, Math.min(GAME_WIDTH - 48, cavePos.x * scale + 56 * scale));
+      const sy = Math.max(82, Math.min(GAME_HEIGHT - 134, cavePos.y * scale - 28 * scale));
       const container = this.add.container(sx, sy).setDepth(90);
       const gfx = this.add.graphics();
       const label = this.add
-        .text(0, -34, idx === 0 ? 'CALL WAVE 1' : 'LANE 2', {
+        .text(0, -34, idx === 0 ? 'CALL WAVE 1' : `LANE ${idx + 1}`, {
           fontFamily: FONT_UI,
-        resolution: TEXT_RESOLUTION,
+          resolution: TEXT_RESOLUTION,
           fontSize: '12px',
           fontStyle: 'bold',
           color: '#ffe478',
@@ -885,7 +886,8 @@ export class HudScene extends Phaser.Scene {
       return;
     }
 
-    const pulse = 1 + Math.sin(this.time.now / 220) * 0.08;
+    const baseScale = this.skullContainers.length >= 4 ? 0.84 : 1;
+    const pulse = baseScale * (1 + Math.sin(this.time.now / 220) * 0.08);
     this.skullContainers.forEach((container, idx) => {
       container.setScale(pulse);
       const g = this.skullGraphicsList[idx];
@@ -909,7 +911,7 @@ export class HudScene extends Phaser.Scene {
       } else {
         g.lineStyle(3, 0xffd452, 1);
         g.strokeCircle(0, 0, 23);
-        lbl.setText(idx === 0 ? 'CALL WAVE 1' : 'WAVE 1');
+        lbl.setText(idx === 0 ? 'CALL WAVE 1' : `LANE ${idx + 1}`);
       }
 
       g.fillStyle(0xf5efe0, 1);
@@ -983,8 +985,9 @@ export class HudScene extends Phaser.Scene {
   }
 
   private buildEmptyPlotRing(plotX: number, plotY: number, plotId: string, gold: number): void {
-    const cx = Math.max(110, Math.min(GAME_WIDTH - 110, plotX));
-    const cy = Math.max(152, Math.min(GAME_HEIGHT - 122, plotY));
+    const worldScale = getMapWorldScale(this.battle.state.mapId);
+    const cx = Math.max(110, Math.min(GAME_WIDTH - 110, plotX * worldScale));
+    const cy = Math.max(152, Math.min(GAME_HEIGHT - 122, plotY * worldScale));
     const ringRadius = 78;
     const g = this.add.graphics();
     g.lineStyle(4, 0xdcb45c, 0.78);
@@ -1103,8 +1106,9 @@ export class HudScene extends Phaser.Scene {
   }
 
   private buildTowerManageRing(tower: TowerEntity, gold: number): void {
-    const cx = Math.max(104, Math.min(GAME_WIDTH - 104, tower.x));
-    const cy = Math.max(146, Math.min(GAME_HEIGHT - 118, tower.y));
+    const worldScale = getMapWorldScale(this.battle.state.mapId);
+    const cx = Math.max(104, Math.min(GAME_WIDTH - 104, tower.x * worldScale));
+    const cy = Math.max(146, Math.min(GAME_HEIGHT - 118, tower.y * worldScale));
     const ringRadius = 64;
     const def = TOWER_DEFS[tower.type];
     const upgradeCost = getUpgradeCost(tower);
@@ -1703,8 +1707,8 @@ export class HudScene extends Phaser.Scene {
     bg.fillStyle(0x090c10, 0.78);
     bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT);
 
-    const modalW = 870;
-    const modalH = 636;
+    const modalW = 940;
+    const modalH = 644;
     bg.fillStyle(0x181d24, 0.98);
     bg.fillRoundedRect(-modalW / 2, -modalH / 2, modalW, modalH, 16);
     bg.lineStyle(3, 0xd4a64a, 1);
@@ -1718,7 +1722,7 @@ export class HudScene extends Phaser.Scene {
     });
 
     const title = this.add
-      .text(0, -284, 'CASTLE RUSH — STAGE, HERO & DIFFICULTY', {
+      .text(0, -288, 'CASTLE RUSH — STAGE, HERO & DIFFICULTY', {
         fontFamily: FONT_DISPLAY,
         fontSize: '22px',
         fontStyle: '800',
@@ -1731,39 +1735,42 @@ export class HudScene extends Phaser.Scene {
 
     this.mapSelectOverlay.add([blocker, bg, title]);
 
-    // 5 Campaign Map Cards (3 on top row, 2 centered on second row)
+    // 7 Campaign Map Cards (4 on top row, 3 centered on second row)
     const biomeSwatches: Record<MapId, { top: number; accent: number }> = {
       highlands: { top: 0x4c803a, accent: 0x6ee787 },
       frostpeak: { top: 0x8eb4ce, accent: 0x7dd3fc },
       caldera: { top: 0x6e3226, accent: 0xff8a3d },
       shadowmire: { top: 0x244738, accent: 0x5ef2a8 },
       citadel: { top: 0x43235c, accent: 0xc084fc },
+      sunken_dunes: { top: 0xa86f34, accent: 0xfbbf24 },
+      stormspire: { top: 0x1e405c, accent: 0x38bdf8 },
     };
 
     MAP_ORDER.forEach((id, idx) => {
       const m = MAPS[id];
       const rec = saved.mapRecords[id];
-      const inTopRow = idx < 3;
-      const cx = inTopRow ? (idx - 1) * 264 : (idx === 3 ? -145 : 145);
-      const cy = inTopRow ? -188 : -54;
-      const w = 248;
+      const inTopRow = idx < 4;
+      const cx = inTopRow ? (idx - 1.5) * 224 : (idx - 5) * 246;
+      const cy = inTopRow ? -192 : -56;
+      const w = inTopRow ? 210 : 230;
       const h = 118;
       const isSelected = this.selectedModalMap === id;
       const sw = biomeSwatches[id];
       const waveCount = getMapWaves(id).length;
+      const isGrand = (m.worldScale ?? 1) < 0.9;
 
       const cardG = this.add.graphics();
       cardG.fillStyle(isSelected ? 0x2a3340 : 0x1f252e, 1);
       cardG.fillRoundedRect(cx - w / 2, cy - h / 2, w, h, 11);
       cardG.fillStyle(sw.top, 0.9);
       cardG.fillRoundedRect(cx - w / 2 + 8, cy - h / 2 + 8, w - 16, 30, 7);
-      cardG.lineStyle(isSelected ? 3 : 1.5, isSelected ? 0xffe478 : 0x4f5a68, 1);
+      cardG.lineStyle(isSelected ? 3 : 1.5, isSelected ? 0xffe478 : isGrand ? sw.accent : 0x4f5a68, 1);
       cardG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 11);
 
       const stageBadge = this.add
-        .text(cx, cy - 36, `STAGE ${m.stageNumber} • ${waveCount}W`, {
+        .text(cx, cy - 36, `S${m.stageNumber} • ${waveCount}W${isGrand ? ' • GRAND' : ''}`, {
           fontFamily: FONT_DISPLAY,
-          fontSize: '12px',
+          fontSize: '11px',
           fontStyle: '800',
           color: '#ffffff',
           stroke: '#141414',

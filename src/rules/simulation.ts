@@ -8,8 +8,6 @@ import {
   EARTHSHATTER_STUN_DURATION,
   EARTHSHATTER_WIDTH,
   ENEMY_DEFS,
-  GAME_HEIGHT,
-  GAME_WIDTH,
   getHeroStatsForLevel,
   getMapWaves,
   getShadowPartnerMult,
@@ -56,7 +54,7 @@ import {
   WARRIOR_RALLY_DURATION,
   WARRIOR_RALLY_UNLOCK_LEVEL,
 } from './config.ts';
-import { getMapDef, getMapLanes } from './maps.ts';
+import { getMapDef, getMapLanes, getMapWorldHeight, getMapWorldScale, getMapWorldWidth } from './maps.ts';
 import { closestPointOnAnyLane, samplePath } from './path.ts';
 import type {
   ArcherSpecialization,
@@ -570,8 +568,11 @@ export function setBarracksRally(state: GameState, towerId: number, clickX: numb
   if (!tower || tower.type !== 'barracks') return null;
 
   const stats = getTowerStats(tower);
-  let tx = Math.max(64, Math.min(GAME_WIDTH - 80, clickX));
-  let ty = Math.max(72, Math.min(GAME_HEIGHT - 54, clickY));
+  const worldW = getMapWorldWidth(state.mapId);
+  const worldH = getMapWorldHeight(state.mapId);
+  const topSafe = Math.round(72 / getMapWorldScale(state.mapId));
+  let tx = Math.max(64, Math.min(worldW - 80, clickX));
+  let ty = Math.max(topSafe, Math.min(worldH - 54, clickY));
   const dx = tx - tower.x;
   const dy = ty - tower.y;
   const dist = Math.hypot(dx, dy);
@@ -740,8 +741,11 @@ export function sellTower(state: GameState, towerId: number): number {
 
 export function commandHeroMove(state: GameState, targetX: number, targetY: number): Vec2 | null {
   if (state.status !== 'playing' || !state.hero.alive) return null;
-  const clampedX = Math.max(76, Math.min(GAME_WIDTH - 92, targetX));
-  const clampedY = Math.max(80, Math.min(GAME_HEIGHT - 56, targetY));
+  const worldW = getMapWorldWidth(state.mapId);
+  const worldH = getMapWorldHeight(state.mapId);
+  const topSafe = Math.round(80 / getMapWorldScale(state.mapId));
+  const clampedX = Math.max(76, Math.min(worldW - 92, targetX));
+  const clampedY = Math.max(topSafe, Math.min(worldH - 56, targetY));
 
   releaseHeroEngagement(state);
   state.hero.rallyX = clampedX;

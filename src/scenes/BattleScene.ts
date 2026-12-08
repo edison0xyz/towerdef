@@ -8,7 +8,7 @@ import {
   TOWER_DEFS,
   TOWER_SPECIALIZATIONS,
 } from '../rules/config.ts';
-import { getMapDef, getMapLanes } from '../rules/maps.ts';
+import { getMapDef, getMapLanes, getMapWorldHeight, getMapWorldScale, getMapWorldWidth } from '../rules/maps.ts';
 import {
   buildTower,
   callNextWave,
@@ -96,14 +96,19 @@ export class BattleScene extends Phaser.Scene {
   }
 
   create(): void {
-    setupRetinaCamera(this);
+    const worldScale = getMapWorldScale(this.state.mapId);
+    const worldW = getMapWorldWidth(this.state.mapId);
+    const worldH = getMapWorldHeight(this.state.mapId);
+    this.pointerWorld = { x: worldW / 2, y: worldH / 2 };
+
+    setupRetinaCamera(this, worldScale);
     this.mapLayers = drawBattlefieldMap(this, this.state.mapId);
 
     this.rangeGraphics = this.add.graphics().setDepth(6);
     this.spriteManager = new SpriteManager(this, this.state.mapId);
     this.projectileGraphics = this.add.graphics().setDepth(26);
     this.reticleGraphics = this.add.graphics().setDepth(30);
-    this.effects = new EffectsManager(this);
+    this.effects = new EffectsManager(this, worldScale);
 
     this.setupWorldInput();
     if (!this.scene.isActive('hud')) {
@@ -148,10 +153,13 @@ export class BattleScene extends Phaser.Scene {
 
       const x = pointer.worldX;
       const y = pointer.worldY;
+      const worldScale = getMapWorldScale(this.state.mapId);
+      const hudX = x * worldScale;
+      const hudY = y * worldScale;
 
-      // Ignore clicks inside the top HUD bar or bottom-left spell/hero dock
-      if (y < 58) return;
-      if (x < 292 && y > 600) return;
+      // Ignore clicks inside the top HUD bar or bottom-left spell/hero dock (screen coordinates)
+      if (hudY < 58) return;
+      if (hudX < 292 && hudY > 600) return;
 
       if (this.interactionMode.kind === 'barracks_rally') {
         const dest = setBarracksRally(this.state, this.interactionMode.towerId, x, y);
@@ -191,7 +199,8 @@ export class BattleScene extends Phaser.Scene {
       }
 
       // Check if clicking the Hero directly on the map
-      if (this.state.hero.alive && Math.hypot(this.state.hero.x - x, this.state.hero.y - y) <= 28) {
+      const heroClickR = Math.max(28, 26 / worldScale);
+      if (this.state.hero.alive && Math.hypot(this.state.hero.x - x, this.state.hero.y - y) <= heroClickR) {
         this.beginHeroMove();
         return;
       }
@@ -229,10 +238,17 @@ export class BattleScene extends Phaser.Scene {
 
   private findPlotAt(x: number, y: number) {
     const plots = getMapDef(this.state.mapId).plots;
+    const hitR = Math.min(44, 34 / getMapWorldScale(this.state.mapId));
+    let best: (typeof plots)[number] | null = null;
+    let bestD = hitR;
     for (const p of plots) {
-      if (Math.hypot(p.x - x, p.y - y) <= 34) return p;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d <= bestD) {
+        bestD = d;
+        best = p;
+      }
     }
-    return null;
+    return best;
   }
 
   private updateHoveredPlot(x: number, y: number): void {
@@ -575,14 +591,32 @@ export class BattleScene extends Phaser.Scene {
         this.effects.spawnSavageSlash(ev.x, ev.y, ev.hitIndex, Boolean(ev.isShadow));
         if (!ev.isShadow) soundEngine.playSavageBlowSlash(ev.hitIndex);
         break;
-      case 'rampage_started':
-        this.effects.spawnFloatingText(GAME_WIDTH / 2, 130, '🔥 RAMPAGE MODE ENGAGED! SURVIVE!', '#ff6b6b', 24, 24);
+      case 'rampage_started': {
+        const ws = getMapWorldScale(this.state.mapId);
+        this.effects.spawnFloatingText(
+          getMapWorldWidth(this.state.mapId) / 2,
+          130 / ws,
+          '🔥 RAMPAGE MODE ENGAGED! SURVIVE!',
+          '#ff6b6b',
+          Math.round(24 / ws),
+          24,
+        );
         soundEngine.playRampageAlarm();
         break;
-      case 'rampage_tier_up':
-        this.effects.spawnFloatingText(GAME_WIDTH / 2, 125, `🔥 RAMPAGE TIER ${ev.tier}! MONSTERS ENRAGED!`, '#ffb703', 20, 26);
+      }
+      case 'rampage_tier_up': {
+        const ws = getMapWorldScale(this.state.mapId);
+        this.effects.spawnFloatingText(
+          getMapWorldWidth(this.state.mapId) / 2,
+          125 / ws,
+          `🔥 RAMPAGE TIER ${ev.tier}! MONSTERS ENRAGED!`,
+          '#ffb703',
+          Math.round(20 / ws),
+          26,
+        );
         soundEngine.playRampageAlarm();
         break;
+      }
       case 'hero_polearm_sweep':
         this.effects.spawnPolearmSweep(ev.x, ev.y, ev.facing, ev.radius);
         soundEngine.playPolearmSweep();
@@ -613,7 +647,15 @@ export class BattleScene extends Phaser.Scene {
         this.events.emit('progress-updated');
         break;
       case 'wave_cleared': {
-        this.effects.spawnFloatingText(GAME_WIDTH / 2, 115, `Wave ${ev.wave} Cleared! +${ev.bonusGold}g`, '#ffe478', 22, 22);
+        const ws = getMapWorldScale(this.state.mapId);
+        this.effects.spawnFloatingText(
+          getMapWorldWidth(this.state.mapId) / 2,
+          115 / ws,
+          `Wave ${ev.wave} Cleared! +${ev.bonusGold}g`,
+          '#ffe478',
+          Math.round(22 / ws),
+          22,
+        );
         soundEngine.playCoinChime();
         recordRunResult(this.state.score, this.state.currentWave, 0, false, this.state.mapId);
         this.events.emit('progress-updated');
