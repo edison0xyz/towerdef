@@ -46,10 +46,11 @@ export const CHANGELOG: ChangelogEntry[] = [
     changes: [
       'Packed all 88 active game sprites into a single extruded 2048×2048 WebGL texture atlas (cutting ~88 HTTP fetches and WebGL texture binds to 1) with immutable CDN cache headers.',
       'Replaced per-hit CanvasTexture damage uploads with a pre-baked HiDPI glyph atlas, moved projectiles/blood/scorches/sparks onto a pooled VFX sprite batch, added a 128px spatial hash grid for large Rampage waves, and dirty-checked HUD redraws.',
-      'Added Elemental Tower Combos: SHATTER (Physical/Explosive on Frozen = +30% brittle dmg), THERMAL SHOCK (Fire + Frost = +22% steam burst & -25% armor shred for 4s), and SUPERCONDUCT (Mage Lightning on Chilled/Frozen = +25% dmg + conductive arc to a nearby foe).',
+      'Added Elemental Tower Combos: SHATTER (Physical/Explosive on Frozen = +14% brittle dmg), THERMAL SHOCK (Fire + Frost = +10% steam burst & armor shred), and SUPERCONDUCT (Mage Lightning on Chilled/Frozen = +12% dmg + conductive arc to a nearby foe).',
       'Expanded tower targeting modes with Weakest and Last (alongside First, Strongest, Closest), added sub-stepped 3x game speed, and added optional Auto-Next Wave.',
       'Built an adaptive layered medieval soundtrack (Calm → Combat → Boss/Rampage) with Master/Music/SFX mixer buses, automatic ducking under Ultimates & Boss kills, real-time micro hit-stop, zoom punch, Screen Shake & Reduce Flashing accessibility controls, and Graphics Quality presets.',
       'Upgraded the Title & Loading screens with a new hand-painted Heraldic Crest logo, twilight fortress key art, tactical loading tips, and fixed text overflow across Difficulty, Stage, and Hero select screens.',
+      'Optimized mobile, iPhone (SE through 16 Pro Max), and dual-screen / Duo landscape play with Dynamic Island & Home Indicator safe areas, pinch-to-zoom & drag-pan camera, 2-tap touch tower radial previews, dedicated Cancel & zoom controls, iOS WebAudio guards, rotate-to-landscape guidance, and dual-screen hinge companion deck.',
     ],
   },
   {

@@ -102,7 +102,7 @@ const SOLDIER_MOVE_SPEED = 132;
 const tickEnemyById = new Map<number, EnemyEntity>();
 const tickSoldierById = new Map<number, SoldierEntity>();
 
-const SPATIAL_CELL_SHIFT = 7; // 128px uniform cells
+const SPATIAL_CELL_SIZE = 128;
 const SPATIAL_KEY_STRIDE = 1024;
 const spatialGrid = new Map<number, EnemyEntity[]>();
 const spatialActiveKeys: number[] = [];
@@ -125,8 +125,8 @@ function rebuildEnemySpatialGrid(enemies: EnemyEntity[]): void {
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
     if (e.hp <= 0) continue;
-    const cx = (e.x >> SPATIAL_CELL_SHIFT) + 64;
-    const cy = (e.y >> SPATIAL_CELL_SHIFT) + 64;
+    const cx = Math.floor(e.x / SPATIAL_CELL_SIZE) + 64;
+    const cy = Math.floor(e.y / SPATIAL_CELL_SIZE) + 64;
     const key = cy * SPATIAL_KEY_STRIDE + cx;
     let bucket = spatialGrid.get(key);
     if (!bucket) {
@@ -1511,26 +1511,27 @@ function damageEnemy(
   const varied = rollDamageVariance(postArmor);
   const { damage, isCrit } = allowCrit ? rollCriticalDamage(varied, simulationRng, critChance) : { damage: varied, isCrit: false };
 
-  // Elemental Tower Combos (reward mixing Ice + Physical/Explosive/Fire/Lightning; short per-enemy CD keeps balance clean)
+  // Elemental Tower Combos (reward mixing Ice + Physical/Explosive/Fire/Lightning; 5s per-enemy CD preserves v3.1 campaign balance)
   let comboTriggered: { combo: 'shatter' | 'thermal_shock' | 'superconduct'; bonus: number } | null = null;
+  const bossComboScale = enemy.isBoss ? 0.35 : 1;
   if (allowCombo && (enemy.comboCooldown ?? 0) <= 0) {
     if ((damageType === 'physical' || damageType === 'explosive') && enemy.freezeTimer > 0) {
-      // SHATTER: Physical/Artillery slams a Frozen enemy for +30% brittle bonus damage!
-      comboTriggered = { combo: 'shatter', bonus: Math.max(1, Math.round(damage * 0.3)) };
-      enemy.comboCooldown = 1.2;
+      // SHATTER: Physical/Artillery slams a Frozen enemy for +12% brittle bonus damage!
+      comboTriggered = { combo: 'shatter', bonus: Math.max(1, Math.round(damage * 0.12 * bossComboScale)) };
+      enemy.comboCooldown = 5.2;
     } else if (
       (damageType === 'fire' && (enemy.freezeTimer > 0 || enemy.slowTimer > 0)) ||
       (damageType === 'frost' && enemy.burnTimer > 0)
     ) {
-      // THERMAL SHOCK: Fire + Frost triggers a scalding steam burst (+22% dmg) & -25% armor shred for 4s!
-      comboTriggered = { combo: 'thermal_shock', bonus: Math.max(1, Math.round(damage * 0.22)) };
-      enemy.armorShredTimer = 4.0;
-      enemy.armorShredAmount = 0.25;
-      enemy.comboCooldown = 1.4;
+      // THERMAL SHOCK: Fire + Frost triggers a scalding steam burst (+10% dmg) & armor shred!
+      comboTriggered = { combo: 'thermal_shock', bonus: Math.max(1, Math.round(damage * 0.1 * bossComboScale)) };
+      enemy.armorShredTimer = 1.8;
+      enemy.armorShredAmount = enemy.isBoss ? 0.03 : 0.07;
+      enemy.comboCooldown = 5.4;
     } else if (damageType === 'magic' && source === 'mage' && (enemy.freezeTimer > 0 || enemy.slowTimer > 0)) {
-      // SUPERCONDUCT: Lightning hitting Chilled/Frozen target deals +25% bonus & arcs to a nearby foe!
-      comboTriggered = { combo: 'superconduct', bonus: Math.max(1, Math.round(damage * 0.25)) };
-      enemy.comboCooldown = 1.3;
+      // SUPERCONDUCT: Lightning hitting Chilled/Frozen target deals +10% bonus & arcs to a nearby foe!
+      comboTriggered = { combo: 'superconduct', bonus: Math.max(1, Math.round(damage * 0.1 * bossComboScale)) };
+      enemy.comboCooldown = 5.2;
     }
   }
 
@@ -1561,9 +1562,9 @@ function damageEnemy(
     let arcToX: number | undefined;
     let arcToY: number | undefined;
     if (comboTriggered.combo === 'superconduct') {
-      // Arc conductive surge to 1 nearest living enemy within 115px!
+      // Arc conductive surge to 1 nearest living enemy within 105px!
       let bestNear: EnemyEntity | null = null;
-      let bestDistSq = 115 * 115;
+      let bestDistSq = 105 * 105;
       for (let i = 0; i < state.enemies.length; i++) {
         const other = state.enemies[i];
         if (other.id === enemy.id || other.hp <= 0) continue;
@@ -1576,7 +1577,7 @@ function damageEnemy(
       if (bestNear) {
         arcToX = bestNear.x;
         arcToY = bestNear.y - (bestNear.flying ? 26 : 10);
-        damageEnemy(state, bestNear, Math.max(1, Math.round(damage * 0.45)), 'magic', false, undefined, 0, source, 0, false);
+        damageEnemy(state, bestNear, Math.max(1, Math.round(damage * 0.15)), 'magic', false, undefined, 0, source, 0, false);
       }
     }
     state.events.push({
@@ -1719,10 +1720,10 @@ export function selectTowerTargets(
   };
 
   if (spatialSourceEnemies === enemies && range < 640) {
-    const minCx = ((originX - range) >> SPATIAL_CELL_SHIFT) + 64;
-    const maxCx = ((originX + range) >> SPATIAL_CELL_SHIFT) + 64;
-    const minCy = ((originY - range) >> SPATIAL_CELL_SHIFT) + 64;
-    const maxCy = ((originY + range) >> SPATIAL_CELL_SHIFT) + 64;
+    const minCx = Math.floor((originX - range) / SPATIAL_CELL_SIZE) + 64;
+    const maxCx = Math.floor((originX + range) / SPATIAL_CELL_SIZE) + 64;
+    const minCy = Math.floor((originY - range) / SPATIAL_CELL_SIZE) + 64;
+    const maxCy = Math.floor((originY + range) / SPATIAL_CELL_SIZE) + 64;
     for (let cy = minCy; cy <= maxCy; cy++) {
       const rowOffset = cy * SPATIAL_KEY_STRIDE;
       for (let cx = minCx; cx <= maxCx; cx++) {
@@ -1739,15 +1740,19 @@ export function selectTowerTargets(
     }
   }
 
-  // Partial selection sort for top maxTargets (avoids full O(n log n) sort & intermediate arrays!)
+  // Partial selection sort for top maxTargets with deterministic enemy.id tie-break
   const take = Math.min(maxTargets, count);
   const out: EnemyEntity[] = new Array(take);
   for (let k = 0; k < take; k++) {
     let bestIdx = k;
     let bestScore = targetScoreScratch[k].score;
+    let bestId = targetScoreScratch[k].enemy.id;
     for (let j = k + 1; j < count; j++) {
-      if (targetScoreScratch[j].score > bestScore) {
-        bestScore = targetScoreScratch[j].score;
+      const s = targetScoreScratch[j].score;
+      const eid = targetScoreScratch[j].enemy.id;
+      if (s > bestScore || (s === bestScore && eid < bestId)) {
+        bestScore = s;
+        bestId = eid;
         bestIdx = j;
       }
     }
@@ -1782,17 +1787,17 @@ export function selectTowerTarget(
     const dSq = dx * dx + dy * dy;
     if (dSq > rangeSq) return;
     const score = scoreEnemyForTargeting(enemy, mode, dSq, lanes);
-    if (score > bestScore) {
+    if (score > bestScore || (score === bestScore && (!bestEnemy || enemy.id < bestEnemy.id))) {
       bestScore = score;
       bestEnemy = enemy;
     }
   };
 
   if (spatialSourceEnemies === enemies && range < 640) {
-    const minCx = ((originX - range) >> SPATIAL_CELL_SHIFT) + 64;
-    const maxCx = ((originX + range) >> SPATIAL_CELL_SHIFT) + 64;
-    const minCy = ((originY - range) >> SPATIAL_CELL_SHIFT) + 64;
-    const maxCy = ((originY + range) >> SPATIAL_CELL_SHIFT) + 64;
+    const minCx = Math.floor((originX - range) / SPATIAL_CELL_SIZE) + 64;
+    const maxCx = Math.floor((originX + range) / SPATIAL_CELL_SIZE) + 64;
+    const minCy = Math.floor((originY - range) / SPATIAL_CELL_SIZE) + 64;
+    const maxCy = Math.floor((originY + range) / SPATIAL_CELL_SIZE) + 64;
     for (let cy = minCy; cy <= maxCy; cy++) {
       const rowOffset = cy * SPATIAL_KEY_STRIDE;
       for (let cx = minCx; cx <= maxCx; cx++) {
@@ -2591,6 +2596,10 @@ function stepSimulationSingle(state: GameState, dt: number): void {
           e.y = newPos.y + perpY * e.laneOffset;
           pushedTargets.push({ fromX, fromY, toX: e.x, toY: e.y });
           damageEnemy(state, e, kbDmg, 'physical', true, undefined, effCrit, 'archer');
+        }
+
+        if (spatialSourceEnemies === state.enemies) {
+          rebuildEnemySpatialGrid(state.enemies);
         }
 
         state.events.push({
