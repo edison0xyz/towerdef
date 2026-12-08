@@ -1302,7 +1302,15 @@ test('Barracks scales from Lv.1 (2 infantry) to Lv.5 (10 lower-damage infantry),
     assert.ok(troops[0].maxHp > lv1Hp * 3, 'Lv.6 infantry should be far tougher than Lv.1');
     assert.ok(troops[0].damage > lv1Dmg * 3, 'Lv.6 infantry should hit far harder than Lv.1');
 
-    // 3. Barracks Rally Flag moves troops to new rally point
+    // 3. Barracks Rally Flag moves troops to new rally point across its doubled rally range (330..480px)
+    assert.equal(TOWER_DEFS.barracks.levels[0].range, 330, 'Lv.1 Barracks rally range should be 330px (2x)');
+    assert.equal(lv6Stats.range, 480, 'Lv.6 Barracks rally range should be 480px (2x)');
+    const farRallyPt = setBarracksRally(state, barracks.id, barracks.x + 420, barracks.y);
+    assert.ok(farRallyPt);
+    assert.ok(
+      Math.hypot(barracks.rallyX! - (barracks.x + 420), barracks.rallyY! - barracks.y) < 1,
+      'Lv.6 Barracks should be able to rally soldiers 420px away',
+    );
     const rallyPt = setBarracksRally(state, barracks.id, barracks.x + 60, barracks.y);
     assert.ok(rallyPt);
     assert.ok(Math.hypot(barracks.rallyX! - (barracks.x + 60), barracks.rallyY! - barracks.y) < 1);
