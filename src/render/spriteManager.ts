@@ -1061,6 +1061,46 @@ export class SpriteManager {
       gg.strokeEllipse(e.x, e.y + 7, e.radius * 2.25, e.radius * 1.0);
     }
 
+    if (e.shockTimer > 0) {
+      // Live crackling cyan-white static arcs hugging electrocuted enemies!
+      const ug = this.unitHudGraphics;
+      const r = Math.max(12, e.radius);
+      const cy = e.y - r * 0.85 - flyLift;
+      const tick = Math.floor(timeSec * 22 + e.id * 5);
+      const shockAlpha = Math.min(1, e.shockTimer * 2.4) * (0.68 + ((tick % 3) * 0.14));
+
+      gg.lineStyle(1.7, 0x7dd3fc, shockAlpha * 0.72);
+      gg.strokeEllipse(e.x, e.y + 7, r * 2.3, r * 1.05);
+
+      for (let arc = 0; arc < 3; arc++) {
+        const seed = tick * 17 + arc * 31 + e.id * 11;
+        const a1 = ((seed % 360) * Math.PI) / 180;
+        const a2 = a1 + 1.35 + ((seed * 7) % 10) * 0.12;
+        const sx = e.x + Math.cos(a1) * r * 0.95;
+        const sy = cy + Math.sin(a1) * r * 0.95;
+        const ex = e.x + Math.cos(a2) * r * 0.95;
+        const ey = cy + Math.sin(a2) * r * 0.95;
+        const jx = (((seed * 13) % 15) - 7) * 1.4;
+        const jy = (((seed * 19) % 15) - 7) * 1.4;
+        const mx = (sx + ex) * 0.5 + jx;
+        const my = (sy + ey) * 0.5 + jy;
+
+        ug.lineStyle(3.2, 0x60a5fa, shockAlpha * 0.55);
+        ug.beginPath();
+        ug.moveTo(sx, sy);
+        ug.lineTo(mx, my);
+        ug.lineTo(ex, ey);
+        ug.strokePath();
+
+        ug.lineStyle(1.4, 0xffffff, shockAlpha * 0.95);
+        ug.beginPath();
+        ug.moveTo(sx, sy);
+        ug.lineTo(mx, my);
+        ug.lineTo(ex, ey);
+        ug.strokePath();
+      }
+    }
+
     if (e.freezeTimer > 0) {
       // Sculpted multifaceted crystalline ice-shard cluster encasing the frozen enemy!
       const ug = this.unitHudGraphics;

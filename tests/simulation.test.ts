@@ -1641,7 +1641,7 @@ test('Hero tuning (scaling crit, Radiant Cleave heal), 3-Hero Roster (Gerald/Lyr
     assert.equal(sRamp.rampageMode, true);
     for (let i = 0; i < 60; i++) stepSimulation(sRamp, 0.05);
     assert.ok(sRamp.enemies.length >= 2, 'Rampage Mode should continuously spawn mixed monsters');
-    assert.equal(GAME_VERSION, '2.0.0');
+    assert.equal(GAME_VERSION, '2.1.0');
 
     // 3d. Elemental visual state timers (burnTimer, shockTimer) & ice-shatter thaw/kill events
     const sFx = createGameState('highlands', 'normal', 'gerald');

@@ -131,12 +131,34 @@ interface FrostNovaWave {
 }
 
 interface LightningBolt {
+  anchors: [Vec2, Vec2][];
   segments: Vec2[][];
   branches: Vec2[][];
+  skyAnchor?: [Vec2, Vec2];
   skyStrike?: Vec2[];
+  skyBranches?: Vec2[][];
+  rejitterTimer: number;
   life: number;
   maxLife: number;
   level: number;
+}
+
+interface IonizedScorch {
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  seed: number;
+}
+
+interface ThundercloudVortex {
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  seed: number;
 }
 
 interface DragonBreathBeam {
@@ -277,6 +299,8 @@ export class EffectsManager {
   private lineBeams: LineBeam[] = [];
   private blastSprites: BlastSpriteEffect[] = [];
   private scorches: ScorchMark[] = [];
+  private ionizedScorches: IonizedScorch[] = [];
+  private thunderclouds: ThundercloudVortex[] = [];
   private frostRimes: FrostRimePatch[] = [];
   private iceShards: IceShardDebris[] = [];
   private bloodPools: BloodPool[] = [];
@@ -533,9 +557,10 @@ export class EffectsManager {
         }
       }
 
-      // 2. Ignited Burning & Chilled/Frozen Enemies
+      // 2. Ignited Burning, Chilled/Frozen & Shocked Enemies
       let burnCount = 0;
       let frostCount = 0;
+      let shockCount = 0;
       for (const e of state.enemies) {
         if (e.hp <= 0) continue;
         if (e.burnTimer > 0 && burnCount < 16 && Math.random() < 0.55) {
@@ -552,6 +577,16 @@ export class EffectsManager {
           const lift = e.flying ? 24 : 4;
           const ox = (Math.random() - 0.5) * e.radius * 1.2;
           this.spawnColdMist(e.x + ox, e.y - lift, 0.18, 0.56, 0.82, (Math.random() - 0.5) * 14, 14, e.freezeTimer > 0 ? 0.34 : 0.22);
+        }
+        if (e.shockTimer > 0 && shockCount < 14 && Math.random() < 0.58) {
+          shockCount += 1;
+          const lift = e.flying ? 26 : 10;
+          const ox = (Math.random() - 0.5) * e.radius * 1.2;
+          const oy = (Math.random() - 0.5) * e.radius * 0.8;
+          this.spawnSparks(e.x + ox, e.y - lift + oy, Math.random() < 0.5 ? 0x7dd3fc : 0xffffff, 2);
+          if (Math.random() < 0.38) {
+            this.spawnAdditiveGlow(e.x + ox, e.y - lift + oy, 0xbae6fd, 0.16, 0.34, 0.1, 0.72, VFX_TEX.PLASMA_FLARE);
+          }
         }
       }
 
@@ -1099,56 +1134,134 @@ export class EffectsManager {
     this.spawnSparks(x + facing * 28, y - 8, 0x7dd3fc, 10);
   }
 
+  private buildFractalBolt(a: Vec2, b: Vec2, depth: number, roughness: number): Vec2[] {
+    let pts: Vec2[] = [{ x: a.x, y: a.y }, { x: b.x, y: b.y }];
+    let disp = Math.max(12, Math.hypot(b.x - a.x, b.y - a.y) * roughness);
+    for (let d = 0; d < depth; d++) {
+      const next: Vec2[] = [pts[0]];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[i];
+        const p1 = pts[i + 1];
+        const dx = p1.x - p0.x;
+        const dy = p1.y - p0.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len;
+        const ny = dx / len;
+        const offset = (Math.random() - 0.5) * disp;
+        next.push({
+          x: (p0.x + p1.x) * 0.5 + nx * offset,
+          y: (p0.y + p1.y) * 0.5 + ny * offset,
+        });
+        next.push(p1);
+      }
+      pts = next;
+      disp *= 0.54;
+    }
+    return pts;
+  }
+
+  private buildLightningBranches(boltPts: Vec2[], count: number, maxLen: number): Vec2[][] {
+    const out: Vec2[][] = [];
+    if (boltPts.length < 4) return out;
+    const baseAngle = Math.atan2(
+      boltPts[boltPts.length - 1].y - boltPts[0].y,
+      boltPts[boltPts.length - 1].x - boltPts[0].x,
+    );
+    for (let i = 0; i < count; i++) {
+      const idx = Math.max(1, Math.min(boltPts.length - 2, Math.floor(((i + 0.5) / count) * (boltPts.length - 2)) + 1));
+      const root = boltPts[idx];
+      const side = i % 2 === 0 ? 1 : -1;
+      const ang = baseAngle + side * (0.42 + Math.random() * 0.65);
+      const len = maxLen * (0.52 + Math.random() * 0.58);
+      const tip = {
+        x: root.x + Math.cos(ang) * len,
+        y: root.y + Math.sin(ang) * len,
+      };
+      const branch = this.buildFractalBolt(root, tip, 2, 0.28);
+      out.push(branch);
+      // Secondary micro-fork splitting off the primary leader tendril
+      if (maxLen >= 34 && branch.length >= 3 && Math.random() < 0.65) {
+        const forkRoot = branch[Math.floor(branch.length / 2)];
+        const forkAng = ang + side * (0.35 + Math.random() * 0.45);
+        const forkLen = len * 0.48;
+        out.push(
+          this.buildFractalBolt(
+            forkRoot,
+            { x: forkRoot.x + Math.cos(forkAng) * forkLen, y: forkRoot.y + Math.sin(forkAng) * forkLen },
+            1,
+            0.3,
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  private pushIonizedScorch(x: number, y: number, radius: number, life = 2.2): void {
+    if (this.ionizedScorches.length >= 24) {
+      this.ionizedScorches.shift();
+    }
+    this.ionizedScorches.push({
+      x,
+      y,
+      radius,
+      life,
+      maxLife: life,
+      seed: Math.random() * Math.PI * 2,
+    });
+  }
+
+  private pushThundercloud(x: number, y: number, radius: number, life: number): void {
+    if (this.thunderclouds.length >= 8) {
+      this.thunderclouds.shift();
+    }
+    this.thunderclouds.push({
+      x,
+      y,
+      radius,
+      life,
+      maxLife: life,
+      seed: Math.random() * Math.PI * 2,
+    });
+    // Internal sheet-lightning additive cloud flash
+    this.spawnAdditiveGlow(x, y, 0x93c5fd, radius / 48, radius / 30, life * 0.42, 0.64);
+    this.spawnAdditiveGlow(x + (Math.random() - 0.5) * radius * 0.4, y, 0xe0f2fe, 0.48, 1.05, 0.2, 0.78, VFX_TEX.PLASMA_FLARE);
+  }
+
   spawnChainLightning(points: Vec2[], level: number): void {
     if (points.length < 2) return;
     const isLv4 = level >= 4;
+    const anchors: [Vec2, Vec2][] = [];
     const segments: Vec2[][] = [];
     const branches: Vec2[][] = [];
+
+    // Spire discharge corona at the Mage tower origin
+    const origin = points[0];
+    this.spawnAdditiveGlow(origin.x, origin.y, isLv4 ? 0x7dd3fc : 0xc084fc, 0.36, 0.72, 0.16, 0.72, VFX_TEX.PLASMA_FLARE);
 
     for (let i = 0; i < points.length - 1; i++) {
       const a = points[i];
       const b = points[i + 1];
-      const dist = Math.hypot(b.x - a.x, b.y - a.y);
-      const steps = Math.max(4, Math.min(10, Math.round(dist / (isLv4 ? 18 : 22))));
-      const sub: Vec2[] = [a];
-      const perpX = dist > 0.001 ? -(b.y - a.y) / dist : 0;
-      const perpY = dist > 0.001 ? (b.x - a.x) / dist : 0;
-      for (let s = 1; s < steps; s++) {
-        const t = s / steps;
-        const jag = (Math.random() - 0.5) * (isLv4 ? 26 : 18);
-        const pt = {
-          x: a.x + (b.x - a.x) * t + perpX * jag,
-          y: a.y + (b.y - a.y) * t + perpY * jag,
-        };
-        sub.push(pt);
-
-        // Forked secondary lightning tendrils shooting off the bolt!
-        if ((isLv4 && s % 2 === 1) || (!isLv4 && s === Math.floor(steps / 2))) {
-          const ang = Math.atan2(b.y - a.y, b.x - a.x) + (Math.random() > 0.5 ? 1 : -1) * (0.55 + Math.random() * 0.6);
-          const bLen = (isLv4 ? 24 : 15) + Math.random() * (isLv4 ? 22 : 10);
-          const mid = {
-            x: pt.x + Math.cos(ang) * (bLen * 0.5) + (Math.random() - 0.5) * 8,
-            y: pt.y + Math.sin(ang) * (bLen * 0.5) + (Math.random() - 0.5) * 8,
-          };
-          const tip = {
-            x: pt.x + Math.cos(ang) * bLen,
-            y: pt.y + Math.sin(ang) * bLen,
-          };
-          branches.push([pt, mid, tip]);
-        }
-      }
-      sub.push(b);
+      anchors.push([{ x: a.x, y: a.y }, { x: b.x, y: b.y }]);
+      const sub = this.buildFractalBolt(a, b, isLv4 ? 4 : 3, isLv4 ? 0.25 : 0.2);
       segments.push(sub);
 
-      // Electric impact burst & ground shock ring on every chained target!
-      this.spawnSparks(b.x, b.y, isLv4 ? 0x7dd3fc : 0xc084fc, isLv4 ? 10 : 6);
+      // Forked stepped-leader lightning tendrils shooting off the bolt!
+      const hopBranches = this.buildLightningBranches(sub, isLv4 ? 3 : 2, isLv4 ? 46 : 26);
+      branches.push(...hopBranches);
+
+      // Additive plasma impact flare, high-energy sparks & ionized ground scorch on every chained target!
+      this.spawnAdditiveGlow(b.x, b.y - 4, isLv4 ? 0xe0f2fe : 0xf5d0fe, isLv4 ? 0.56 : 0.36, isLv4 ? 1.24 : 0.78, 0.18, 0.88, VFX_TEX.PLASMA_FLARE);
+      this.spawnAdditiveGlow(b.x, b.y - 2, isLv4 ? 0x60a5fa : 0xa855f7, isLv4 ? 0.65 : 0.44, isLv4 ? 1.38 : 0.9, 0.26, 0.62);
+      this.pushIonizedScorch(b.x, b.y + 5, isLv4 ? 26 : 17, isLv4 ? 2.4 : 1.7);
+      this.spawnSparks(b.x, b.y, isLv4 ? 0x7dd3fc : 0xc084fc, isLv4 ? 11 : 7);
+      this.spawnSparks(b.x, b.y, 0xffffff, isLv4 ? 6 : 3);
       if (isLv4) {
-        this.spawnSparks(b.x, b.y, 0xffffff, 5);
         this.shockwaves.push({
           x: b.x,
           y: b.y + 4,
           radius: 6,
-          maxRadius: i === 0 ? 44 : 28,
+          maxRadius: i === 0 ? 48 : 30,
           life: 0.28,
           maxLife: 0.28,
           color: 0x7dd3fc,
@@ -1157,29 +1270,32 @@ export class EffectsManager {
       }
     }
 
-    // Level 4 Storm Archmage: Dramatic vertical SKY THUNDERBOLT slamming into the primary target!
+    // Level 4 Storm Archmage: Gathering thundercloud + dramatic fractal SKY THUNDERBOLT slamming into primary target!
+    let skyAnchor: [Vec2, Vec2] | undefined;
     let skyStrike: Vec2[] | undefined;
+    let skyBranches: Vec2[][] | undefined;
     if (isLv4 && points.length >= 2) {
       const target = points[1];
-      skyStrike = [];
-      const topY = Math.max(0, target.y - 260);
-      const skySteps = 8;
-      for (let k = 0; k <= skySteps; k++) {
-        const t = k / skySteps;
-        const jx = k === 0 || k === skySteps ? 0 : (Math.random() - 0.5) * 34;
-        skyStrike.push({
-          x: target.x + jx,
-          y: topY + (target.y - topY) * t,
-        });
-      }
+      const topY = Math.max(22, target.y - 265);
+      const fromPt = { x: target.x + (Math.random() - 0.5) * 26, y: topY };
+      const toPt = { x: target.x, y: target.y };
+      skyAnchor = [fromPt, toPt];
+      skyStrike = this.buildFractalBolt(fromPt, toPt, 4, 0.22);
+      skyBranches = this.buildLightningBranches(skyStrike, 4, 58);
+      this.pushThundercloud(fromPt.x, fromPt.y, 64, 0.68);
+      this.spawnAdditiveGlow(target.x, target.y, 0xffffff, 0.72, 1.55, 0.22, 0.95, VFX_TEX.PLASMA_FLARE);
     }
 
     this.lightningBolts.push({
+      anchors,
       segments,
       branches,
+      skyAnchor,
       skyStrike,
-      life: isLv4 ? 0.36 : 0.28,
-      maxLife: isLv4 ? 0.36 : 0.28,
+      skyBranches,
+      rejitterTimer: 0.048,
+      life: isLv4 ? 0.38 : 0.3,
+      maxLife: isLv4 ? 0.38 : 0.3,
       level,
     });
   }
@@ -1384,39 +1500,61 @@ export class EffectsManager {
   }
 
   spawnMageTempest(fromX: number, fromY: number, strikes: Vec2[]): void {
-    // Dramatic Sky Tempest: vertical jagged thunderbolts crashing from the heavens onto every struck enemy!
-    for (const pt of strikes) {
-      const skyStrike: Vec2[] = [];
-      const topY = Math.max(0, pt.y - 290);
-      const steps = 8;
-      for (let k = 0; k <= steps; k++) {
-        const t = k / steps;
-        const jx = k === 0 || k === steps ? 0 : (Math.random() - 0.5) * 34;
-        skyStrike.push({ x: pt.x + jx, y: topY + (pt.y - topY) * t });
+    // Dramatic Sky Tempest: gathering thundercloud vortex overhead + forked fractal sky bolts crashing down!
+    if (strikes.length > 0) {
+      let cx = 0;
+      let cy = 0;
+      for (const s of strikes) {
+        cx += s.x;
+        cy += s.y;
       }
+      cx /= strikes.length;
+      cy /= strikes.length;
+      this.pushThundercloud(cx, Math.max(28, cy - 255), 118, 0.98);
+    }
+
+    // Tower channel flare
+    this.spawnAdditiveGlow(fromX, fromY, 0x7dd3fc, 0.58, 1.32, 0.26, 0.86, VFX_TEX.PLASMA_FLARE);
+
+    for (const pt of strikes) {
+      const topY = Math.max(22, pt.y - 280);
+      const cloudPt = { x: pt.x + (Math.random() - 0.5) * 38, y: topY };
+      const skyStrike = this.buildFractalBolt(cloudPt, pt, 4, 0.24);
+      const skyBranches = this.buildLightningBranches(skyStrike, 4, 68);
+      const conduit = this.buildFractalBolt({ x: fromX, y: fromY }, pt, 3, 0.19);
+      const conduitBranches = this.buildLightningBranches(conduit, 2, 34);
+
       this.lightningBolts.push({
-        segments: [[{ x: fromX, y: fromY }, pt]],
-        branches: [],
+        anchors: [[{ x: fromX, y: fromY }, { x: pt.x, y: pt.y }]],
+        segments: [conduit],
+        branches: conduitBranches,
+        skyAnchor: [cloudPt, { x: pt.x, y: pt.y }],
         skyStrike,
-        life: 0.44,
-        maxLife: 0.44,
+        skyBranches,
+        rejitterTimer: 0.045,
+        life: 0.48,
+        maxLife: 0.48,
         level: 5,
       });
+
+      this.pushIonizedScorch(pt.x, pt.y + 6, 34, 2.8);
+      this.spawnAdditiveGlow(pt.x, pt.y - 4, 0xffffff, 0.78, 1.72, 0.24, 0.96, VFX_TEX.PLASMA_FLARE);
+      this.spawnAdditiveGlow(pt.x, pt.y, 0x60a5fa, 0.9, 1.9, 0.36, 0.72);
       this.shockwaves.push({
         x: pt.x,
         y: pt.y + 4,
         radius: 6,
-        maxRadius: 46,
-        life: 0.34,
-        maxLife: 0.34,
+        maxRadius: 52,
+        life: 0.36,
+        maxLife: 0.36,
         color: 0x7dd3fc,
-        lineWidth: 4.5,
+        lineWidth: 4.8,
       });
-      this.spawnSparks(pt.x, pt.y, 0x93c5fd, 9);
-      this.spawnSparks(pt.x, pt.y, 0xffffff, 5);
+      this.spawnSparks(pt.x, pt.y, 0x93c5fd, 12);
+      this.spawnSparks(pt.x, pt.y, 0xffffff, 7);
     }
     this.spawnFloatingText(fromX, fromY - 24, 'SKY TEMPEST!', '#bae6fd', 16, 30);
-    this.addTrauma(0.14);
+    this.addTrauma(0.18);
   }
 
   spawnInfernoNova(x: number, y: number, radius: number): void {
@@ -2193,6 +2331,39 @@ export class EffectsManager {
       this.scorchGraphics.fillEllipse(sc.x, sc.y + 3, sc.radius * 2, sc.radius * 1.15);
     }
 
+    // Ionized Lightning Ground Scorches: ozone burn mark + flickering residual blue-white ground static!
+    for (let i = this.ionizedScorches.length - 1; i >= 0; i--) {
+      const isc = this.ionizedScorches[i];
+      isc.life -= realDt;
+      if (isc.life <= 0) {
+        this.ionizedScorches.splice(i, 1);
+        continue;
+      }
+      const norm = isc.life / isc.maxLife;
+      // Charred lightning strike core
+      this.scorchGraphics.fillStyle(0x0f172a, 0.42 * norm);
+      this.scorchGraphics.fillEllipse(isc.x, isc.y, isc.radius * 1.85, isc.radius * 0.98);
+      // Residual crackling static ring & radiating ground forks during first 60% of lifetime
+      if (norm > 0.35) {
+        const sparkAlpha = ((norm - 0.35) / 0.65) * (0.55 + Math.sin(this.fxTimeSec * 48 + isc.seed) * 0.35);
+        this.scorchGraphics.lineStyle(1.4, 0x7dd3fc, sparkAlpha * 0.72);
+        this.scorchGraphics.strokeEllipse(isc.x, isc.y, isc.radius * 1.7, isc.radius * 0.9);
+        const tickSeed = Math.floor(this.fxTimeSec * 16 + isc.seed * 7);
+        for (let k = 0; k < 4; k++) {
+          const a = isc.seed + (Math.PI * 2 * k) / 4 + ((tickSeed * 13 + k * 7) % 10) * 0.06;
+          const r1 = isc.radius * 0.35;
+          const r2 = isc.radius * 0.92;
+          const midA = a + (((tickSeed + k) % 2 === 0 ? 1 : -1) * 0.24);
+          this.scorchGraphics.lineStyle(1.3, 0xe0f2fe, sparkAlpha * 0.88);
+          this.scorchGraphics.beginPath();
+          this.scorchGraphics.moveTo(isc.x + Math.cos(a) * r1, isc.y + Math.sin(a) * r1 * 0.52);
+          this.scorchGraphics.lineTo(isc.x + Math.cos(midA) * ((r1 + r2) * 0.5), isc.y + Math.sin(midA) * ((r1 + r2) * 0.5) * 0.52);
+          this.scorchGraphics.lineTo(isc.x + Math.cos(a) * r2, isc.y + Math.sin(a) * r2 * 0.52);
+          this.scorchGraphics.strokePath();
+        }
+      }
+    }
+
     // Spreading dendritic ground frost rime patches that freeze rapidly and melt inward!
     for (let i = this.frostRimes.length - 1; i >= 0; i--) {
       const fr = this.frostRimes[i];
@@ -2366,7 +2537,39 @@ export class EffectsManager {
       this.fxGraphics.strokePath();
     }
 
-    // Chain Lightning electric arcs & Level 4 Storm Thunderbolts!
+    // Gathering Sky Tempest & Storm Archmage Thundercloud Vortices!
+    for (let i = this.thunderclouds.length - 1; i >= 0; i--) {
+      const tc = this.thunderclouds[i];
+      tc.life -= realDt;
+      if (tc.life <= 0) {
+        this.thunderclouds.splice(i, 1);
+        continue;
+      }
+      const p = 1 - tc.life / tc.maxLife;
+      const alpha = Math.sin(Math.min(1, p * 4.5) * Math.PI * 0.5) * Math.min(1, (1 - p) * 2.2);
+      const flash = Math.sin(this.fxTimeSec * 42 + tc.seed) > 0.35 ? 1 : 0.35;
+      const r = tc.radius * (0.85 + p * 0.25);
+
+      // Swirling layered dark-indigo storm cloud silhouette
+      this.fxGraphics.fillStyle(0x0f172a, 0.55 * alpha);
+      this.fxGraphics.fillEllipse(tc.x, tc.y, r * 2.2, r * 0.92);
+      this.fxGraphics.fillStyle(0x1e293b, 0.58 * alpha);
+      this.fxGraphics.fillEllipse(tc.x - r * 0.48, tc.y + 4, r * 1.15, r * 0.62);
+      this.fxGraphics.fillEllipse(tc.x + r * 0.46, tc.y + 3, r * 1.18, r * 0.6);
+
+      // Internal illuminated sheet-lightning veins glowing through the cloud belly
+      this.fxGraphics.fillStyle(0x60a5fa, 0.34 * alpha * flash);
+      this.fxGraphics.fillEllipse(tc.x, tc.y + 5, r * 1.35, r * 0.44);
+      this.fxGraphics.lineStyle(2.0, 0xe0f2fe, 0.72 * alpha * flash);
+      this.fxGraphics.beginPath();
+      this.fxGraphics.moveTo(tc.x - r * 0.55, tc.y + 4);
+      this.fxGraphics.lineTo(tc.x - r * 0.15, tc.y - 4);
+      this.fxGraphics.lineTo(tc.x + r * 0.18, tc.y + 7);
+      this.fxGraphics.lineTo(tc.x + r * 0.52, tc.y - 1);
+      this.fxGraphics.strokePath();
+    }
+
+    // Fractal Crackling Chain Lightning Arcs & Storm Thunderbolts (live sub-frame re-jitter)!
     for (let i = this.lightningBolts.length - 1; i >= 0; i--) {
       const bolt = this.lightningBolts[i];
       bolt.life -= realDt;
@@ -2375,19 +2578,38 @@ export class EffectsManager {
         continue;
       }
       const norm = bolt.life / bolt.maxLife;
-      const flicker = norm > 0.45 ? (Math.sin(bolt.life * 85) > -0.35 ? 1 : 0.55) : 1;
-      const alpha = Math.min(1, norm * 1.45) * flicker;
       const isLv4 = bolt.level >= 4;
 
-      // Level 4 Sky Thunderbolt pillar striking down from the clouds!
+      // Live crackling re-jitter every ~48ms so bolts visibly writhe & snap!
+      bolt.rejitterTimer -= realDt;
+      if (bolt.rejitterTimer <= 0 && norm > 0.18) {
+        bolt.rejitterTimer = 0.048;
+        const roughScale = 0.65 + norm * 0.35;
+        bolt.segments = bolt.anchors.map(([a, b]) =>
+          this.buildFractalBolt(a, b, isLv4 ? 4 : 3, (isLv4 ? 0.24 : 0.19) * roughScale),
+        );
+        bolt.branches = [];
+        for (const seg of bolt.segments) {
+          bolt.branches.push(...this.buildLightningBranches(seg, isLv4 ? 3 : 2, isLv4 ? 44 : 24));
+        }
+        if (bolt.skyAnchor) {
+          bolt.skyStrike = this.buildFractalBolt(bolt.skyAnchor[0], bolt.skyAnchor[1], 4, 0.22 * roughScale);
+          bolt.skyBranches = this.buildLightningBranches(bolt.skyStrike, 4, 58);
+        }
+      }
+
+      const flicker = norm > 0.35 ? (Math.sin(bolt.life * 95 + i) > -0.4 ? 1 : 0.62) : 1;
+      const alpha = Math.min(1, norm * 1.55) * flicker;
+
+      // Level 4 / Sky Tempest vertical thunderbolt pillar striking from the storm clouds!
       if (bolt.skyStrike && bolt.skyStrike.length >= 2) {
         const skyPts = bolt.skyStrike;
-        this.fxGraphics.lineStyle(22, 0x60a5fa, alpha * 0.28);
+        this.fxGraphics.lineStyle(24, 0x3b82f6, alpha * 0.26);
         this.fxGraphics.beginPath();
         skyPts.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
         this.fxGraphics.strokePath();
 
-        this.fxGraphics.lineStyle(11, 0x93c5fd, alpha * 0.78);
+        this.fxGraphics.lineStyle(11.5, 0x7dd3fc, alpha * 0.78);
         this.fxGraphics.beginPath();
         skyPts.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
         this.fxGraphics.strokePath();
@@ -2397,16 +2619,30 @@ export class EffectsManager {
         skyPts.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
         this.fxGraphics.strokePath();
 
+        // Dramatic forked side tendrils erupting from the sky thunderbolt
+        if (bolt.skyBranches) {
+          for (const sbr of bolt.skyBranches) {
+            this.fxGraphics.lineStyle(5.2, 0x60a5fa, alpha * 0.45);
+            this.fxGraphics.beginPath();
+            sbr.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
+            this.fxGraphics.strokePath();
+            this.fxGraphics.lineStyle(2.1, 0xffffff, alpha * 0.92);
+            this.fxGraphics.beginPath();
+            sbr.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
+            this.fxGraphics.strokePath();
+          }
+        }
+
         const strikeEnd = skyPts[skyPts.length - 1];
-        this.fxGraphics.fillStyle(0x93c5fd, alpha * 0.5);
-        this.fxGraphics.fillCircle(strikeEnd.x, strikeEnd.y, 22);
-        this.fxGraphics.fillStyle(0xffffff, alpha * 0.95);
-        this.fxGraphics.fillCircle(strikeEnd.x, strikeEnd.y, 9);
+        this.fxGraphics.fillStyle(0x93c5fd, alpha * 0.55);
+        this.fxGraphics.fillCircle(strikeEnd.x, strikeEnd.y, 24);
+        this.fxGraphics.fillStyle(0xffffff, alpha * 0.96);
+        this.fxGraphics.fillCircle(strikeEnd.x, strikeEnd.y, 10);
       }
 
-      // Main chained arcs (heavier, brighter electric blue-violet-white!)
+      // Main chained arcs (3-pass outer plasma halo + mid electric corona + razor white-hot filament)
       for (const seg of bolt.segments) {
-        this.fxGraphics.lineStyle(isLv4 ? 14 : 9, isLv4 ? 0x60a5fa : 0xa855f7, alpha * (isLv4 ? 0.45 : 0.38));
+        this.fxGraphics.lineStyle(isLv4 ? 15 : 9.5, isLv4 ? 0x3b82f6 : 0x9333ea, alpha * (isLv4 ? 0.36 : 0.34));
         this.fxGraphics.beginPath();
         seg.forEach((pt, idx) => {
           if (idx === 0) this.fxGraphics.moveTo(pt.x, pt.y);
@@ -2414,7 +2650,7 @@ export class EffectsManager {
         });
         this.fxGraphics.strokePath();
 
-        this.fxGraphics.lineStyle(isLv4 ? 6.8 : 4.2, isLv4 ? 0xc4b5fd : 0xe879f9, alpha * 0.92);
+        this.fxGraphics.lineStyle(isLv4 ? 6.8 : 4.2, isLv4 ? 0x93c5fd : 0xe879f9, alpha * 0.92);
         this.fxGraphics.beginPath();
         seg.forEach((pt, idx) => {
           if (idx === 0) this.fxGraphics.moveTo(pt.x, pt.y);
@@ -2422,7 +2658,7 @@ export class EffectsManager {
         });
         this.fxGraphics.strokePath();
 
-        this.fxGraphics.lineStyle(isLv4 ? 3.4 : 2.1, 0xffffff, alpha);
+        this.fxGraphics.lineStyle(isLv4 ? 3.2 : 2.1, 0xffffff, alpha);
         this.fxGraphics.beginPath();
         seg.forEach((pt, idx) => {
           if (idx === 0) this.fxGraphics.moveTo(pt.x, pt.y);
@@ -2431,20 +2667,20 @@ export class EffectsManager {
         this.fxGraphics.strokePath();
 
         const end = seg[seg.length - 1];
-        this.fxGraphics.fillStyle(isLv4 ? 0x93c5fd : 0xf5d0fe, alpha * 0.9);
-        this.fxGraphics.fillCircle(end.x, end.y, isLv4 ? 11 : 6.5);
+        this.fxGraphics.fillStyle(isLv4 ? 0x93c5fd : 0xf5d0fe, alpha * 0.92);
+        this.fxGraphics.fillCircle(end.x, end.y, isLv4 ? 11.5 : 7);
         this.fxGraphics.fillStyle(0xffffff, alpha);
-        this.fxGraphics.fillCircle(end.x, end.y, isLv4 ? 5 : 3.2);
+        this.fxGraphics.fillCircle(end.x, end.y, isLv4 ? 5.2 : 3.2);
       }
 
-      // Forked crackling lightning branches!
+      // Forked crackling stepped-leader lightning branches!
       for (const br of bolt.branches) {
-        this.fxGraphics.lineStyle(isLv4 ? 4.2 : 2.6, isLv4 ? 0x7dd3fc : 0xd8b4fe, alpha * 0.72);
+        this.fxGraphics.lineStyle(isLv4 ? 4.4 : 2.8, isLv4 ? 0x7dd3fc : 0xd8b4fe, alpha * 0.68);
         this.fxGraphics.beginPath();
         br.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
         this.fxGraphics.strokePath();
 
-        this.fxGraphics.lineStyle(isLv4 ? 1.8 : 1.1, 0xffffff, alpha * 0.9);
+        this.fxGraphics.lineStyle(isLv4 ? 1.8 : 1.15, 0xffffff, alpha * 0.92);
         this.fxGraphics.beginPath();
         br.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
         this.fxGraphics.strokePath();
@@ -2904,6 +3140,8 @@ export class EffectsManager {
     this.windblasts = [];
     this.lineBeams = [];
     this.scorches = [];
+    this.ionizedScorches = [];
+    this.thunderclouds = [];
     this.frostRimes = [];
     this.iceShards = [];
   }

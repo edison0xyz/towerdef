@@ -16,7 +16,7 @@ import type {
   WaveDefinition,
 } from './types.ts';
 
-export const GAME_VERSION = '2.0.0';
+export const GAME_VERSION = '2.1.0';
 export const GAME_WIDTH = 1280;
 export const GAME_HEIGHT = 720;
 export const SELL_REFUND_RATE = 0.7;
@@ -31,11 +31,23 @@ export interface ChangelogEntry {
   version: string;
   date: string;
   title: string;
-  tags: ('BALANCE' | 'HEROES' | 'MONSTERS' | 'MODE' | 'UI')[];
+  tags: ('BALANCE' | 'HEROES' | 'MONSTERS' | 'MODE' | 'UI' | 'VFX')[];
   changes: string[];
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '2.1.0',
+    date: '2026-12-08',
+    title: 'Realistic Elemental VFX Overhaul (Fire, Ice & Lightning)',
+    tags: ['VFX', 'UI'],
+    changes: [
+      'Added a pooled WebGL Additive Glow & Volumetric Vapor layer with procedural soft-alpha flame, smoke, frost-flake, and plasma-flare textures.',
+      'Overhauled Fire VFX: multi-stage blackbody flame color-temperature ramps (white-hot core to orange-crimson to dark ember), billowing dark smoke plumes, cracked-lava molten burn zones, fluid teardrop fireball comets, and burning enemy flames.',
+      'Overhauled Ice VFX: spreading dendritic ground frost rime patches that melt inward, heavy sinking cold frost mist, refractive specular sheen sweeps on frozen crystal spires, icicle snowflake trails, and tumbling faceted ice-shatter debris with crisp shatter SFX when frozen foes thaw or die.',
+      'Overhauled Lightning VFX: recursive fractal midpoint-displacement arcs with live sub-frame crackling re-jitter, secondary forked leader tendrils, additive plasma corona flares, ionized ground scorches, gathering Sky Tempest thundercloud vortices, and live static arcs hugging electrocuted enemies.',
+    ],
+  },
   {
     version: '2.0.0',
     date: '2026-12-08',
