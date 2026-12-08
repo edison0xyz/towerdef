@@ -56,13 +56,15 @@ export type EnemyType =
   | 'golem'
   | 'voiddragon';
 export type DamageType = 'physical' | 'magic' | 'explosive' | 'frost' | 'fire';
-export type TargetingMode = 'first' | 'strongest' | 'closest';
+export type ElementalComboType = 'shatter' | 'thermal_shock' | 'superconduct';
+export type TargetingMode = 'first' | 'strongest' | 'weakest' | 'last' | 'closest';
 export type SpellType = 'reinforcements' | 'meteor';
 export type GameStatus = 'playing' | 'victory' | 'defeat';
 export type MapId = 'highlands' | 'frostpeak' | 'caldera' | 'shadowmire' | 'citadel' | 'sunken_dunes' | 'stormspire';
 export type BiomeType = 'meadow' | 'snow' | 'volcanic' | 'swamp' | 'abyss' | 'desert' | 'storm';
 export type DifficultyId = 'normal' | 'veteran' | 'heroic';
 export type DamageBubbleMode = 'graphical' | 'minimal' | 'disable';
+export type GraphicsQuality = 'high' | 'balanced' | 'low';
 
 export interface DifficultyConfig {
   id: DifficultyId;
@@ -391,6 +393,9 @@ export interface EnemyEntity {
   burnTickTimer: number;
   burnSource?: DamageSourceKey;
   shockTimer: number;
+  comboCooldown?: number;
+  armorShredTimer?: number;
+  armorShredAmount?: number;
   facing: number;
   hurtFlash: number;
   attackAnim: number;
@@ -701,6 +706,15 @@ export type GameEvent =
       bonusPct?: number;
       duration?: number;
     }
+  | {
+      type: 'elemental_combo';
+      combo: ElementalComboType;
+      x: number;
+      y: number;
+      bonusDamage: number;
+      arcToX?: number;
+      arcToY?: number;
+    }
   | { type: 'game_ended'; status: 'victory' | 'defeat'; score: number; stars: number };
 
 export interface GameState {
@@ -708,7 +722,8 @@ export interface GameState {
   difficulty: DifficultyId;
   status: GameStatus;
   paused: boolean;
-  speedMultiplier: 1 | 2;
+  speedMultiplier: 1 | 2 | 3;
+  autoCallWave?: boolean;
   gold: number;
   lives: number;
   maxLives: number;
@@ -758,11 +773,19 @@ export interface MapRecord {
 }
 
 export interface PersistedProgress {
+  version?: number;
   bestScore: number;
   bestWave: number;
   bestStars: number;
   victories: number;
   muted: boolean;
+  masterVolume: number;
+  musicVolume: number;
+  sfxVolume: number;
+  shakeStrength: number;
+  reduceFlashing: boolean;
+  graphicsQuality: GraphicsQuality;
+  autoCallWave: boolean;
   damageBubbleMode: DamageBubbleMode;
   lastMapId: MapId;
   lastDifficulty: DifficultyId;

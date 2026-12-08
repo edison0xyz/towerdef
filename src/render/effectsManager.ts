@@ -1,5 +1,13 @@
 import Phaser from 'phaser';
-import type { DamageBubbleMode, DamageSourceKey, DamageType, EnemyType, GameState, Vec2 } from '../rules/types.ts';
+import type {
+  DamageBubbleMode,
+  DamageSourceKey,
+  DamageType,
+  ElementalComboType,
+  EnemyType,
+  GameState,
+  Vec2,
+} from '../rules/types.ts';
 import { getCameraBaseScroll, RENDER_DPR, uiTextStyle } from '../ui/typography.ts';
 import { ensureVfxTextures, sampleFireColor, VFX_ATLAS_KEY, VFX_FRAME, VFX_TEX } from './vfxTextures.ts';
 import { addGameSprite, hasGameSprite, setGameSpriteFrame } from './spriteManager.ts';
@@ -2706,6 +2714,60 @@ export class EffectsManager {
     this.spawnSparks(x, y - 10, 0xffe478, 18);
     const label = level === 3 ? 'LEVEL 3! CHOOSE WEAPON!' : `LEVEL UP! Lv.${level}`;
     this.spawnFloatingText(x, y - 36, label, '#ffe46b', 18, 30);
+  }
+
+  spawnElementalCombo(
+    combo: ElementalComboType,
+    x: number,
+    y: number,
+    arcToX?: number,
+    arcToY?: number,
+  ): void {
+    if (combo === 'shatter') {
+      this.shockwaves.push({
+        x,
+        y,
+        radius: 6,
+        maxRadius: 42,
+        life: 0.28,
+        maxLife: 0.28,
+        color: 0x7dd3fc,
+        lineWidth: 3.6,
+      });
+      this.spawnAdditiveGlow(x, y, 0xbae6fd, 0.5, 0.14, 0.18, 0.72, VFX_TEX.PLASMA_FLARE);
+      this.spawnSparks(x, y, 0xe0f2fe, 9);
+      this.spawnFloatingText(x, y - 24, '❄ SHATTER!', '#7dd3fc', 13, 38);
+    } else if (combo === 'thermal_shock') {
+      this.shockwaves.push({
+        x,
+        y,
+        radius: 8,
+        maxRadius: 48,
+        life: 0.34,
+        maxLife: 0.34,
+        color: 0xff8a3d,
+        lineWidth: 3.8,
+      });
+      for (let i = 0; i < 4; i++) {
+        this.spawnSmokePuff(x + (Math.random() - 0.5) * 16, y - 6, 0.22, 0.72, 0.65, 0xe2e8f0, 0.42);
+      }
+      this.spawnAdditiveGlow(x, y, 0xff9f43, 0.55, 0.9, 0.22, 0.55);
+      this.spawnFloatingText(x, y - 26, '♨ THERMAL SHOCK!', '#ffb74d', 13, 40);
+    } else {
+      // Superconduct: crackling conductive surge + optional bolt to second enemy!
+      this.spawnAdditiveGlow(x, y, 0x38bdf8, 0.55, 0.16, 0.18, 0.85, VFX_TEX.PLASMA_FLARE);
+      this.spawnSparks(x, y, 0x7dd3fc, 8);
+      if (arcToX !== undefined && arcToY !== undefined) {
+        this.spawnChainLightning(
+          [
+            { x, y },
+            { x: arcToX, y: arcToY },
+          ],
+          3,
+        );
+      }
+      this.spawnFloatingText(x, y - 24, '⚡ SUPERCONDUCT!', '#67e8f9', 13, 38);
+    }
   }
 
   spawnHealPulse(x: number, y: number, radius: number, amount: number): void {

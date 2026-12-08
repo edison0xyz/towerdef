@@ -88,6 +88,7 @@ export class BattleScene extends Phaser.Scene {
     const difficulty = data?.difficulty ?? saved.lastDifficulty;
     const heroId = data?.heroId ?? saved.lastHeroId;
     this.state = createGameState(mapId, difficulty, heroId);
+    this.state.autoCallWave = saved.autoCallWave;
     this.interactionMode = { kind: 'idle' };
     this.hoveredPlotId = null;
     this.previewRange = null;
@@ -409,7 +410,7 @@ export class BattleScene extends Phaser.Scene {
   }
 
   public toggleSpeed(): void {
-    this.state.speedMultiplier = this.state.speedMultiplier === 1 ? 2 : 1;
+    this.state.speedMultiplier = this.state.speedMultiplier === 1 ? 2 : this.state.speedMultiplier === 2 ? 3 : 1;
     this.events.emit('ui-changed');
   }
 
@@ -765,6 +766,12 @@ export class BattleScene extends Phaser.Scene {
         }
         break;
       }
+      case 'elemental_combo':
+        this.effects.spawnElementalCombo(ev.combo, ev.x, ev.y, ev.arcToX, ev.arcToY);
+        if (ev.combo === 'shatter') soundEngine.playIceShatter(true);
+        else if (ev.combo === 'thermal_shock') soundEngine.playFireblastImpact(false);
+        else soundEngine.playChainLightning(2);
+        break;
       case 'game_ended': {
         const won = ev.status === 'victory';
         if (won) soundEngine.playVictory();

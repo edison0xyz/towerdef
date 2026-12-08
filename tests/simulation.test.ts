@@ -151,6 +151,8 @@ test('building, upgrading (1->2->3), cycling targeting, and selling grants exact
   assert.ok(tower);
   assert.equal(tower.targeting, 'first');
   assert.equal(cycleTowerTargeting(state, tower.id), 'strongest');
+  assert.equal(cycleTowerTargeting(state, tower.id), 'weakest');
+  assert.equal(cycleTowerTargeting(state, tower.id), 'last');
   assert.equal(cycleTowerTargeting(state, tower.id), 'closest');
   assert.equal(cycleTowerTargeting(state, tower.id), 'first');
 
@@ -2298,4 +2300,104 @@ test('v3.1.0: Endless Lv.6+ Overcharge tower upgrades scale gold steeply & boost
   const dmgEvents = drainEvents(state).filter((e) => e.type === 'damage_dealt');
   assert.ok(dmgEvents.some((e) => e.source === 'hero'), 'Hero attacks must emit damage_dealt with source="hero"');
   assert.ok(dmgEvents.some((e) => e.source === 'mage'), 'Tower attacks must emit damage_dealt with tower source');
+});
+
+test('v3.2: weakest & last targeting modes, 3x sub-stepped speed, and Elemental Tower Combos (Shatter, Thermal Shock, Superconduct)', () => {
+  // 1. Weakest & Last targeting modes
+  const state = createGameState('highlands', 'normal');
+  state.hero.alive = false;
+  state.hero.respawnTimer = 999;
+
+  const frontHigh = spawnEnemy(state, 'knight');
+  frontHigh.x = 520;
+  frontHigh.y = 300;
+  frontHigh.pathDistance = 600;
+
+  const midLow = spawnEnemy(state, 'goblin');
+  midLow.x = 510;
+  midLow.y = 300;
+  midLow.hp = 120;
+  midLow.pathDistance = 300;
+
+  const rearMid = spawnEnemy(state, 'orc');
+  rearMid.x = 500;
+  rearMid.y = 300;
+  rearMid.pathDistance = 80;
+
+  assert.equal(selectTowerTarget([frontHigh, midLow, rearMid], 510, 300, 200, 'weakest', true)?.id, midLow.id);
+  assert.equal(selectTowerTarget([frontHigh, midLow, rearMid], 510, 300, 200, 'last', true)?.id, rearMid.id);
+
+  // 2. 3x speed advances simulation cleanly with sub-stepping
+  const speedState = createGameState('highlands', 'normal');
+  speedState.hero.alive = false;
+  speedState.hero.respawnTimer = 999;
+  speedState.speedMultiplier = 3;
+  const runner = spawnEnemy(speedState, 'goblin');
+  stepSimulation(speedState, 0.05); // 0.15s total simulated across sub-steps
+  assert.ok(runner.pathDistance > ENEMY_DEFS.goblin.speed * 0.14, '3x speed should advance ~3x distance per frame');
+
+  // 3. Elemental Combos: Shatter (physical on frozen), Thermal Shock (fire on slowed -> armor shred), Superconduct (mage on slowed -> arc)
+  const comboState = createGameState('highlands', 'normal');
+  comboState.hero.alive = false;
+  comboState.hero.respawnTimer = 999;
+  comboState.gold = 5000;
+  const plot = getMapDef('highlands').plots[0];
+
+  // Shatter test: Archer hits a frozen Troll
+  const archer = buildTower(comboState, plot.id, 'archer')!;
+  const frozenTroll = spawnEnemy(comboState, 'troll');
+  frozenTroll.x = archer.x + 40;
+  frozenTroll.y = archer.y;
+  frozenTroll.freezeTimer = 2.0;
+  setSimulationRng(() => 0.5);
+  for (let i = 0; i < 35; i++) stepSimulation(comboState, 1 / 30);
+  const shatterEvents = drainEvents(comboState).filter((ev) => ev.type === 'elemental_combo' && ev.combo === 'shatter');
+  assert.ok(shatterEvents.length >= 1, 'Physical hit on frozen enemy should trigger SHATTER combo');
+
+  // Thermal Shock test: Fire hits a chilled Knight and shreds armor
+  const thermalState = createGameState('highlands', 'normal');
+  thermalState.hero.alive = false;
+  thermalState.hero.respawnTimer = 999;
+  thermalState.gold = 5000;
+  const hydra = buildTower(thermalState, plot.id, 'hydra')!;
+  const chilledKnight = spawnEnemy(thermalState, 'knight');
+  chilledKnight.x = hydra.x + 45;
+  chilledKnight.y = hydra.y;
+  chilledKnight.slowTimer = 3.0;
+  chilledKnight.slowFactor = 0.4;
+  for (let i = 0; i < 45; i++) stepSimulation(thermalState, 1 / 30);
+  const thermalEvents = drainEvents(thermalState).filter(
+    (ev) => ev.type === 'elemental_combo' && ev.combo === 'thermal_shock',
+  );
+  assert.ok(thermalEvents.length >= 1, 'Fire hit on chilled enemy should trigger THERMAL SHOCK combo');
+  assert.ok((chilledKnight.armorShredTimer ?? 0) > 0, 'Thermal Shock should apply temporary armor shred');
+
+  // Superconduct test: Mage hits chilled Troll near another enemy -> bonus conductive arc
+  const superState = createGameState('highlands', 'normal');
+  superState.hero.alive = false;
+  superState.hero.respawnTimer = 999;
+  superState.gold = 5000;
+  const mage = buildTower(superState, plot.id, 'mage')!;
+  const lane = getMapLanes('highlands')[0];
+  const near = closestPointOnPath(lane, mage.x, mage.y);
+  const chilledA = spawnEnemy(superState, 'troll');
+  chilledA.pathDistance = near.distance + 12;
+  const ptA = samplePath(lane, chilledA.pathDistance);
+  chilledA.x = ptA.x;
+  chilledA.y = ptA.y;
+  chilledA.slowTimer = 3.0;
+  chilledA.slowFactor = 0.4;
+  const nearbyB = spawnEnemy(superState, 'orc');
+  nearbyB.pathDistance = Math.max(0, near.distance - 24);
+  const ptB = samplePath(lane, nearbyB.pathDistance);
+  nearbyB.x = ptB.x;
+  nearbyB.y = ptB.y;
+  const bStartHp = nearbyB.hp;
+  for (let i = 0; i < 10; i++) stepSimulation(superState, 1 / 30);
+  const superEvents = drainEvents(superState).filter(
+    (ev) => ev.type === 'elemental_combo' && ev.combo === 'superconduct',
+  );
+  assert.ok(superEvents.length >= 1, 'Mage lightning on chilled enemy should trigger SUPERCONDUCT combo');
+  assert.ok(nearbyB.hp < bStartHp, 'Superconduct arc should damage nearby enemy');
+  setSimulationRng(() => Math.random());
 });

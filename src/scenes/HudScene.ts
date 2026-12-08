@@ -1558,6 +1558,8 @@ export class HudScene extends Phaser.Scene {
       const modeNames: Record<TowerEntity['targeting'], string> = {
         first: 'First',
         strongest: 'Strong',
+        weakest: 'Weak',
+        last: 'Last',
         closest: 'Close',
       };
       const btnG = this.add.graphics();
@@ -1597,7 +1599,7 @@ export class HudScene extends Phaser.Scene {
         this.showRadialTooltip(
           cx,
           cy + 104,
-          `Targeting: ${tower.targeting.toUpperCase()} (Click to cycle First, Strongest, Closest)`,
+          `Targeting: ${tower.targeting.toUpperCase()} (Click to cycle First, Strongest, Weakest, Last, Closest)`,
         );
       });
       zone.on('pointerout', () => {
@@ -2637,8 +2639,10 @@ export class HudScene extends Phaser.Scene {
     }
     if (state.speedMultiplier !== this.lastSpeed) {
       this.lastSpeed = state.speedMultiplier;
-      this.speedBtnText.setText(state.speedMultiplier === 2 ? '2x Speed' : '1x Speed');
-      this.speedBtnText.setColor(state.speedMultiplier === 2 ? '#ffe478' : '#f4efe1');
+      this.speedBtnText.setText(`${state.speedMultiplier}x Speed`);
+      this.speedBtnText.setColor(
+        state.speedMultiplier === 3 ? '#ff9f43' : state.speedMultiplier === 2 ? '#ffe478' : '#f4efe1',
+      );
     }
   }
 

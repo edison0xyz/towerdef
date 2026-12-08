@@ -144,7 +144,7 @@ const MELEE_ENGAGE_DISTANCE = 20;
 const SOLDIER_REGEN_DELAY = 3.5;
 const SOLDIER_REGEN_RATE = 0.14;
 
-const TARGETING_CYCLE: TargetingMode[] = ['first', 'strongest', 'closest'];
+const TARGETING_CYCLE: TargetingMode[] = ['first', 'strongest', 'weakest', 'last', 'closest'];
 
 let simulationRng: () => number = () => Math.random();
 
@@ -1179,6 +1179,9 @@ export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): En
     burnDps: 0,
     burnTickTimer: 0,
     shockTimer: 0,
+    comboCooldown: 0,
+    armorShredTimer: 0,
+    armorShredAmount: 0,
     facing: start.dx >= 0 ? 1 : -1,
     hurtFlash: 0,
     attackAnim: 0,
@@ -1489,10 +1492,15 @@ function damageEnemy(
   critChance: number = CRIT_CHANCE,
   source: DamageSourceKey = 'spells',
   armorPierce = 0,
+  allowCombo = true,
 ): void {
   if (enemy.hp <= 0) return;
   const boostedRaw = rawDamage * getLootboxDamageMult(state);
-  const effArmor = enemy.armor * (1 - Math.max(0, Math.min(1, armorPierce)));
+  const shreddedArmor =
+    enemy.armorShredTimer && enemy.armorShredTimer > 0
+      ? Math.max(0, enemy.armor - (enemy.armorShredAmount ?? 0))
+      : enemy.armor;
+  const effArmor = shreddedArmor * (1 - Math.max(0, Math.min(1, armorPierce)));
   const { damage: postArmor, resisted } = computeDamageAfterArmor(
     boostedRaw,
     damageType,
@@ -1502,9 +1510,34 @@ function damageEnemy(
   );
   const varied = rollDamageVariance(postArmor);
   const { damage, isCrit } = allowCrit ? rollCriticalDamage(varied, simulationRng, critChance) : { damage: varied, isCrit: false };
-  const effectiveDealt = Math.min(enemy.hp, damage);
+
+  // Elemental Tower Combos (reward mixing Ice + Physical/Explosive/Fire/Lightning; short per-enemy CD keeps balance clean)
+  let comboTriggered: { combo: 'shatter' | 'thermal_shock' | 'superconduct'; bonus: number } | null = null;
+  if (allowCombo && (enemy.comboCooldown ?? 0) <= 0) {
+    if ((damageType === 'physical' || damageType === 'explosive') && enemy.freezeTimer > 0) {
+      // SHATTER: Physical/Artillery slams a Frozen enemy for +30% brittle bonus damage!
+      comboTriggered = { combo: 'shatter', bonus: Math.max(1, Math.round(damage * 0.3)) };
+      enemy.comboCooldown = 1.2;
+    } else if (
+      (damageType === 'fire' && (enemy.freezeTimer > 0 || enemy.slowTimer > 0)) ||
+      (damageType === 'frost' && enemy.burnTimer > 0)
+    ) {
+      // THERMAL SHOCK: Fire + Frost triggers a scalding steam burst (+22% dmg) & -25% armor shred for 4s!
+      comboTriggered = { combo: 'thermal_shock', bonus: Math.max(1, Math.round(damage * 0.22)) };
+      enemy.armorShredTimer = 4.0;
+      enemy.armorShredAmount = 0.25;
+      enemy.comboCooldown = 1.4;
+    } else if (damageType === 'magic' && source === 'mage' && (enemy.freezeTimer > 0 || enemy.slowTimer > 0)) {
+      // SUPERCONDUCT: Lightning hitting Chilled/Frozen target deals +25% bonus & arcs to a nearby foe!
+      comboTriggered = { combo: 'superconduct', bonus: Math.max(1, Math.round(damage * 0.25)) };
+      enemy.comboCooldown = 1.3;
+    }
+  }
+
+  const totalDamage = damage + (comboTriggered ? comboTriggered.bonus : 0);
+  const effectiveDealt = Math.min(enemy.hp, totalDamage);
   state.damageStats[source] += Math.max(0, Math.round(effectiveDealt));
-  enemy.hp -= damage;
+  enemy.hp -= totalDamage;
   enemy.hurtFlash = 0.12;
   if (damageType === 'fire') {
     enemy.burnTimer = Math.max(enemy.burnTimer, 2.2);
@@ -1516,13 +1549,46 @@ function damageEnemy(
     enemyId: enemy.id,
     x: enemy.x,
     y: enemy.y - enemy.radius - (enemy.flying ? 26 : 6),
-    amount: damage,
+    amount: totalDamage,
     damageType,
     resisted,
     isCrit,
     source,
     stackIndex,
   });
+
+  if (comboTriggered) {
+    let arcToX: number | undefined;
+    let arcToY: number | undefined;
+    if (comboTriggered.combo === 'superconduct') {
+      // Arc conductive surge to 1 nearest living enemy within 115px!
+      let bestNear: EnemyEntity | null = null;
+      let bestDistSq = 115 * 115;
+      for (let i = 0; i < state.enemies.length; i++) {
+        const other = state.enemies[i];
+        if (other.id === enemy.id || other.hp <= 0) continue;
+        const dSq = (other.x - enemy.x) * (other.x - enemy.x) + (other.y - enemy.y) * (other.y - enemy.y);
+        if (dSq <= bestDistSq) {
+          bestDistSq = dSq;
+          bestNear = other;
+        }
+      }
+      if (bestNear) {
+        arcToX = bestNear.x;
+        arcToY = bestNear.y - (bestNear.flying ? 26 : 10);
+        damageEnemy(state, bestNear, Math.max(1, Math.round(damage * 0.45)), 'magic', false, undefined, 0, source, 0, false);
+      }
+    }
+    state.events.push({
+      type: 'elemental_combo',
+      combo: comboTriggered.combo,
+      x: enemy.x,
+      y: enemy.y - (enemy.flying ? 26 : 10),
+      bonusDamage: comboTriggered.bonus,
+      arcToX,
+      arcToY,
+    });
+  }
 
   if (enemy.hp <= 0) {
     killEnemy(state, enemy);
@@ -1609,8 +1675,15 @@ function scoreEnemyForTargeting(
     const len = lanes?.[enemy.laneIndex]?.totalLength ?? 1;
     return lanes ? enemy.pathDistance / Math.max(1, len) : enemy.pathDistance;
   }
+  if (mode === 'last') {
+    const len = lanes?.[enemy.laneIndex]?.totalLength ?? 1;
+    return -(lanes ? enemy.pathDistance / Math.max(1, len) : enemy.pathDistance);
+  }
   if (mode === 'strongest') {
     return enemy.hp * 1000 + enemy.pathDistance * 0.01;
+  }
+  if (mode === 'weakest') {
+    return -enemy.hp * 1000 + enemy.pathDistance * 0.01;
   }
   return -dSq;
 }
@@ -1757,8 +1830,19 @@ export function computeStars(lives: number, maxLives: number): number {
 export function stepSimulation(state: GameState, rawDt: number): void {
   if (state.status !== 'playing' || state.paused) return;
 
-  const dt = Math.min(rawDt, 0.1) * state.speedMultiplier;
-  if (dt <= 0) return;
+  const totalDt = Math.min(rawDt, 0.1) * state.speedMultiplier;
+  if (totalDt <= 0) return;
+
+  // Sub-step high speeds (2x/3x) into chunks <= 0.05s so path corners, cooldowns & projectiles stay exact
+  const subSteps = totalDt > 0.055 ? Math.ceil(totalDt / 0.05) : 1;
+  const subDt = totalDt / subSteps;
+  for (let s = 0; s < subSteps; s++) {
+    if (state.status !== 'playing' || state.paused) break;
+    stepSimulationSingle(state, subDt);
+  }
+}
+
+function stepSimulationSingle(state: GameState, dt: number): void {
 
   const mapDef = getMapDef(state.mapId);
   const lanes = getMapLanes(state.mapId);
@@ -3422,7 +3506,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         e.burnTickTimer -= dt;
         if (e.burnTickTimer <= 0) {
           e.burnTickTimer += 0.5;
-          damageEnemy(state, e, e.burnDps * 0.5, 'fire', false, undefined, 0, e.burnSource ?? 'hydra');
+          damageEnemy(state, e, e.burnDps * 0.5, 'fire', false, undefined, 0, e.burnSource ?? 'hydra', 0, false);
           if (e.hp <= 0) {
             state.enemies.splice(i, 1);
             continue;
@@ -3436,6 +3520,13 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
     if (e.shockTimer > 0) {
       e.shockTimer = Math.max(0, e.shockTimer - dt);
+    }
+    if (e.comboCooldown && e.comboCooldown > 0) {
+      e.comboCooldown = Math.max(0, e.comboCooldown - dt);
+    }
+    if (e.armorShredTimer && e.armorShredTimer > 0) {
+      e.armorShredTimer = Math.max(0, e.armorShredTimer - dt);
+      if (e.armorShredTimer <= 0) e.armorShredAmount = 0;
     }
 
     const isImmobilized = e.freezeTimer > 0 || e.stunTimer > 0;
@@ -3696,6 +3787,14 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       const stars = computeStars(state.lives, state.maxLives);
       state.score += Math.round((state.lives * 120 + state.gold * 2) * diff.scoreMult);
       state.events.push({ type: 'game_ended', status: 'victory', score: state.score, stars });
+    } else if (
+      state.autoCallWave &&
+      state.currentWave >= 1 &&
+      state.currentWave < state.totalWaves &&
+      state.canCallNextWave &&
+      !state.waveInProgress
+    ) {
+      callNextWave(state);
     }
   }
   spatialSourceEnemies = null;
