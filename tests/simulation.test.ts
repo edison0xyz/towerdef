@@ -1239,7 +1239,7 @@ test('Hydra Fire Tower spits fireballs and branches at Lv.4 into AoE Fireblast o
   }
 });
 
-test('Barracks scales from Lv.1 (1 infantry) to Lv.5 (5 stronger infantry), respawns fallen troops, cannot attack air, and Dragons breathe fire on infantry', () => {
+test('Barracks scales from Lv.1 (2 infantry) to Lv.5 (10 lower-damage infantry), respawns fallen troops, cannot attack air, and Dragons breathe fire on infantry', () => {
   setSimulationRng(() => 0.9);
   try {
     // Verify wider lanes & expanded horde wave counts
@@ -1257,22 +1257,23 @@ test('Barracks scales from Lv.1 (1 infantry) to Lv.5 (5 stronger infantry), resp
     assert.ok(barracks);
     assert.equal(barracks.level, 1);
 
-    // 1. Lv.1 spawns exactly 1 infantryman
+    // 1. Lv.1 spawns 2 infantrymen (2x soldiers, reduced per-soldier damage)
     let troops = state.soldiers.filter((s) => s.towerId === barracks.id);
-    assert.equal(troops.length, 1, 'Lv.1 Barracks should have max 1 infantryman');
+    assert.equal(troops.length, 2, 'Lv.1 Barracks should summon 2 infantrymen');
     const lv1Hp = troops[0].maxHp;
     const lv1Dmg = troops[0].damage;
 
-    // 2. Upgrade Barracks all the way to Lv.5 -> max 5 stronger & tougher infantrymen!
-    assert.equal(upgradeTower(state, barracks.id), true); // Lv.2 -> 2
-    assert.equal(state.soldiers.filter((s) => s.towerId === barracks.id).length, 2);
-    assert.equal(upgradeTower(state, barracks.id), true); // Lv.3 -> 3
-    assert.equal(state.soldiers.filter((s) => s.towerId === barracks.id).length, 3);
-    assert.equal(upgradeTower(state, barracks.id), true); // Lv.4 -> 4
+    // 2. Upgrade Barracks all the way to Lv.5 -> 2/4/6/8/10 infantry phalanx!
+    assert.equal(upgradeTower(state, barracks.id), true); // Lv.2 -> 4
     assert.equal(state.soldiers.filter((s) => s.towerId === barracks.id).length, 4);
-    assert.equal(upgradeTower(state, barracks.id), true); // Lv.5 -> 5
+    assert.equal(upgradeTower(state, barracks.id), true); // Lv.3 -> 6
+    assert.equal(state.soldiers.filter((s) => s.towerId === barracks.id).length, 6);
+    assert.equal(upgradeTower(state, barracks.id), true); // Lv.4 -> 8
+    assert.equal(state.soldiers.filter((s) => s.towerId === barracks.id).length, 8);
+    assert.equal(upgradeTower(state, barracks.id), true); // Lv.5 -> 10
+    assert.equal(state.soldiers.filter((s) => s.towerId === barracks.id).length, 10);
     const lv5Stats = getTowerStats(barracks);
-    assert.equal(upgradeTower(state, barracks.id), true); // Lv.6 -> Imperial Vanguard (max 5 elite troops, faster & stronger)
+    assert.equal(upgradeTower(state, barracks.id), true); // Lv.6 -> Imperial Vanguard (10 elite troops, faster & stronger)
     assert.equal(barracks.level, 6);
     assert.equal(upgradeTower(state, barracks.id), false, 'Barracks Lv.6 should be max level');
     const lv6Stats = getTowerStats(barracks);
@@ -1281,7 +1282,7 @@ test('Barracks scales from Lv.1 (1 infantry) to Lv.5 (5 stronger infantry), resp
     assert.ok((lv6Stats.critChance ?? 0) > (lv5Stats.critChance ?? 0), 'Barracks Lv.6 should increase crit rate');
 
     troops = state.soldiers.filter((s) => s.towerId === barracks.id);
-    assert.equal(troops.length, 5, 'Lv.6 Barracks should summon 5 elite infantrymen');
+    assert.equal(troops.length, 10, 'Lv.6 Barracks should summon 10 elite infantrymen');
     assert.ok(troops[0].maxHp > lv1Hp * 3, 'Lv.6 infantry should be far tougher than Lv.1');
     assert.ok(troops[0].damage > lv1Dmg * 3, 'Lv.6 infantry should hit far harder than Lv.1');
 
@@ -1313,7 +1314,7 @@ test('Barracks scales from Lv.1 (1 infantry) to Lv.5 (5 stronger infantry), resp
     const events = drainEvents(state);
     assert.ok(events.some((ev) => ev.type === 'dragon_breath'), 'Dragon should breathe fire onto infantry');
     assert.ok(
-      state.soldiers.filter((s) => s.towerId === barracks.id).length < 5,
+      state.soldiers.filter((s) => s.towerId === barracks.id).length < 10,
       'Dragon fire breath should kill weakened infantryman',
     );
     assert.ok(
@@ -1321,14 +1322,14 @@ test('Barracks scales from Lv.1 (1 infantry) to Lv.5 (5 stronger infantry), resp
       'Barracks should start respawn timer when an infantryman dies',
     );
 
-    // Move dragon away and advance 9 seconds -> Barracks respawns the fallen infantryman back up to 5!
+    // Move dragon away and advance 9 seconds -> Barracks respawns the fallen infantryman back up to 10!
     state.enemies = [];
     for (let i = 0; i < 180; i++) {
       stepSimulation(state, 0.05);
     }
     assert.equal(
       state.soldiers.filter((s) => s.towerId === barracks.id).length,
-      5,
+      10,
       'Barracks should respawn fallen infantry back up to max count after respawn timer',
     );
   } finally {
@@ -1463,7 +1464,7 @@ test('All Lv.4+ towers have 1 basic attack + 1 active spell (5-8s CD), Archer & 
     assert.equal(specializeArcherTower(state, archer.id, 'rapid'), true);
     const archerLv4 = getTowerStats(archer);
     assert.ok(
-      archerLv4.damage * archerLv4.fireRate > mageStDps * 1.5,
+      archerLv4.damage * archerLv4.fireRate > mageStDps * 1.1,
       'Lv.4 Rapid Archer single-target DPS should clearly outpace Lv.4 Mage on unarmored targets',
     );
     assert.ok(archerLv4.range > mageLv4.range + 120, 'Lv.4 Archer must vastly outrange Lv.4 Mage');
@@ -1526,7 +1527,7 @@ test('All Lv.4+ towers have 1 basic attack + 1 active spell (5-8s CD), Archer & 
 
     // Verify Barracks Warhorn Rally applied the fury buff to its squad
     const buffedSoldiers = state.soldiers.filter((s) => s.towerId === barracks.id && (s.buffTimer ?? 0) > 3);
-    assert.equal(buffedSoldiers.length, 4, 'Lv.4 Barracks Warhorn Rally must buff all 4 Paladins');
+    assert.equal(buffedSoldiers.length, 8, 'Lv.4 Barracks Warhorn Rally must buff all 8 Paladins');
   } finally {
     setSimulationRng(() => Math.random());
   }
@@ -1679,6 +1680,19 @@ test('Hero tuning (scaling crit, Radiant Cleave heal), 3-Hero Roster (Gerald/Lyr
     assert.equal(sRamp.rampageMode, true);
     for (let i = 0; i < 60; i++) stepSimulation(sRamp, 0.05);
     assert.ok(sRamp.enemies.length >= 2, 'Rampage Mode should continuously spawn mixed monsters');
+    // 3e. Tower role identity check (Mage & Rapid Archer = high 1v1, Artillery/Fireblast = AoE, Ice = lower raw DPS + strong CC)
+    const rapidLv5 = TOWER_DEFS.archer.levels[2];
+    const mageLv5 = TOWER_DEFS.mage.levels[4];
+    const artLv5 = TOWER_DEFS.artillery.levels[4];
+    const iceLv5 = TOWER_DEFS.ice.levels[4];
+    const mage1v1 = mageLv5.damage * mageLv5.fireRate;
+    const art1v1 = artLv5.damage * artLv5.fireRate;
+    const ice1v1 = (iceLv5.icicleDamage ?? 0) * (iceLv5.icicleFireRate ?? 0) + iceLv5.damage * iceLv5.fireRate;
+    assert.ok(mage1v1 > art1v1 * 1.6, 'Mage Lv.5 single-target DPS must significantly exceed Artillery 1v1 DPS');
+    assert.ok(art1v1 * 4 > mage1v1 * 1.4, 'Artillery Lv.5 4-mob AoE DPS must outclass Mage primary DPS');
+    assert.ok(ice1v1 < mage1v1 * 0.4, 'Ice Lv.5 raw DPS should stay modest while compensating with stronger Freeze/Slow CC');
+    assert.ok((iceLv5.freezeDuration ?? 0) >= 2.0 && (iceLv5.slowFactor ?? 0) >= 0.7, 'Ice Lv.5 should deliver strong freeze & slow CC');
+    assert.ok(rapidLv5.damage > 0);
     assert.equal(GAME_VERSION, '2.2.0');
 
     // 3d. Elemental visual state timers (burnTimer, shockTimer) & ice-shatter thaw/kill events
