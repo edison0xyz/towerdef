@@ -462,6 +462,10 @@ export class BattleScene extends Phaser.Scene {
       case 'enemy_frozen':
         this.effects.spawnFreezeEffect(ev.x, ev.y);
         break;
+      case 'enemy_thawed':
+        this.effects.spawnIceShatter(ev.x, ev.y, ev.radius, ev.shattered);
+        soundEngine.playIceShatter(ev.shattered);
+        break;
       case 'dragon_breath':
         this.effects.spawnDragonBreath(ev.fromX, ev.fromY, ev.toX, ev.toY, ev.radius, ev.isVoid);
         soundEngine.playDragonBreath();

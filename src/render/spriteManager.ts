@@ -1131,7 +1131,27 @@ export class SpriteManager {
         ug.strokePath();
       }
 
-      // 3. Twinkling 4-point frost star glints around the crystal tips
+      // 3. Refractive diagonal specular sheen gliding smoothly across the frozen crystal block
+      const sheenCycle = (timeSec * 1.15 + e.id * 0.37) % 1.45;
+      if (sheenCycle < 0.72) {
+        const st = sheenCycle / 0.72;
+        const sx = e.x - r * 0.95 + st * r * 1.9;
+        const syBottom = baseY - r * 0.15;
+        const syTop = baseY - r * 2.15;
+        const sheenAlpha = Math.sin(st * Math.PI) * 0.78 * alphaScale;
+        ug.lineStyle(3.2, 0xffffff, sheenAlpha);
+        ug.beginPath();
+        ug.moveTo(sx - r * 0.22, syBottom);
+        ug.lineTo(sx + r * 0.28, syTop);
+        ug.strokePath();
+        ug.lineStyle(6.0, 0xb8f5ff, sheenAlpha * 0.38);
+        ug.beginPath();
+        ug.moveTo(sx - r * 0.22, syBottom);
+        ug.lineTo(sx + r * 0.28, syTop);
+        ug.strokePath();
+      }
+
+      // 4. Twinkling 4-point frost star glints around the crystal tips
       for (let g = 0; g < 3; g++) {
         const phase = timeSec * 5.2 + e.id * 1.7 + g * 2.1;
         const glintAlpha = Math.max(0, Math.sin(phase));

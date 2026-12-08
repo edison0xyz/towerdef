@@ -181,6 +181,30 @@ interface LineBeam {
   maxLife: number;
 }
 
+interface FrostRimePatch {
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  seed: number;
+  branches: number;
+}
+
+interface IceShardDebris {
+  x: number;
+  y: number;
+  groundY: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  vAngle: number;
+  size: number;
+  life: number;
+  maxLife: number;
+  bright: boolean;
+}
+
 interface VolumetricSprite {
   sprite: Phaser.GameObjects.Image;
   active: boolean;
@@ -253,6 +277,8 @@ export class EffectsManager {
   private lineBeams: LineBeam[] = [];
   private blastSprites: BlastSpriteEffect[] = [];
   private scorches: ScorchMark[] = [];
+  private frostRimes: FrostRimePatch[] = [];
+  private iceShards: IceShardDebris[] = [];
   private bloodPools: BloodPool[] = [];
   private corpses: FallenCorpse[] = [];
 
@@ -468,6 +494,13 @@ export class EffectsManager {
           if (Math.random() < (isBlast ? 0.85 : 0.45)) {
             this.spawnSmokePuff(backX, backY - 2, isBlast ? 0.24 : 0.16, isBlast ? 0.62 : 0.42, 0.55, 0x2b2523, isBlast ? 0.44 : 0.32);
           }
+        } else if (p.kind === 'icicle') {
+          const backX = p.x - Math.cos(p.angle) * 7;
+          const backY = p.y - Math.sin(p.angle) * 7;
+          this.spawnFrostFlake(backX, backY, -Math.cos(p.angle) * 18, -Math.sin(p.angle) * 18 + 8, 0.22, 0.32);
+          if (Math.random() < 0.55) {
+            this.spawnColdMist(backX, backY + 2, 0.14, 0.42, 0.52, -Math.cos(p.angle) * 10, 10, 0.28);
+          }
         }
       }
       for (const m of state.pendingMeteors) {
@@ -500,8 +533,9 @@ export class EffectsManager {
         }
       }
 
-      // 2. Ignited Burning Enemies: flickering fire wisps & charcoal smoke lifting off burning monsters!
+      // 2. Ignited Burning & Chilled/Frozen Enemies
       let burnCount = 0;
+      let frostCount = 0;
       for (const e of state.enemies) {
         if (e.hp <= 0) continue;
         if (e.burnTimer > 0 && burnCount < 16 && Math.random() < 0.55) {
@@ -513,12 +547,20 @@ export class EffectsManager {
             this.spawnSmokePuff(e.x + ox, e.y - lift - 10, 0.18, 0.48, 0.62, 0x262120, 0.34);
           }
         }
+        if ((e.freezeTimer > 0 || e.slowTimer > 0) && frostCount < 14 && Math.random() < (e.freezeTimer > 0 ? 0.52 : 0.26)) {
+          frostCount += 1;
+          const lift = e.flying ? 24 : 4;
+          const ox = (Math.random() - 0.5) * e.radius * 1.2;
+          this.spawnColdMist(e.x + ox, e.y - lift, 0.18, 0.56, 0.82, (Math.random() - 0.5) * 14, 14, e.freezeTimer > 0 ? 0.34 : 0.22);
+        }
       }
 
-      // 3. Hydra Tower crest braziers emit subtle living flames
+      // 3. Hydra Tower crest braziers & Frost Tower cold-mist bases
       for (const t of state.towers) {
         if (t.type === 'hydra' && Math.random() < 0.38) {
           this.spawnFlameWisp(t.x + (Math.random() - 0.5) * 14, t.y - 44, 0.22, 0.32, 0, -28);
+        } else if (t.type === 'ice' && Math.random() < 0.36) {
+          this.spawnColdMist(t.x + (Math.random() - 0.5) * 20, t.y + 4, 0.22, 0.68, 0.95, (Math.random() - 0.5) * 18, 10, 0.26);
         }
       }
     }
@@ -1159,7 +1201,86 @@ export class EffectsManager {
   }
 
   spawnFreezeEffect(x: number, y: number): void {
-    this.spawnSparks(x, y - 8, 0xb8f5ff, 6);
+    // Crisp additive snap-freeze flash + crystal needles + sinking cold vapor + local ground rime
+    this.spawnAdditiveGlow(x, y - 6, 0xe0fbff, 0.45, 0.95, 0.18, 0.82, VFX_TEX.PLASMA_FLARE);
+    this.spawnAdditiveGlow(x, y - 4, 0x38bdf8, 0.52, 0.98, 0.26, 0.55);
+    this.spawnSparks(x, y - 8, 0xb8f5ff, 8);
+    for (let i = 0; i < 4; i++) {
+      const a = (Math.PI * 2 * i) / 4 + Math.random() * 0.4;
+      this.spawnFrostFlake(x, y - 8, Math.cos(a) * 56, Math.sin(a) * 42 - 14, 0.28, 0.46);
+    }
+    this.spawnColdMist(x - 6, y, 0.24, 0.72, 0.92, -16, 12, 0.34);
+    this.spawnColdMist(x + 6, y, 0.24, 0.72, 0.92, 16, 12, 0.34);
+    this.pushFrostRime(x, y + 6, 28, 1.9, 6);
+  }
+
+  private pushFrostRime(x: number, y: number, radius: number, life: number, branches: number): void {
+    if (this.frostRimes.length >= 18) {
+      this.frostRimes.shift();
+    }
+    this.frostRimes.push({
+      x,
+      y,
+      radius,
+      life,
+      maxLife: life,
+      seed: Math.random() * Math.PI * 2,
+      branches,
+    });
+  }
+
+  spawnIceShatter(x: number, y: number, radius: number, shattered: boolean): void {
+    // Tumbling faceted ice shards + crisp additive flash + sinking cold mist when a frozen foe shatters or thaws!
+    if (shattered) {
+      this.spawnAdditiveGlow(x, y - 8, 0xe0fbff, 0.55, 1.32, 0.18, 0.9, VFX_TEX.PLASMA_FLARE);
+      this.spawnAdditiveGlow(x, y - 6, 0x38bdf8, 0.62, 1.45, 0.28, 0.62);
+      this.shockwaves.push({
+        x,
+        y: y - 4,
+        radius: 6,
+        maxRadius: Math.max(30, radius * 2.1),
+        life: 0.22,
+        maxLife: 0.22,
+        color: 0xb8f5ff,
+        lineWidth: 2.8,
+      });
+    } else {
+      this.spawnAdditiveGlow(x, y - 6, 0x7dd3fc, 0.38, 0.78, 0.2, 0.42);
+    }
+
+    const shardCount = shattered ? 14 : 6;
+    const baseSpread = Math.max(12, radius);
+    for (let i = 0; i < shardCount; i++) {
+      if (this.iceShards.length >= 120) this.iceShards.shift();
+      const angle = (Math.PI * 2 * i) / shardCount + (Math.random() - 0.5) * 0.4;
+      const spd = shattered ? 62 + Math.random() * 115 : 26 + Math.random() * 48;
+      this.iceShards.push({
+        x: x + (Math.random() - 0.5) * baseSpread * 0.7,
+        y: y - 6 - Math.random() * baseSpread * 0.85,
+        groundY: y + 4 + (Math.random() - 0.5) * 14,
+        vx: Math.cos(angle) * spd,
+        vy: shattered ? -(85 + Math.random() * 115) : -(32 + Math.random() * 52),
+        angle: Math.random() * Math.PI * 2,
+        vAngle: (Math.random() > 0.5 ? 1 : -1) * (5 + Math.random() * 10),
+        size: shattered ? 3.8 + Math.random() * 4.4 : 2.8 + Math.random() * 2.8,
+        life: shattered ? 0.75 + Math.random() * 0.42 : 0.52 + Math.random() * 0.28,
+        maxLife: 1.15,
+        bright: i % 2 === 0,
+      });
+    }
+
+    const flakeCount = shattered ? 5 : 2;
+    for (let i = 0; i < flakeCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = shattered ? 48 + Math.random() * 68 : 22 + Math.random() * 30;
+      this.spawnFrostFlake(x, y - 8, Math.cos(a) * spd, Math.sin(a) * spd - 24, shattered ? 0.34 : 0.24, 0.55);
+    }
+
+    const mistCount = shattered ? 3 : 2;
+    for (let i = 0; i < mistCount; i++) {
+      const ox = (Math.random() - 0.5) * baseSpread;
+      this.spawnColdMist(x + ox, y - 2, 0.26, shattered ? 0.92 : 0.68, 0.95, ox * 1.4, 14, shattered ? 0.38 : 0.28);
+    }
   }
 
   spawnDragonBreath(fromX: number, fromY: number, toX: number, toY: number, radius: number, isVoid: boolean): void {
@@ -1555,7 +1676,37 @@ export class EffectsManager {
       spikes: 10 + level * 2,
     });
 
-    const count = 14 + level * 4;
+    // Spreading dendritic frost rime carpet that lingers on the road and melts inward!
+    this.pushFrostRime(x, y + 6, radius * 0.96, 3.0 + level * 0.28, 8 + Math.min(4, level));
+
+    // Bright additive cryo burst + sub-zero sinking mist ring + spinning snowflakes
+    this.spawnAdditiveGlow(x, y, 0xe0fbff, 0.62, radius / 42, 0.24, 0.82, VFX_TEX.PLASMA_FLARE);
+    this.spawnAdditiveGlow(x, y, 0x38bdf8, radius / 44, radius / 22, 0.38, 0.62);
+
+    const mistCount = 7 + Math.min(4, level);
+    for (let i = 0; i < mistCount; i++) {
+      const a = (Math.PI * 2 * i) / mistCount + (Math.random() - 0.5) * 0.25;
+      const dist = radius * (0.28 + Math.random() * 0.42);
+      this.spawnColdMist(
+        x + Math.cos(a) * dist,
+        y + Math.sin(a) * dist * 0.56,
+        0.34,
+        1.12,
+        1.28,
+        Math.cos(a) * 32,
+        12 + Math.sin(a) * 14,
+        0.38,
+      );
+    }
+
+    const flakeCount = 8 + level * 2;
+    for (let i = 0; i < flakeCount; i++) {
+      const a = (Math.PI * 2 * i) / flakeCount + (Math.random() - 0.5) * 0.3;
+      const spd = 65 + Math.random() * 90;
+      this.spawnFrostFlake(x, y - 4, Math.cos(a) * spd, Math.sin(a) * spd * 0.72 - 14, 0.3 + Math.random() * 0.14, 0.58);
+    }
+
+    const count = 12 + level * 3;
     for (let i = 0; i < count; i++) {
       const a = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.25;
       const spd = 75 + Math.random() * 95;
@@ -2042,6 +2193,59 @@ export class EffectsManager {
       this.scorchGraphics.fillEllipse(sc.x, sc.y + 3, sc.radius * 2, sc.radius * 1.15);
     }
 
+    // Spreading dendritic ground frost rime patches that freeze rapidly and melt inward!
+    for (let i = this.frostRimes.length - 1; i >= 0; i--) {
+      const fr = this.frostRimes[i];
+      fr.life -= realDt;
+      if (fr.life <= 0) {
+        this.frostRimes.splice(i, 1);
+        continue;
+      }
+      const elapsed = fr.maxLife - fr.life;
+      const spreadT = Math.min(1, elapsed / 0.22);
+      const spreadEase = 1 - Math.pow(1 - spreadT, 2);
+      const meltT = fr.life < 1.15 ? fr.life / 1.15 : 1;
+      const curR = fr.radius * spreadEase * (0.42 + 0.58 * meltT);
+      const alpha = Math.min(1, meltT * 1.05);
+
+      // Frosted glacial ground carpet
+      this.scorchGraphics.fillStyle(0x38bdf8, 0.16 * alpha);
+      this.scorchGraphics.fillEllipse(fr.x, fr.y, curR * 2, curR * 1.14);
+      this.scorchGraphics.fillStyle(0xdbf8ff, 0.2 * alpha);
+      this.scorchGraphics.fillEllipse(fr.x, fr.y, curR * 1.38, curR * 0.78);
+
+      // Subtle icy rime rim
+      this.scorchGraphics.lineStyle(1.4, 0xb8f5ff, 0.42 * alpha);
+      this.scorchGraphics.strokeEllipse(fr.x, fr.y, curR * 1.92, curR * 1.08);
+
+      // Dendritic branching fractal ice veins radiating from the center
+      for (let b = 0; b < fr.branches; b++) {
+        const a = fr.seed + (Math.PI * 2 * b) / fr.branches + Math.sin(b * 2.3 + fr.seed) * 0.14;
+        const len = curR * (0.72 + ((b * 37) % 10) * 0.032);
+        const ex = fr.x + Math.cos(a) * len;
+        const ey = fr.y + Math.sin(a) * len * 0.56;
+        const mx = fr.x + Math.cos(a) * len * 0.55;
+        const my = fr.y + Math.sin(a) * len * 0.55 * 0.56;
+
+        this.scorchGraphics.lineStyle(1.7, 0xe0fbff, 0.62 * alpha);
+        this.scorchGraphics.beginPath();
+        this.scorchGraphics.moveTo(fr.x, fr.y);
+        this.scorchGraphics.lineTo(ex, ey);
+        this.scorchGraphics.strokePath();
+
+        // Two dendritic side crystal barbs per frost vein
+        const barbLen = len * 0.32;
+        for (const side of [-1, 1]) {
+          const ba = a + side * 0.56;
+          this.scorchGraphics.lineStyle(1.15, 0xa5f3fc, 0.54 * alpha);
+          this.scorchGraphics.beginPath();
+          this.scorchGraphics.moveTo(mx, my);
+          this.scorchGraphics.lineTo(mx + Math.cos(ba) * barbLen, my + Math.sin(ba) * barbLen * 0.56);
+          this.scorchGraphics.strokePath();
+        }
+      }
+    }
+
     for (let i = this.deathDebris.length - 1; i >= 0; i--) {
       const d = this.deathDebris[i];
       d.life -= realDt;
@@ -2428,6 +2632,57 @@ export class EffectsManager {
       }
     }
 
+    // Tumbling faceted ice-shatter debris with realistic gravity, bounce & specular crystal glint!
+    for (let i = this.iceShards.length - 1; i >= 0; i--) {
+      const sh = this.iceShards[i];
+      sh.life -= realDt;
+      if (sh.life <= 0) {
+        this.iceShards.splice(i, 1);
+        continue;
+      }
+      if (sh.y < sh.groundY || sh.vy < 0) {
+        sh.vy += 290 * realDt;
+        sh.x += sh.vx * realDt;
+        sh.y += sh.vy * realDt;
+        sh.angle += sh.vAngle * realDt;
+        if (sh.y >= sh.groundY) {
+          sh.y = sh.groundY;
+          sh.vy = -sh.vy * 0.34;
+          sh.vx *= 0.56;
+          sh.vAngle *= 0.45;
+          if (Math.abs(sh.vy) < 16) {
+            sh.vy = 0;
+            sh.vx *= 0.72;
+            sh.vAngle = 0;
+          }
+        }
+      }
+      const alpha = Math.min(1, (sh.life / 0.35));
+      const cos = Math.cos(sh.angle);
+      const sin = Math.sin(sh.angle);
+      const s = sh.size;
+      // Sharp diamond-shard crystal polygon
+      const tx = sh.x + cos * s * 1.35;
+      const ty = sh.y + sin * s * 1.35;
+      const bx = sh.x - cos * s * 0.95;
+      const by = sh.y - sin * s * 0.95;
+      const lx = sh.x - sin * s * 0.58;
+      const ly = sh.y + cos * s * 0.58;
+      const rx = sh.x + sin * s * 0.58;
+      const ry = sh.y - cos * s * 0.58;
+
+      this.fxGraphics.fillStyle(sh.bright ? 0xa5f3fc : 0x38bdf8, 0.82 * alpha);
+      this.fxGraphics.fillTriangle(tx, ty, lx, ly, bx, by);
+      this.fxGraphics.fillStyle(sh.bright ? 0xffffff : 0xdbf8ff, 0.9 * alpha);
+      this.fxGraphics.fillTriangle(tx, ty, rx, ry, bx, by);
+      this.fxGraphics.lineStyle(1.1, 0xffffff, 0.85 * alpha);
+      this.fxGraphics.beginPath();
+      this.fxGraphics.moveTo(tx, ty);
+      this.fxGraphics.lineTo(rx, ry);
+      this.fxGraphics.lineTo(bx, by);
+      this.fxGraphics.strokePath();
+    }
+
     for (let i = this.deathPuffs.length - 1; i >= 0; i--) {
       const pf = this.deathPuffs[i];
       pf.life -= realDt;
@@ -2649,5 +2904,7 @@ export class EffectsManager {
     this.windblasts = [];
     this.lineBeams = [];
     this.scorches = [];
+    this.frostRimes = [];
+    this.iceShards = [];
   }
 }
