@@ -1282,8 +1282,10 @@ export class HudScene extends Phaser.Scene {
             const kbCd = nextStats.knockbackCooldown ?? 8;
             statDesc = `DMG ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, Crit ${critPct}%, Range ${nextStats.range}, Windblast pushes ${kbTargets} foes (${kbCd}s)`;
           } else if (tower.type === 'ice') {
-            const spears = nextStats.icicleTargetCount ?? 0;
-            const boltNote = spears > 0 ? `${spears}x Bolts ${(nextStats.icicleDamage ?? 0).toLocaleString()}, ` : '';
+            const bounces = nextStats.bounceCount ?? 0;
+            const boltNote = bounces > 0
+              ? `Bouncing Bolt ${(nextStats.icicleDamage ?? 0).toLocaleString()} (up to ${bounces + 1} foes), `
+              : `Frost Bolt ${(nextStats.icicleDamage ?? 0).toLocaleString()}, `;
             const frz = (nextStats.freezeDuration ?? 1.6).toFixed(1);
             statDesc = `${boltNote}Frost Nova ${nextStats.damage.toLocaleString()} (${frz}s freeze, ${Math.round((nextStats.slowFactor ?? 0.42) * 100)}% slow)`;
           } else if (tower.type === 'mage') {
@@ -1292,9 +1294,9 @@ export class HudScene extends Phaser.Scene {
               : '';
             statDesc = `DMG ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, Crit ${critPct}%, chains ${nextStats.chainCount ?? 1} foes${spellNote}`;
           } else if (tower.type === 'artillery') {
-            statDesc = nextStats.spellName
-              ? `DMG ${nextStats.damage.toLocaleString()}, Splash ${nextStats.splashRadius ?? 136}, Range ${nextStats.range}, ${nextStats.spellName} (${nextStats.spellCooldown}s)`
-              : `DMG ${nextStats.damage.toLocaleString()}, Splash ${nextStats.splashRadius ?? 88}, Speed ${spdStr}, Range ${nextStats.range}`;
+            statDesc = nextStats.burstCount
+              ? `${nextStats.burstCount}-shot salvo ${nextStats.damage.toLocaleString()}, bounces ${nextStats.bounceCount ?? 2}x + Stun, Range ${nextStats.range}`
+              : `DMG ${nextStats.damage.toLocaleString()}, Splash ${nextStats.splashRadius ?? 90}, Speed ${spdStr}, Range ${nextStats.range}`;
           } else if (tower.type === 'hydra') {
             const spellNote = nextStats.spellName
               ? `, ${nextStats.spellName} (${nextStats.spellCooldown}s)`

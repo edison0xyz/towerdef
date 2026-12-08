@@ -35,9 +35,9 @@ import {
   stepSimulation,
   upgradeTower,
 } from '../src/rules/simulation.ts';
-import { CRIT_CHANCE, CRIT_DAMAGE_MULT, DAMAGE_VARIANCE_SPREAD, DIFFICULTIES, ENEMY_DEFS, GAME_VERSION, getMapWaves, getShadowPartnerMult, getWarriorRallyBonus, getWaveHpMultiplier, HERO_ROSTER, REINFORCEMENTS_DURATION, ROAD_WIDTH, STAT_SCALE, TOWER_DEFS } from '../src/rules/config.ts';
+import { ARCHER_SPECIALIZATIONS, CRIT_CHANCE, CRIT_DAMAGE_MULT, DAMAGE_VARIANCE_SPREAD, DIFFICULTIES, ENEMY_DEFS, GAME_VERSION, getMapWaves, getShadowPartnerMult, getWarriorRallyBonus, getWaveHpMultiplier, HERO_ROSTER, REINFORCEMENTS_DURATION, ROAD_WIDTH, STAT_SCALE, TOWER_DEFS } from '../src/rules/config.ts';
 import { getMapDef, getMapLanes, getMapWorldHeight, getMapWorldScale, getMapWorldWidth, MAP_ORDER } from '../src/rules/maps.ts';
-import { closestPointOnPath } from '../src/rules/path.ts';
+import { closestPointOnPath, samplePath } from '../src/rules/path.ts';
 
 test('fast enemy (10x speed) keeps total travel time within 1 tick along smooth Catmull-Rom spline', () => {
   const state = createGameState('highlands', 'normal');
@@ -514,7 +514,7 @@ test('Frostpeak Pass (Map 2) and Ashen Caldera (Map 3) are beatable across all 1
   assert.equal(archerSpam.status, 'defeat', 'Archer-only spam should still fail against Armored Knights');
 });
 
-test('Ice Lv4 has extended range and fires both Frost Nova and Twin Icicle Spears', () => {
+test('Ice Lv4/5 has extended range, casts Frost Nova, and bounces Frost Bolt up to 5 enemies slowing all 5', () => {
   setSimulationRng(() => 0.9); // disable crits for deterministic math
   try {
     const state = createGameState('highlands', 'normal');
@@ -530,8 +530,8 @@ test('Ice Lv4 has extended range and fires both Frost Nova and Twin Icicle Spear
     assert.equal(upgradeTower(state, ice.id), true);
     assert.equal(ice.level, 4);
     assert.ok(getTowerStats(ice).range >= 215, 'Ice Lv4 range should scale cleanly while staying shorter than Archer/Artillery');
-    // Ice now upgrades one more tier to Lv.5 (Absolute Zero) with higher speed, damage, and crit!
     const lv4Stats = getTowerStats(ice);
+    assert.equal(lv4Stats.bounceCount, 4, 'Ice Lv4 Frost Bolt should bounce 4 times (5 enemies total)');
     assert.equal(upgradeTower(state, ice.id), true);
     assert.equal(ice.level, 5);
     assert.equal(upgradeTower(state, ice.id), false, 'Ice Lv5 should be max level');
@@ -539,27 +539,43 @@ test('Ice Lv4 has extended range and fires both Frost Nova and Twin Icicle Spear
     assert.ok(lv5Stats.damage > lv4Stats.damage, 'Ice Lv5 should increase damage');
     assert.ok((lv5Stats.icicleFireRate ?? 0) > (lv4Stats.icicleFireRate ?? 0), 'Ice Lv5 should increase bolt attack speed');
     assert.ok((lv5Stats.critChance ?? 0) > (lv4Stats.critChance ?? 0), 'Ice Lv5 should increase crit rate');
+    assert.equal(lv5Stats.bounceCount, 4, 'Ice Lv5 Frost Bolt should bounce 4 times (5 enemies total)');
 
     const lane = getMapLanes('highlands')[0];
     const near = closestPointOnPath(lane, plot.x, plot.y);
-    const e1 = spawnEnemy(state, 'knight');
-    e1.pathDistance = near.distance;
-    e1.x = near.x;
-    e1.y = near.y;
-    const e2 = spawnEnemy(state, 'gargoyle');
-    e2.pathDistance = near.distance + 20;
-    e2.x = near.x + 20;
-    e2.y = near.y;
+    // Spawn 6 enemies spaced 55px apart along the lane (only first is inside Frost Nova if we keep Nova on CD)
+    const mobs = [];
+    for (let k = 0; k < 6; k++) {
+      const m = spawnEnemy(state, 'orc');
+      const pt = samplePath(lane, near.distance + k * 55);
+      m.pathDistance = near.distance + k * 55;
+      m.x = pt.x;
+      m.y = pt.y;
+      mobs.push(m);
+    }
 
-    ice.cooldown = 0;
+    // Hold Frost Nova on cooldown so we isolate pure Frost Bolt 5-enemy bounce + slow
+    ice.cooldown = 99;
     ice.secondaryCooldown = 0;
     stepSimulation(state, 0.02);
 
+    const icicles = state.projectiles.filter((p) => p.kind === 'icicle');
+    assert.equal(icicles.length, 1, 'Ice Lv5 fires a bouncing Frost Bolt');
+    // Step until all 4 bounces resolve (keep tower from firing a 2nd bolt)
+    ice.secondaryCooldown = 99;
+    for (let i = 0; i < 40; i++) {
+      stepSimulation(state, 0.04);
+    }
+    const damagedCount = mobs.filter((m) => m.hp < m.maxHp).length;
+    const slowedCount = mobs.filter((m) => m.slowTimer > 0 && m.slowFactor > 0.3).length;
+    assert.equal(damagedCount, 5, `Bouncing Frost Bolt should hit exactly 5 enemies (got ${damagedCount})`);
+    assert.equal(slowedCount, 5, `Bouncing Frost Bolt should slow all 5 enemies hit (got ${slowedCount})`);
+
+    // Also confirm Frost Nova fires when off cooldown
+    ice.cooldown = 0;
+    stepSimulation(state, 0.02);
     const events = drainEvents(state);
     assert.ok(events.some((ev) => ev.type === 'frost_nova'), 'Ice Lv5 should emit frost_nova');
-    const icicles = state.projectiles.filter((p) => p.kind === 'icicle');
-    assert.ok(icicles.length >= 2, 'Ice Lv5 should fire at least 2 simultaneous Icicle Spears');
-    assert.ok(e1.slowFactor > 0.3 && e2.slowFactor > 0.3, 'Both ground and flying enemies should be slowed');
   } finally {
     setSimulationRng(() => Math.random());
   }
@@ -1079,7 +1095,7 @@ test('Sir Gerald slows early leveling yet continues leveling past Lv.5 indefinit
   assert.ok(state.hero.damage > dmgAtCur, 'Damage must increase on every level up');
 });
 
-test('Ice Tower Frost Nova has 5s cooldown, freezes enemies on the spot for 1.5s then slows, and higher levels add Frost Bolt', () => {
+test('Ice Tower Frost Nova has 5s cooldown, freezes enemies on the spot for 1.5s then slows, and fires Frost Bolt from Lv.1', () => {
   setSimulationRng(() => 0.9);
   try {
     const state = createGameState('highlands', 'normal');
@@ -1101,9 +1117,9 @@ test('Ice Tower Frost Nova has 5s cooldown, freezes enemies on the spot for 1.5s
     ice.secondaryCooldown = 0;
     stepSimulation(state, 0.05);
 
-    // 1. Verify exact 5.0s Nova cooldown and Lv.1 does not fire bolts yet
+    // 1. Verify exact 5.0s Nova cooldown AND Lv.1 fires Frost Bolt immediately
     assert.ok(Math.abs(ice.maxCooldown - 5.0) < 0.01, `Expected 5s Nova cooldown, got ${ice.maxCooldown}`);
-    assert.equal(state.projectiles.filter((p) => p.kind === 'icicle').length, 0, 'Lv.1 Ice should only cast Frost Nova');
+    assert.equal(state.projectiles.filter((p) => p.kind === 'icicle').length, 1, 'Lv.1 Ice Tower must fire Frost Bolt alongside Frost Nova');
 
     // 2. Verify frozen on the spot for 1.5s (zero movement while frozen!)
     assert.ok(orc.freezeTimer > 1.4, `Expected ~1.5s freeze, got ${orc.freezeTimer}`);
@@ -1121,11 +1137,11 @@ test('Ice Tower Frost Nova has 5s cooldown, freezes enemies on the spot for 1.5s
     assert.ok(orc.slowTimer > 0 && orc.slowFactor > 0.3, 'Slow should persist after freeze expires');
     assert.ok(orc.pathDistance > distFrozenStart, 'Enemy should resume moving slowly after freeze wears off');
 
-    // 4. Upgrade Ice Tower to higher level (Lv.2+) -> fires Frost Bolt alongside Nova!
+    // 4. Upgrade Ice Tower to Lv.4 -> Frost Bolt gains 4 bounces (5 total enemies)
     assert.equal(upgradeTower(state, ice.id), true);
-    ice.secondaryCooldown = 0;
-    stepSimulation(state, 0.05);
-    assert.equal(state.projectiles.filter((p) => p.kind === 'icicle').length, 1, 'Higher-level Ice Tower must also fire Frost Bolts');
+    assert.equal(upgradeTower(state, ice.id), true);
+    assert.equal(upgradeTower(state, ice.id), true);
+    assert.equal(getTowerStats(ice).bounceCount, 4, 'Lv.4 Ice Tower Frost Bolt must bounce across up to 5 enemies');
   } finally {
     setSimulationRng(() => Math.random());
   }
@@ -1686,7 +1702,7 @@ test('Hero tuning (scaling crit, Radiant Cleave heal), 3-Hero Roster (Gerald/Lyr
     const artLv5 = TOWER_DEFS.artillery.levels[4];
     const iceLv5 = TOWER_DEFS.ice.levels[4];
     const mage1v1 = mageLv5.damage * mageLv5.fireRate;
-    const art1v1 = artLv5.damage * artLv5.fireRate;
+    const art1v1 = artLv5.damage * (artLv5.burstCount ?? 1) * artLv5.fireRate;
     const ice1v1 = (iceLv5.icicleDamage ?? 0) * (iceLv5.icicleFireRate ?? 0) + iceLv5.damage * iceLv5.fireRate;
     assert.ok(mage1v1 > art1v1 * 1.6, 'Mage Lv.5 single-target DPS must significantly exceed Artillery 1v1 DPS');
     assert.ok(art1v1 * 4 > mage1v1 * 1.4, 'Artillery Lv.5 4-mob AoE DPS must outclass Mage primary DPS');
@@ -1694,6 +1710,70 @@ test('Hero tuning (scaling crit, Radiant Cleave heal), 3-Hero Roster (Gerald/Lyr
     assert.ok((iceLv5.freezeDuration ?? 0) >= 2.0 && (iceLv5.slowFactor ?? 0) >= 0.7, 'Ice Lv.5 should deliver strong freeze & slow CC');
     assert.ok(rapidLv5.damage > 0);
     assert.equal(GAME_VERSION, '2.2.0');
+
+    // 3f. Artillery has strictly the longest range at every level and Lv.4+ fires 3-shot bouncing stun salvos
+    for (let lv = 0; lv < 3; lv++) {
+      assert.ok(
+        TOWER_DEFS.artillery.levels[lv].range > TOWER_DEFS.archer.levels[lv].range,
+        `Artillery Lv.${lv + 1} must outrange Archer Lv.${lv + 1}`,
+      );
+    }
+    assert.ok(
+      TOWER_DEFS.artillery.levels[3].range > ARCHER_SPECIALIZATIONS.rapid.stats.range &&
+        TOWER_DEFS.artillery.levels[3].range > ARCHER_SPECIALIZATIONS.multishot.stats.range,
+      'Artillery Lv.4 must strictly outrange all Lv.4 Archer branches',
+    );
+    assert.ok(
+      TOWER_DEFS.artillery.levels[4].range > ARCHER_SPECIALIZATIONS.rapid.lv5Stats.range &&
+        TOWER_DEFS.artillery.levels[4].range > ARCHER_SPECIALIZATIONS.multishot.lv5Stats.range,
+      'Artillery Lv.5 must strictly outrange all Lv.5 Archer branches',
+    );
+
+    const sArt = createGameState('highlands', 'normal', 'gerald');
+    sArt.hero.alive = false;
+    sArt.hero.respawnTimer = 999;
+    sArt.gold = 3000;
+    const artPlot = getMapDef('highlands').plots[0];
+    const artTower = buildTower(sArt, artPlot.id, 'artillery')!;
+    assert.equal(upgradeTower(sArt, artTower.id), true);
+    assert.equal(upgradeTower(sArt, artTower.id), true);
+    assert.equal(upgradeTower(sArt, artTower.id), true);
+    assert.equal(artTower.level, 4);
+
+    const artLane = getMapLanes('highlands')[0];
+    const artNear = closestPointOnPath(artLane, artPlot.x, artPlot.y);
+    const leadTroll = spawnEnemy(sArt, 'troll');
+    const leadPt = samplePath(artLane, artNear.distance + 80);
+    leadTroll.pathDistance = artNear.distance + 80;
+    leadTroll.x = leadPt.x;
+    leadTroll.y = leadPt.y;
+    const trailTroll = spawnEnemy(sArt, 'troll');
+    const trailPt = samplePath(artLane, artNear.distance + 6);
+    trailTroll.pathDistance = artNear.distance + 6;
+    trailTroll.x = trailPt.x;
+    trailTroll.y = trailPt.y;
+
+    artTower.cooldown = 0;
+    artTower.spellCooldown = 99; // isolate main 3-shot bouncing cannon salvo
+    drainEvents(sArt);
+    stepSimulation(sArt, 0.02);
+    assert.equal(artTower.burstRemaining, 2, 'Artillery Lv.4 should queue 2 follow-up shots for a 3-shot salvo');
+    assert.equal(sArt.projectiles.filter((p) => p.kind === 'shell').length, 1, 'First shot of 3-shot salvo should launch immediately');
+
+    // Advance 0.55s so follow-up shots 2 and 3 launch, then step for impacts + road bounces
+    let explosions = 0;
+    let sawStun = false;
+    for (let i = 0; i < 45; i++) {
+      stepSimulation(sArt, 0.04);
+      const evs = drainEvents(sArt);
+      explosions += evs.filter((e) => e.type === 'explosion').length;
+      if (leadTroll.stunTimer > 0 || trailTroll.stunTimer > 0) sawStun = true;
+    }
+    assert.equal(artTower.burstRemaining, 0, 'All 3 salvo shells should have fired');
+    // 3 shells × (1 primary impact + 2 road bounces) = 9 explosions!
+    assert.ok(explosions >= 9, `Expected >= 9 explosions from 3 bouncing shells (got ${explosions})`);
+    assert.equal(sawStun, true, 'Artillery Lv.4 bouncing shells must stun enemies along the road');
+    assert.ok(trailTroll.hp < trailTroll.maxHp, 'Trailing enemy behind primary target should be hit by bouncing AoE shells');
 
     // 3d. Elemental visual state timers (burnTimer, shockTimer) & ice-shatter thaw/kill events
     const sFx = createGameState('highlands', 'normal', 'gerald');
