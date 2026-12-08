@@ -16,6 +16,7 @@ import type {
   WaveDefinition,
 } from './types.ts';
 
+export const GAME_VERSION = '2.0.0';
 export const GAME_WIDTH = 1280;
 export const GAME_HEIGHT = 720;
 export const SELL_REFUND_RATE = 0.7;
@@ -26,16 +27,59 @@ export const CRIT_CHANCE = 0.1;
 export const CRIT_DAMAGE_MULT = 2.0;
 export const DAMAGE_VARIANCE_SPREAD = 0.08; // ±8% natural damage variance for lively big numbers
 
+export interface ChangelogEntry {
+  version: string;
+  date: string;
+  title: string;
+  tags: ('BALANCE' | 'HEROES' | 'MONSTERS' | 'MODE' | 'UI')[];
+  changes: string[];
+}
+
+export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '2.0.0',
+    date: '2026-12-08',
+    title: 'Shadow Shinobi, Warrior Rework & Endless Rampage',
+    tags: ['BALANCE', 'HEROES', 'MONSTERS', 'MODE', 'UI'],
+    changes: [
+      'Nerfed Hydra Fire Tower damage, burn scaling, and Inferno Nova radius, and added Fire Resistance to volcanic and dragon enemies.',
+      'Removed Aldric (Arcane Archmage) and added Kage (Shadow Shinobi Ninja) with 2× Warrior movement and attack speed.',
+      'Added Ninja Lv.3 paths: Dual Katana (6-hit Savage Blow & 6s Shadow Explosion AoE) and Claw (Throwing Knives upgrading into MapleStory-style Blue Throwing Stars & 6s Giant Piercing Spear line attack).',
+      'Added Ninja Lv.6–10 Shadow Partner passive, mirroring attacks and skills at scaling power up to near-hero damage at Lv.10.',
+      'Reworked Sir Gerald (Warrior): replaced Dual Swords with Giant Two-Handed Sword (heavy single-target hits + brief stun, strike charge-up into 5s Giant Sword Storm tornado), and tuned Polearm Halberd (slower heavier sweeps + 5s Earthshatter linear slam).',
+      'Added Warrior Lv.5+ Map-Wide Rally: boosts Barracks, Artillery, and Archers across the entire map with a red aura beneath rallied towers (scales up to Lv.10; 15s duration, 10s recast).',
+      'Rebalanced Hero DPS so all 3 Heroes deal similar DPS and exceed two max-level towers combined, while ranged enemies now threaten Heroes to make the 15s respawn a true risk.',
+      'Expanded every campaign map to 10 tougher waves and introduced 4 new counter monsters: Cinder Drake (Fire Resist), Runic Spellbreaker (Magic & Stun Resist), Goblin Shadow Archer (targets Heroes & infantry), and Bone Juggernaut (splits on death).',
+      'Added Endless Rampage Mode after clearing Wave 10, spawning continuous escalating waves of mixed monsters and bosses.',
+      'Added distinct monster stunned animations (electric tremor, hunched tilt, and orbiting stun stars) and launched this standalone Tower & Hero Wiki with Changelog.',
+    ],
+  },
+  {
+    version: '1.0.0',
+    date: '2026-12-07',
+    title: 'Castle Rush Initial Release',
+    tags: ['HEROES', 'MONSTERS', 'UI'],
+    changes: [
+      'Launched 5 campaign stages (Emerald Highlands, Frostpeak Pass, Ashen Caldera, Shadowmire Crypt, Obsidian Citadel) with 3 difficulties.',
+      'Introduced 6 tower archetypes with Lv.4 specializations, Lv.5/6 apex upgrades, and active spells.',
+      'Added Reinforcements & Meteor Strike global spells, MapleStory-style crit numbers, Web Audio SFX, and local high-score persistence.',
+    ],
+  },
+];
+
 /**
- * Wave HP scaling curve:
- * - Slightly gentler on Waves 1-2 while players have only Lv.1 towers
- * - Scales steeply across Waves 4-8 so upgraded Lv.3/Lv.4 towers & crits still face intense resistance
+ * Wave HP scaling curve (10 waves on every map):
+ * - Fair onboarding on Wave 1, steeply escalating into hard late-game sieges across Waves 4–10
  */
-export const WAVE_HP_MULTIPLIERS = [0.84, 0.94, 1.12, 1.38, 1.75, 2.25, 2.8, 3.3, 3.75, 4.2] as const;
+export const WAVE_HP_MULTIPLIERS = [0.88, 1.02, 1.22, 1.5, 1.88, 2.38, 2.95, 3.6, 4.35, 5.15] as const;
 
 export function getWaveHpMultiplier(waveNumber: number): number {
   if (waveNumber <= 0) return 1.0;
-  return WAVE_HP_MULTIPLIERS[Math.min(WAVE_HP_MULTIPLIERS.length - 1, waveNumber - 1)];
+  if (waveNumber <= WAVE_HP_MULTIPLIERS.length) {
+    return WAVE_HP_MULTIPLIERS[waveNumber - 1];
+  }
+  const extra = waveNumber - WAVE_HP_MULTIPLIERS.length;
+  return WAVE_HP_MULTIPLIERS[WAVE_HP_MULTIPLIERS.length - 1] * Math.pow(1.16, extra);
 }
 
 export const REINFORCEMENTS_COOLDOWN = 15;
@@ -49,17 +93,53 @@ export const HERO_MOVE_SPEED = 154;
 export const HERO_INTERCEPT_RADIUS = 76;
 export const HERO_AURA_RADIUS = 118;
 export const HERO_AURA_DAMAGE_MULT = 1.2;
-export const HERO_CLEAVE_COOLDOWN = 7.2;
-export const HERO_CLEAVE_RADIUS = 68;
+export const HERO_CLEAVE_COOLDOWN = 5.0; // Warrior 5s Giant Sword Storm / Earthshatter!
+export const HERO_CLEAVE_RADIUS = 84;
 export const HERO_RESPAWN_SECONDS = 15;
 
-// Slowed early XP curve + tuned HP/armor & progressive crit rate scaling so Heroes stay impactful through Waves 8-10!
+// Warrior Lv.5+ Map-Wide Rally (boosts Barracks, Artillery & Archers across entire map)
+export const WARRIOR_RALLY_UNLOCK_LEVEL = 5;
+export const WARRIOR_RALLY_COOLDOWN = 10.0;
+export const WARRIOR_RALLY_DURATION = 15.0;
+
+export function getWarriorRallyBonus(level: number): number {
+  if (level < WARRIOR_RALLY_UNLOCK_LEVEL) return 0;
+  if (level >= 10) return 0.5;
+  return Number((0.1 + (level - 5) * 0.08).toFixed(2));
+}
+
+// Ninja Lv.6–10 Shadow Partner damage fraction (-40% / -35% / -30% / -20% / -10%)
+export function getShadowPartnerMult(level: number): number {
+  if (level < 6) return 0;
+  if (level === 6) return 0.6;
+  if (level === 7) return 0.65;
+  if (level === 8) return 0.7;
+  if (level === 9) return 0.8;
+  return 0.9;
+}
+
+// Non-Ninja Heroes gain matching Lv.6–10 mastery scaling so DPS stays equalized across all 3 Heroes
+export function getHeroVeteranMult(level: number): number {
+  if (level < 6) return 1.0;
+  if (level === 6) return 1.55;
+  if (level === 7) return 1.62;
+  if (level === 8) return 1.7;
+  if (level === 9) return 1.8;
+  return 1.9;
+}
+
+// Tuned Hero scaling: similar DPS across all 3 Heroes, surpassing 2 strongest Lv.5 towers combined at high levels!
 export const HERO_LEVEL_STATS = [
-  { maxHp: 34000, damage: 1900, armor: 0.34, critChance: 0.1, cleaveDamage: 4800, xpToNext: 380 },
-  { maxHp: 44000, damage: 2550, armor: 0.4, critChance: 0.14, cleaveDamage: 6600, xpToNext: 680 },
-  { maxHp: 56000, damage: 3300, armor: 0.46, critChance: 0.18, cleaveDamage: 8800, xpToNext: 1050 },
-  { maxHp: 70000, damage: 4200, armor: 0.52, critChance: 0.22, cleaveDamage: 11200, xpToNext: 1500 },
-  { maxHp: 86000, damage: 5300, armor: 0.58, critChance: 0.26, cleaveDamage: 14200, xpToNext: 2050 },
+  { maxHp: 36000, damage: 3000, armor: 0.34, critChance: 0.12, cleaveDamage: 8800, xpToNext: 340 },
+  { maxHp: 46000, damage: 4100, armor: 0.38, critChance: 0.15, cleaveDamage: 12200, xpToNext: 580 },
+  { maxHp: 58000, damage: 5400, armor: 0.42, critChance: 0.18, cleaveDamage: 16400, xpToNext: 860 },
+  { maxHp: 72000, damage: 6900, armor: 0.46, critChance: 0.21, cleaveDamage: 21200, xpToNext: 1180 },
+  { maxHp: 88000, damage: 8600, armor: 0.5, critChance: 0.24, cleaveDamage: 26800, xpToNext: 1550 },
+  { maxHp: 106000, damage: 10400, armor: 0.54, critChance: 0.27, cleaveDamage: 33000, xpToNext: 1980 },
+  { maxHp: 126000, damage: 12400, armor: 0.58, critChance: 0.3, cleaveDamage: 39800, xpToNext: 2450 },
+  { maxHp: 148000, damage: 14600, armor: 0.61, critChance: 0.33, cleaveDamage: 47200, xpToNext: 2980 },
+  { maxHp: 172000, damage: 17000, armor: 0.64, critChance: 0.36, cleaveDamage: 55200, xpToNext: 3560 },
+  { maxHp: 198000, damage: 19600, armor: 0.67, critChance: 0.39, cleaveDamage: 64000, xpToNext: 4200 },
 ] as const;
 
 export function getHeroStatsForLevel(
@@ -81,20 +161,21 @@ export function getHeroStatsForLevel(
   } else {
     const extra = safeLv - HERO_LEVEL_STATS.length;
     base = {
-      maxHp: 86000 + extra * 18000,
-      damage: 5300 + extra * 1250,
-      armor: Math.min(0.75, 0.58 + extra * 0.025),
-      critChance: Math.min(0.34, 0.26 + extra * 0.015),
-      cleaveDamage: 14200 + extra * 3200,
-      xpToNext: 2050 + extra * 620,
+      maxHp: 198000 + extra * 24000,
+      damage: 19600 + extra * 2800,
+      armor: Math.min(0.75, 0.67 + extra * 0.015),
+      critChance: Math.min(0.45, 0.39 + extra * 0.01),
+      cleaveDamage: 64000 + extra * 9200,
+      xpToNext: 4200 + extra * 760,
     };
   }
+  const vetMult = heroId === 'ninja' ? 1.0 : getHeroVeteranMult(safeLv);
   return {
     maxHp: Math.round(base.maxHp * roster.hpMult),
-    damage: Math.round(base.damage * roster.dmgMult),
+    damage: Math.round(base.damage * roster.dmgMult * vetMult),
     armor: Math.max(0.1, Math.min(0.75, base.armor + roster.armorOffset)),
-    critChance: Math.min(0.42, base.critChance + roster.critBonus),
-    cleaveDamage: Math.round(base.cleaveDamage * (roster.id === 'gerald' ? 1.0 : roster.id === 'lyra' ? 1.15 : 1.2)),
+    critChance: Math.min(0.48, base.critChance + roster.critBonus),
+    cleaveDamage: Math.round(base.cleaveDamage * vetMult * (roster.id === 'gerald' ? 1.0 : roster.id === 'lyra' ? 1.15 : 1.12)),
     xpToNext: base.xpToNext,
   };
 }
@@ -103,9 +184,9 @@ export const HERO_ROSTER: Record<HeroId, HeroRosterDefinition> = {
   gerald: {
     id: 'gerald',
     name: 'Sir Gerald',
-    title: 'Paladin Knight',
-    role: 'Frontline Melee Tank',
-    description: 'Blocks ground waves, inspires allies (+20% DMG) & heals 15% HP on Radiant Cleave.',
+    title: 'Paladin Warrior',
+    role: 'Frontline Tank & Warlord',
+    description: 'Heavy melee warrior • Lv.3 Greatsword or Polearm (5s ultimate!) • Lv.5+ Map-Wide Rally (+10%–50% DMG).',
     accentColor: 0x3b82f6,
     spriteKey: 'ally-hero',
     moveSpeed: HERO_MOVE_SPEED,
@@ -115,10 +196,10 @@ export const HERO_ROSTER: Record<HeroId, HeroRosterDefinition> = {
     abilityName: 'Radiant Cleave',
     abilityCooldown: HERO_CLEAVE_COOLDOWN,
     abilityRadius: HERO_CLEAVE_RADIUS,
-    weaponOptions: ['dual_swords', 'polearm'],
-    hpMult: 1.0,
+    weaponOptions: ['greatsword', 'polearm'],
+    hpMult: 1.12,
     dmgMult: 1.0,
-    armorOffset: 0,
+    armorOffset: 0.04,
     critBonus: 0,
   },
   lyra: {
@@ -126,67 +207,67 @@ export const HERO_ROSTER: Record<HeroId, HeroRosterDefinition> = {
     name: 'Lyra',
     title: 'Sylvan Ranger',
     role: 'Long-Range Sniper',
-    description: 'High-crit long-range archer (295 range) • Shreds flyers & casts Rain of Arrows (7s CD).',
+    description: 'High-crit long-range archer (295 range) • Shreds flyers & casts Rain of Arrows (6.5s CD).',
     accentColor: 0x34d399,
     spriteKey: 'ally-lyra',
-    moveSpeed: 174,
-    attackRate: 1.72,
+    moveSpeed: 184,
+    attackRate: 1.75,
     attackRange: 295,
     damageType: 'physical',
     abilityName: 'Rain of Arrows',
-    abilityCooldown: 7.0,
-    abilityRadius: 108,
+    abilityCooldown: 6.5,
+    abilityRadius: 112,
     weaponOptions: ['twin_bow', 'greatbow'],
     hpMult: 0.64,
     dmgMult: 0.88,
     armorOffset: -0.18,
     critBonus: 0.08,
   },
-  aldric: {
-    id: 'aldric',
-    name: 'Aldric',
-    title: 'Arcane Archmage',
-    role: 'Anti-Armor Caster',
-    description: 'Ignores armor with 2-target Arcane Bolts (235 range) • Casts stunning Arcane Nova (7.5s CD).',
-    accentColor: 0xa855f7,
-    spriteKey: 'ally-aldric',
-    moveSpeed: 168,
-    attackRate: 1.04,
-    attackRange: 235,
-    damageType: 'magic',
-    abilityName: 'Arcane Nova',
-    abilityCooldown: 7.5,
-    abilityRadius: 118,
-    weaponOptions: ['storm_staff', 'frostfire'],
-    hpMult: 0.68,
-    dmgMult: 1.02,
-    armorOffset: -0.15,
-    critBonus: 0.04,
+  ninja: {
+    id: 'ninja',
+    name: 'Kage',
+    title: 'Shadow Shinobi',
+    role: '2× Speed Assassin',
+    description: '2× Warrior speed & attack rate • Lv.3 Dual Katana or Claw • 6s Mobbing Skill • Lv.6–10 Shadow Partner!',
+    accentColor: 0x38bdf8,
+    spriteKey: 'ally-ninja',
+    moveSpeed: HERO_MOVE_SPEED * 2, // 308 — exact 2x Warrior speed!
+    attackRate: 2.5, // exact 2x Warrior attack rate!
+    attackRange: 0, // melee base / Dual Katana; switches to 255 range on Claw!
+    damageType: 'physical',
+    abilityName: 'Shadow Arts',
+    abilityCooldown: 6.0,
+    abilityRadius: 128,
+    weaponOptions: ['dual_katana', 'claw'],
+    hpMult: 0.66,
+    dmgMult: 0.5,
+    armorOffset: -0.16,
+    critBonus: 0.08,
   },
 };
 
-export const HERO_ORDER: HeroId[] = ['gerald', 'lyra', 'aldric'];
+export const HERO_ORDER: HeroId[] = ['gerald', 'lyra', 'ninja'];
 
 export const HERO_WEAPON_DEFS: Record<
   HeroWeaponSpec,
   { id: HeroWeaponSpec; heroId: HeroId; name: string; shortName: string; description: string; subLabel: string; accentColor: number }
 > = {
-  dual_swords: {
-    id: 'dual_swords',
+  greatsword: {
+    id: 'greatsword',
     heroId: 'gerald',
-    name: 'Dual Swords',
-    shortName: 'Dual Swords',
-    description: 'Savage Blow: rapid 5-hit flurry with stacked damage & swift anti-air blades',
-    subLabel: '5× Savage Blow\nBoss Shredder',
-    accentColor: 0xf43f5e,
+    name: 'Giant Two-Handed Sword',
+    shortName: 'Greatsword',
+    description: 'Massive single-target hits + brief stun • Strikes build Charge into 5s Giant Sword Storm tornado!',
+    subLabel: 'Single-Target Stun\n5s Sword Storm',
+    accentColor: 0xf59e0b,
   },
   polearm: {
     id: 'polearm',
     heroId: 'gerald',
     name: 'Polearm Halberd',
     shortName: 'Polearm',
-    description: 'Sweeps up to 4 enemies (clips air!) with +22% DMG & 35% armor pierce',
-    subLabel: 'Sweeps 4 Foes\n35% Armor Pierce',
+    description: '30% slower but higher DMG sweep (4 foes + air, 35% pierce) • 5s Earthshatter slams a row!',
+    subLabel: 'Heavy Mob Sweep\n5s Earthshatter',
     accentColor: 0x38bdf8,
   },
   twin_bow: {
@@ -203,38 +284,54 @@ export const HERO_WEAPON_DEFS: Record<
     heroId: 'lyra',
     name: 'Piercing Greatbow',
     shortName: 'Greatbow',
-    description: '+45% arrow DMG, +12% crit & ignores 50% armor — snipes Dragons & Bosses',
-    subLabel: '+45% Sniper DMG\n50% Armor Pierce',
+    description: '+42% arrow DMG, +12% crit & ignores 50% armor — snipes Dragons & Bosses',
+    subLabel: '+42% Sniper DMG\n50% Armor Pierce',
     accentColor: 0xf59e0b,
   },
-  storm_staff: {
-    id: 'storm_staff',
-    heroId: 'aldric',
-    name: 'Storm Staff',
-    shortName: 'Storm Staff',
-    description: 'Upgrades basic attacks to 3-target Chain Lightning with 14% stun chance',
-    subLabel: '3-Target Chain\n14% Stun Chance',
-    accentColor: 0x60a5fa,
+  dual_katana: {
+    id: 'dual_katana',
+    heroId: 'ninja',
+    name: 'Dual Katana',
+    shortName: 'Dual Katana',
+    description: '6-hit consecutive Savage Blow flurry • 6s Shadow Explosion AOE • Pairs with Lv.6 Shadow Partner!',
+    subLabel: '6× Savage Blow\n6s AOE Explosion',
+    accentColor: 0xf43f5e,
   },
-  frostfire: {
-    id: 'frostfire',
-    heroId: 'aldric',
-    name: 'Frostfire Orb',
-    shortName: 'Frostfire Orb',
-    description: 'Launches explosive Frostfire Orbs (+25% DMG, 72px splash & 45% chill slow)',
-    subLabel: 'AoE Magic Splash\n+ 45% Chill Slow',
-    accentColor: 0xec4899,
+  claw: {
+    id: 'claw',
+    heroId: 'ninja',
+    name: 'Shinobi Claw',
+    shortName: 'Claw & Stars',
+    description: 'Throws Throwing Knives (upgrades to Blue Throwing Stars at Lv.6!) • 6s Giant Piercing Spear line attack!',
+    subLabel: 'Knives → Blue Stars\n6s Piercing Spear',
+    accentColor: 0x38bdf8,
   },
 };
 
-export const HERO_WEAPON_ORDER: HeroWeaponSpec[] = ['dual_swords', 'polearm'];
-export const SAVAGE_BLOW_HITS = 5;
-export const SAVAGE_BLOW_INTERVAL = 0.065;
-export const SAVAGE_BLOW_DAMAGE_MULT = 0.36;
+export const HERO_WEAPON_ORDER: HeroWeaponSpec[] = ['greatsword', 'polearm'];
+export const GREATSWORD_DAMAGE_MULT = 1.38;
+export const GREATSWORD_STUN_DURATION = 0.45;
+export const GREATSWORD_MAX_CHARGES = 5;
+export const SWORD_STORM_RADIUS = 114;
+
+export const POLEARM_ATTACK_RATE_MULT = 0.7; // 30% slower than Giant Two-Handed Sword
 export const POLEARM_MAX_TARGETS = 4;
-export const POLEARM_SWEEP_RADIUS = 84;
-export const POLEARM_DAMAGE_MULT = 1.22;
+export const POLEARM_SWEEP_RADIUS = 88;
+export const POLEARM_DAMAGE_MULT = 1.68; // Higher damage per swing for mobbing!
 export const POLEARM_ARMOR_PIERCE = 0.35;
+export const EARTHSHATTER_LENGTH = 235;
+export const EARTHSHATTER_WIDTH = 64;
+export const EARTHSHATTER_STUN_DURATION = 0.9;
+
+export const SAVAGE_BLOW_HITS = 6; // Consecutive 6-hit Ninja Dual Katana Savage Blow!
+export const SAVAGE_BLOW_INTERVAL = 0.048;
+export const SAVAGE_BLOW_DAMAGE_MULT = 0.36;
+export const NINJA_CLAW_RANGE = 255;
+export const NINJA_BLUE_STAR_LEVEL = 6;
+export const NINJA_SPEAR_LENGTH = 310;
+export const NINJA_SPEAR_WIDTH = 48;
+export const NINJA_EXPLOSION_RADIUS = 130;
+
 export const HERO_CLEAVE_HEAL_FRACTION = 0.15;
 export const HERO_AIR_RANGE = 175;
 export const SOLDIER_AIR_RANGE = 145;
@@ -635,14 +732,14 @@ export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
     type: 'hydra',
     name: 'Hydra Tower',
     shortName: 'Hydra',
-    description: 'Mid-range Fire Tower • Melts hordes & regenerators • Lv.4+: Inferno Nova (6.5s CD)',
+    description: 'Mid-range Fire Tower • Melts hordes & regenerators (resisted by Fire Resist) • Lv.4+: Inferno Nova (6.5s CD)',
     damageType: 'fire',
     accentColor: 0xf95738,
     canHitFlying: true,
     levels: [
-      { cost: 110, damage: 2600, fireRate: 0.94, range: 182, critChance: 0.1, splashRadius: 38, projectileSpeed: 480, burnDps: 850, burnDuration: 2.6 },
-      { cost: 140, damage: 4500, fireRate: 1.04, range: 197, critChance: 0.14, splashRadius: 46, projectileSpeed: 510, burnDps: 1400, burnDuration: 2.9 },
-      { cost: 185, damage: 7100, fireRate: 1.14, range: 212, critChance: 0.18, splashRadius: 54, projectileSpeed: 540, burnDps: 2100, burnDuration: 3.1 },
+      { cost: 110, damage: 2050, fireRate: 0.88, range: 178, critChance: 0.1, splashRadius: 34, projectileSpeed: 480, burnDps: 520, burnDuration: 2.4 },
+      { cost: 140, damage: 3450, fireRate: 0.96, range: 192, critChance: 0.14, splashRadius: 42, projectileSpeed: 510, burnDps: 900, burnDuration: 2.6 },
+      { cost: 185, damage: 5300, fireRate: 1.04, range: 206, critChance: 0.18, splashRadius: 48, projectileSpeed: 540, burnDps: 1350, burnDuration: 2.8 },
     ],
   },
 };
@@ -733,39 +830,39 @@ export const HYDRA_SPECIALIZATIONS: Record<HydraSpecialization, TowerSpecializat
     id: 'fireblast',
     name: 'Inferno Fireblast',
     shortName: 'Fireblast',
-    description: 'Basic: Huge AoE Fireblast + lava • Spell: Inferno Nova (6.5s CD volcanic wave)!',
+    description: 'Basic: AoE Fireblast + lava burn • Spell: Inferno Nova (6.5s CD volcanic wave)!',
     accentColor: 0xff5a1f,
     stats: {
       cost: 250,
-      damage: 12600,
-      fireRate: 0.84,
-      range: 228,
-      critChance: 0.23,
-      splashRadius: 118,
+      damage: 9200,
+      fireRate: 0.78,
+      range: 222,
+      critChance: 0.22,
+      splashRadius: 102,
       projectileSpeed: 495,
-      burnDps: 3200,
+      burnDps: 2000,
+      burnDuration: 3.2,
+      spellName: 'Inferno Nova',
+      spellCooldown: 6.5,
+      spellDamage: 7400,
+      spellRadius: 145,
+    },
+    lv5Name: 'Cataclysm Fireblast',
+    lv5Description: 'Basic: Cataclysm Fireblasts (26% crit) • Spell: Cataclysm Nova (6.5s CD)!',
+    lv5Stats: {
+      cost: 350,
+      damage: 12600,
+      fireRate: 0.9,
+      range: 236,
+      critChance: 0.26,
+      splashRadius: 114,
+      projectileSpeed: 545,
+      burnDps: 2700,
       burnDuration: 3.6,
       spellName: 'Inferno Nova',
       spellCooldown: 6.5,
-      spellDamage: 10500,
-      spellRadius: 155,
-    },
-    lv5Name: 'Cataclysm Fireblast',
-    lv5Description: 'Basic: Rapid Cataclysm Fireblasts (28% crit) • Spell: Cataclysm Nova (6.5s CD)!',
-    lv5Stats: {
-      cost: 350,
-      damage: 17500,
-      fireRate: 1.0,
-      range: 242,
-      critChance: 0.28,
-      splashRadius: 134,
-      projectileSpeed: 550,
-      burnDps: 4400,
-      burnDuration: 4.2,
-      spellName: 'Inferno Nova',
-      spellCooldown: 6.5,
-      spellDamage: 14800,
-      spellRadius: 175,
+      spellDamage: 10200,
+      spellRadius: 162,
     },
   },
   tri_hydra: {
@@ -776,37 +873,37 @@ export const HYDRA_SPECIALIZATIONS: Record<HydraSpecialization, TowerSpecializat
     accentColor: 0xffb703,
     stats: {
       cost: 250,
-      damage: 5100,
-      fireRate: 1.1,
-      range: 226,
-      critChance: 0.23,
-      splashRadius: 36,
-      projectileSpeed: 550,
-      burnDps: 1150,
-      burnDuration: 2.6,
+      damage: 3800,
+      fireRate: 1.02,
+      range: 220,
+      critChance: 0.22,
+      splashRadius: 32,
+      projectileSpeed: 545,
+      burnDps: 720,
+      burnDuration: 2.4,
       independentHeads: 3,
       spellName: 'Inferno Nova',
       spellCooldown: 6.5,
-      spellDamage: 9800,
-      spellRadius: 155,
+      spellDamage: 6800,
+      spellRadius: 145,
     },
     lv5Name: 'Apex Tri-Hydra',
-    lv5Description: 'Basic: 3 hyper-fast Hydra heads (28% crit) • Spell: Cataclysm Nova (6.5s CD)!',
+    lv5Description: 'Basic: 3 swift Hydra heads (26% crit) • Spell: Cataclysm Nova (6.5s CD)!',
     lv5Stats: {
       cost: 350,
-      damage: 7000,
-      fireRate: 1.34,
-      range: 240,
-      critChance: 0.28,
-      splashRadius: 44,
-      projectileSpeed: 610,
-      burnDps: 1750,
-      burnDuration: 3.1,
+      damage: 5150,
+      fireRate: 1.2,
+      range: 234,
+      critChance: 0.26,
+      splashRadius: 38,
+      projectileSpeed: 600,
+      burnDps: 1050,
+      burnDuration: 2.8,
       independentHeads: 3,
       spellName: 'Inferno Nova',
       spellCooldown: 6.5,
-      spellDamage: 13800,
-      spellRadius: 175,
+      spellDamage: 9400,
+      spellRadius: 162,
     },
   },
 };
@@ -969,127 +1066,199 @@ export const ENEMY_DEFS: Record<EnemyType, EnemyDefinition> = {
   deathknight: {
     type: 'deathknight',
     name: 'Death Knight',
-    maxHp: 46000,
-    speed: 45,
+    maxHp: 56000,
+    speed: 46,
     armor: 0.72,
     magicResist: 0.25,
+    fireResist: 0.25,
     slowResist: 0.55,
-    meleeDamage: 4000,
+    meleeDamage: 4800,
     meleeRate: 0.9,
-    bounty: 24,
+    bounty: 25,
     livesCost: 3,
     radius: 18,
+  },
+  cinderdrake: {
+    type: 'cinderdrake',
+    name: 'Cinder Drake',
+    maxHp: 38000,
+    speed: 78,
+    armor: 0.22,
+    fireResist: 0.65,
+    slowResist: 0.3,
+    meleeDamage: 3600,
+    meleeRate: 1.05,
+    rangedDamage: 2600,
+    rangedRange: 108,
+    rangedCooldown: 2.3,
+    targetsHeroRanged: true,
+    bounty: 20,
+    livesCost: 2,
+    radius: 17,
+  },
+  spellbreaker: {
+    type: 'spellbreaker',
+    name: 'Runic Spellbreaker',
+    maxHp: 52000,
+    speed: 54,
+    armor: 0.28,
+    magicResist: 0.65,
+    slowResist: 0.55,
+    stunResist: 0.6,
+    meleeDamage: 4400,
+    meleeRate: 0.95,
+    bounty: 24,
+    livesCost: 2,
+    radius: 17,
+  },
+  shadowarcher: {
+    type: 'shadowarcher',
+    name: 'Shadow Archer',
+    maxHp: 17500,
+    speed: 88,
+    armor: 0.08,
+    magicResist: 0.15,
+    meleeDamage: 1600,
+    meleeRate: 1.0,
+    rangedDamage: 4200,
+    rangedRange: 195,
+    rangedCooldown: 1.75,
+    targetsHeroRanged: true,
+    bounty: 16,
+    livesCost: 2,
+    radius: 14,
+  },
+  juggernaut: {
+    type: 'juggernaut',
+    name: 'Bone Juggernaut',
+    maxHp: 88000,
+    speed: 44,
+    armor: 0.62,
+    fireResist: 0.2,
+    slowResist: 0.55,
+    stunResist: 0.45,
+    meleeDamage: 6200,
+    meleeRate: 0.72,
+    slamSplashRadius: 52,
+    splitOnDeath: { type: 'spider', count: 3 },
+    bounty: 36,
+    livesCost: 4,
+    radius: 21,
   },
   dragon: {
     type: 'dragon',
     name: 'Crimson Dragon',
-    maxHp: 46500,
+    maxHp: 60000,
     speed: 52,
     armor: 0.24,
     magicResist: 0.16,
+    fireResist: 0.45,
     slowResist: 0.42,
     flying: true,
     meleeDamage: 0,
     meleeRate: 0,
-    breathDamage: 4000,
-    breathRadius: 56,
-    breathRange: 122,
-    breathCooldown: 2.3,
+    breathDamage: 5200,
+    breathRadius: 58,
+    breathRange: 132,
+    breathCooldown: 2.15,
     bounty: 54,
     livesCost: 4,
     radius: 22,
-    regenPerSec: 700,
+    regenPerSec: 950,
   },
   elderdragon: {
     type: 'elderdragon',
     name: 'Crimson Elder Dragon',
-    maxHp: 780000,
+    maxHp: 1080000,
     speed: 38,
-    armor: 0.3,
-    magicResist: 0.2,
-    slowResist: 0.5,
+    armor: 0.32,
+    magicResist: 0.22,
+    fireResist: 0.5,
+    slowResist: 0.52,
     flying: true,
     meleeDamage: 0,
     meleeRate: 0,
-    breathDamage: 7200,
-    breathRadius: 68,
-    breathRange: 142,
-    breathCooldown: 2.0,
+    breathDamage: 8800,
+    breathRadius: 72,
+    breathRange: 148,
+    breathCooldown: 1.9,
     bounty: 280,
     livesCost: 20,
     radius: 27,
     isBoss: true,
-    regenPerSec: 1500,
+    regenPerSec: 2100,
   },
   troll: {
     type: 'troll',
     name: 'Forest Troll',
-    maxHp: 700000,
+    maxHp: 960000,
     speed: 37,
-    armor: 0.32,
+    armor: 0.34,
     slowResist: 0.48,
-    meleeDamage: 7800,
-    meleeRate: 0.65,
+    meleeDamage: 9200,
+    meleeRate: 0.68,
     bounty: 180,
     livesCost: 20,
     radius: 25,
     isBoss: true,
-    regenPerSec: 2000,
-    slamSplashRadius: 62,
+    regenPerSec: 2600,
+    slamSplashRadius: 64,
   },
   yeti: {
     type: 'yeti',
     name: 'Frost Yeti',
-    maxHp: 760000,
+    maxHp: 1060000,
     speed: 41,
-    armor: 0.38,
+    armor: 0.4,
     slowResist: 0.78,
-    meleeDamage: 8400,
-    meleeRate: 0.72,
+    meleeDamage: 9800,
+    meleeRate: 0.74,
     bounty: 200,
     livesCost: 20,
     radius: 25,
     isBoss: true,
-    regenPerSec: 1800,
-    slamSplashRadius: 66,
+    regenPerSec: 2400,
+    slamSplashRadius: 68,
   },
   golem: {
     type: 'golem',
     name: 'Magma Golem',
-    maxHp: 840000,
+    maxHp: 1180000,
     speed: 34,
     armor: 0.56,
     magicResist: 0.25,
+    fireResist: 0.6,
     slowResist: 0.52,
-    meleeDamage: 9600,
-    meleeRate: 0.58,
+    meleeDamage: 11200,
+    meleeRate: 0.6,
     bounty: 220,
     livesCost: 20,
     radius: 26,
     isBoss: true,
-    regenPerSec: 2200,
-    slamSplashRadius: 74,
+    regenPerSec: 2900,
+    slamSplashRadius: 76,
   },
   voiddragon: {
     type: 'voiddragon',
     name: 'Abyssal Void Dragon',
-    maxHp: 940000,
+    maxHp: 1350000,
     speed: 36,
-    armor: 0.34,
-    magicResist: 0.22,
-    slowResist: 0.52,
+    armor: 0.36,
+    magicResist: 0.25,
+    fireResist: 0.35,
+    slowResist: 0.55,
     flying: true,
     meleeDamage: 0,
     meleeRate: 0,
-    breathDamage: 8600,
-    breathRadius: 74,
-    breathRange: 148,
-    breathCooldown: 1.9,
+    breathDamage: 10500,
+    breathRadius: 78,
+    breathRange: 155,
+    breathCooldown: 1.85,
     bounty: 360,
     livesCost: 20,
     radius: 28,
     isBoss: true,
-    regenPerSec: 1600,
+    regenPerSec: 2400,
   },
 };
 
@@ -1147,7 +1316,7 @@ export const WAVES: WaveDefinition[] = [
       { type: 'shaman', count: 4, spacing: 1.15, delayBefore: 0.4 },
       { type: 'knight', count: 6, spacing: 1.05, delayBefore: 0.7 },
     ],
-    clearBonus: 50,
+    clearBonus: 62,
   },
   {
     index: 6,
@@ -1160,34 +1329,63 @@ export const WAVES: WaveDefinition[] = [
       { type: 'gargoyle', count: 8, spacing: 0.78, delayBefore: 0.7 },
       { type: 'berserker', count: 8, spacing: 0.58, delayBefore: 0.6 },
     ],
-    clearBonus: 58,
+    clearBonus: 78,
   },
   {
     index: 7,
     title: 'Nightmare Tide',
-    preview: '7× Death Knight, 12× Gargoyle, 12× Berserker, 10× Knight, 6× Shaman',
+    preview: '4× Cinder Drake (Fire Resist!), 4× Spellbreaker (Magic Resist!), 5× Shadow Archer, 5× Death Knight',
     groups: [
-      { type: 'berserker', count: 12, spacing: 0.48 },
-      { type: 'gargoyle', count: 12, spacing: 0.62, delayBefore: 0.7 },
-      { type: 'deathknight', count: 7, spacing: 1.2, delayBefore: 0.7 },
-      { type: 'knight', count: 10, spacing: 0.82, delayBefore: 0.7 },
-      { type: 'shaman', count: 6, spacing: 0.95, delayBefore: 0.4 },
+      { type: 'cinderdrake', count: 4, spacing: 0.95 },
+      { type: 'shadowarcher', count: 5, spacing: 0.78, delayBefore: 0.5 },
+      { type: 'spellbreaker', count: 4, spacing: 1.15, delayBefore: 0.6 },
+      { type: 'deathknight', count: 5, spacing: 1.25, delayBefore: 0.6 },
+      { type: 'gargoyle', count: 8, spacing: 0.68, delayBefore: 0.6 },
+      { type: 'shaman', count: 4, spacing: 1.0, delayBefore: 0.4 },
     ],
-    clearBonus: 72,
+    clearBonus: 92,
   },
   {
     index: 8,
-    title: 'Wrath of the Forest Troll',
-    preview: 'BOSS: Forest Troll + 8× Death Knight, 12× Gargoyle, 12× Berserker, 6× Shaman',
+    title: 'Bone Juggernaut Siege',
+    preview: '4× Bone Juggernaut (Splits!), 6× Cinder Drake, 6× Shadow Archer, 8× Berserker',
     groups: [
-      { type: 'berserker', count: 12, spacing: 0.5 },
-      { type: 'troll', count: 1, spacing: 2.0, delayBefore: 1.1 },
-      { type: 'deathknight', count: 8, spacing: 1.15, delayBefore: 0.6 },
-      { type: 'shaman', count: 6, spacing: 1.0, delayBefore: 0.5 },
-      { type: 'gargoyle', count: 12, spacing: 0.6, delayBefore: 0.8 },
-      { type: 'knight', count: 10, spacing: 0.82, delayBefore: 0.8 },
+      { type: 'juggernaut', count: 4, spacing: 1.8 },
+      { type: 'cinderdrake', count: 6, spacing: 0.85, delayBefore: 0.6 },
+      { type: 'shadowarcher', count: 6, spacing: 0.7, delayBefore: 0.5 },
+      { type: 'spellbreaker', count: 5, spacing: 1.05, delayBefore: 0.6 },
+      { type: 'berserker', count: 10, spacing: 0.48, delayBefore: 0.5 },
     ],
-    clearBonus: 120,
+    clearBonus: 88,
+  },
+  {
+    index: 9,
+    title: 'Highlands Bloodstorm',
+    preview: '5× Bone Juggernaut, 7× Spellbreaker, 8× Cinder Drake, 10× Gargoyle, 6× Necromancer',
+    groups: [
+      { type: 'cinderdrake', count: 8, spacing: 0.74 },
+      { type: 'juggernaut', count: 5, spacing: 1.5, delayBefore: 0.6 },
+      { type: 'spellbreaker', count: 7, spacing: 0.92, delayBefore: 0.6 },
+      { type: 'shadowarcher', count: 8, spacing: 0.6, delayBefore: 0.5 },
+      { type: 'gargoyle', count: 10, spacing: 0.58, delayBefore: 0.6 },
+      { type: 'necromancer', count: 6, spacing: 0.95, delayBefore: 0.4 },
+    ],
+    clearBonus: 105,
+  },
+  {
+    index: 10,
+    title: 'Wrath of the Forest Troll',
+    preview: 'BOSS: Forest Troll + 5× Bone Juggernaut, 7× Cinder Drake, 7× Death Knight, 10× Gargoyle',
+    groups: [
+      { type: 'berserker', count: 12, spacing: 0.46 },
+      { type: 'troll', count: 1, spacing: 2.0, delayBefore: 1.0 },
+      { type: 'juggernaut', count: 5, spacing: 1.45, delayBefore: 0.6 },
+      { type: 'cinderdrake', count: 7, spacing: 0.8, delayBefore: 0.5 },
+      { type: 'deathknight', count: 7, spacing: 1.05, delayBefore: 0.5 },
+      { type: 'shadowarcher', count: 7, spacing: 0.65, delayBefore: 0.4 },
+      { type: 'gargoyle', count: 10, spacing: 0.58, delayBefore: 0.6 },
+    ],
+    clearBonus: 160,
   },
 ];
 
@@ -1250,7 +1448,7 @@ export const WAVES_BY_MAP: Record<MapId, WaveDefinition[]> = {
         { type: 'shaman', count: 4, spacing: 1.1, delayBefore: 0.4 },
         { type: 'knight', count: 5, spacing: 1.05, delayBefore: 0.7 },
       ],
-      clearBonus: 52,
+      clearBonus: 66,
     },
     {
       index: 6,
@@ -1263,34 +1461,62 @@ export const WAVES_BY_MAP: Record<MapId, WaveDefinition[]> = {
         { type: 'gargoyle', count: 8, spacing: 0.72, delayBefore: 0.6 },
         { type: 'berserker', count: 10, spacing: 0.55, delayBefore: 0.6 },
       ],
-      clearBonus: 62,
+      clearBonus: 82,
     },
     {
       index: 7,
       title: 'Whiteout Nightmare',
-      preview: '7× Death Knight, 13× Gargoyle, 12× Berserker, 10× Knight, 6× Shaman',
+      preview: '4× Spellbreaker, 4× Cinder Drake, 5× Shadow Archer, 9× Gargoyle, 5× Death Knight',
       groups: [
-        { type: 'gargoyle', count: 13, spacing: 0.58 },
-        { type: 'berserker', count: 12, spacing: 0.48, delayBefore: 0.6 },
-        { type: 'deathknight', count: 7, spacing: 1.15, delayBefore: 0.6 },
-        { type: 'knight', count: 10, spacing: 0.8, delayBefore: 0.6 },
-        { type: 'shaman', count: 6, spacing: 0.92, delayBefore: 0.4 },
+        { type: 'gargoyle', count: 9, spacing: 0.64 },
+        { type: 'spellbreaker', count: 4, spacing: 1.1, delayBefore: 0.6 },
+        { type: 'cinderdrake', count: 4, spacing: 0.95, delayBefore: 0.6 },
+        { type: 'shadowarcher', count: 5, spacing: 0.76, delayBefore: 0.5 },
+        { type: 'deathknight', count: 5, spacing: 1.2, delayBefore: 0.6 },
       ],
-      clearBonus: 74,
+      clearBonus: 96,
     },
     {
       index: 8,
-      title: 'Fury of the Frost Yeti',
-      preview: 'BOSS: Frost Yeti (78% Slow Resist!) + 8× Death Knight, 13× Gargoyle, 12× Berserker',
+      title: 'Glacial Juggernauts',
+      preview: '5× Bone Juggernaut (Splits!), 7× Spellbreaker, 7× Shadow Archer, 10× Berserker',
       groups: [
-        { type: 'berserker', count: 12, spacing: 0.5 },
-        { type: 'yeti', count: 1, spacing: 2.0, delayBefore: 1.1 },
-        { type: 'deathknight', count: 8, spacing: 1.1, delayBefore: 0.6 },
-        { type: 'shaman', count: 6, spacing: 1.0, delayBefore: 0.5 },
-        { type: 'gargoyle', count: 13, spacing: 0.58, delayBefore: 0.8 },
-        { type: 'knight', count: 10, spacing: 0.8, delayBefore: 0.8 },
+        { type: 'juggernaut', count: 5, spacing: 1.6 },
+        { type: 'spellbreaker', count: 7, spacing: 0.92, delayBefore: 0.6 },
+        { type: 'shadowarcher', count: 7, spacing: 0.65, delayBefore: 0.5 },
+        { type: 'berserker', count: 10, spacing: 0.46, delayBefore: 0.6 },
+        { type: 'necromancer', count: 5, spacing: 1.0, delayBefore: 0.4 },
       ],
-      clearBonus: 130,
+      clearBonus: 92,
+    },
+    {
+      index: 9,
+      title: 'Blizzard Cataclysm',
+      preview: '6× Bone Juggernaut, 8× Cinder Drake, 8× Spellbreaker, 12× Gargoyle, 8× Shadow Archer',
+      groups: [
+        { type: 'cinderdrake', count: 8, spacing: 0.72 },
+        { type: 'juggernaut', count: 6, spacing: 1.45, delayBefore: 0.6 },
+        { type: 'spellbreaker', count: 8, spacing: 0.88, delayBefore: 0.5 },
+        { type: 'shadowarcher', count: 8, spacing: 0.58, delayBefore: 0.5 },
+        { type: 'gargoyle', count: 12, spacing: 0.55, delayBefore: 0.6 },
+        { type: 'necromancer', count: 5, spacing: 0.95, delayBefore: 0.4 },
+      ],
+      clearBonus: 112,
+    },
+    {
+      index: 10,
+      title: 'Fury of the Frost Yeti',
+      preview: 'BOSS: Frost Yeti (78% Slow Resist!) + 6× Bone Juggernaut, 8× Spellbreaker, 8× Cinder Drake',
+      groups: [
+        { type: 'berserker', count: 12, spacing: 0.46 },
+        { type: 'yeti', count: 1, spacing: 2.0, delayBefore: 1.0 },
+        { type: 'juggernaut', count: 6, spacing: 1.4, delayBefore: 0.6 },
+        { type: 'spellbreaker', count: 8, spacing: 0.9, delayBefore: 0.5 },
+        { type: 'cinderdrake', count: 8, spacing: 0.78, delayBefore: 0.5 },
+        { type: 'shadowarcher', count: 8, spacing: 0.6, delayBefore: 0.4 },
+        { type: 'gargoyle', count: 12, spacing: 0.56, delayBefore: 0.6 },
+      ],
+      clearBonus: 175,
     },
   ],
   caldera: [
@@ -1366,31 +1592,58 @@ export const WAVES_BY_MAP: Record<MapId, WaveDefinition[]> = {
     {
       index: 7,
       title: 'Caldera Hellstorm — DRAGONS!',
-      preview: '2× CRIMSON DRAGON (Flying!), 6× Minotaur, 6× Death Knight, 4× Necromancer',
+      preview: '2× CRIMSON DRAGON (Flying!), 7× Cinder Drake (Fire Resist!), 6× Shadow Archer, 5× Death Knight',
       groups: [
-        { type: 'berserker', count: 10, spacing: 0.48 },
-        { type: 'dragon', count: 2, spacing: 2.6, delayBefore: 0.8 },
-        { type: 'minotaur', count: 6, spacing: 1.2, delayBefore: 0.6 },
-        { type: 'deathknight', count: 6, spacing: 1.15, delayBefore: 0.6 },
-        { type: 'necromancer', count: 4, spacing: 1.2, delayBefore: 0.4 },
-        { type: 'gargoyle', count: 10, spacing: 0.6, delayBefore: 0.6 },
+        { type: 'cinderdrake', count: 7, spacing: 0.78 },
+        { type: 'dragon', count: 2, spacing: 2.5, delayBefore: 0.8 },
+        { type: 'shadowarcher', count: 6, spacing: 0.68, delayBefore: 0.5 },
+        { type: 'deathknight', count: 5, spacing: 1.15, delayBefore: 0.6 },
+        { type: 'necromancer', count: 4, spacing: 1.15, delayBefore: 0.4 },
+        { type: 'gargoyle', count: 9, spacing: 0.6, delayBefore: 0.6 },
       ],
-      clearBonus: 82,
+      clearBonus: 84,
     },
     {
       index: 8,
-      title: 'Awakening of the Magma Golem & Dragons',
-      preview: 'BOSS: Magma Golem + 3× CRIMSON DRAGON (Flying!), 6× Death Knight, 5× Minotaur',
+      title: 'Volcanic Juggernaut Assault',
+      preview: '5× Bone Juggernaut, 8× Cinder Drake, 6× Spellbreaker, 3× Crimson Dragon',
       groups: [
-        { type: 'spider', count: 14, spacing: 0.32 },
-        { type: 'golem', count: 1, spacing: 2.0, laneIndex: 0, delayBefore: 1.0 },
-        { type: 'dragon', count: 3, spacing: 2.4, delayBefore: 0.8 },
-        { type: 'deathknight', count: 6, spacing: 1.1, laneIndex: 0, delayBefore: 0.5 },
-        { type: 'minotaur', count: 5, spacing: 1.2, laneIndex: 1, delayBefore: 0.5 },
-        { type: 'necromancer', count: 5, spacing: 1.15, delayBefore: 0.4 },
-        { type: 'gargoyle', count: 10, spacing: 0.6, laneIndex: 1, delayBefore: 0.6 },
+        { type: 'juggernaut', count: 5, spacing: 1.55, laneIndex: 0 },
+        { type: 'cinderdrake', count: 8, spacing: 0.72, laneIndex: 1, delayBefore: 0.5 },
+        { type: 'dragon', count: 3, spacing: 2.2, delayBefore: 0.7 },
+        { type: 'spellbreaker', count: 6, spacing: 0.92, delayBefore: 0.5 },
+        { type: 'shadowarcher', count: 7, spacing: 0.62, delayBefore: 0.4 },
       ],
-      clearBonus: 160,
+      clearBonus: 102,
+    },
+    {
+      index: 9,
+      title: 'Brimstone Apocalypse',
+      preview: '4× Crimson Dragon, 6× Bone Juggernaut, 9× Cinder Drake, 8× Spellbreaker, 8× Shadow Archer',
+      groups: [
+        { type: 'cinderdrake', count: 9, spacing: 0.68 },
+        { type: 'dragon', count: 4, spacing: 2.0, delayBefore: 0.7 },
+        { type: 'juggernaut', count: 6, spacing: 1.35, delayBefore: 0.5 },
+        { type: 'spellbreaker', count: 8, spacing: 0.85, delayBefore: 0.5 },
+        { type: 'shadowarcher', count: 8, spacing: 0.55, delayBefore: 0.4 },
+        { type: 'necromancer', count: 5, spacing: 0.95, delayBefore: 0.4 },
+      ],
+      clearBonus: 125,
+    },
+    {
+      index: 10,
+      title: 'Awakening of the Magma Golem & Dragons',
+      preview: 'BOSS: Magma Golem (60% Fire Resist!) + 4× Crimson Dragon, 6× Bone Juggernaut, 9× Cinder Drake',
+      groups: [
+        { type: 'spider', count: 14, spacing: 0.3 },
+        { type: 'golem', count: 1, spacing: 2.0, laneIndex: 0, delayBefore: 0.9 },
+        { type: 'dragon', count: 4, spacing: 2.1, delayBefore: 0.7 },
+        { type: 'juggernaut', count: 6, spacing: 1.35, laneIndex: 1, delayBefore: 0.5 },
+        { type: 'cinderdrake', count: 9, spacing: 0.7, laneIndex: 0, delayBefore: 0.5 },
+        { type: 'spellbreaker', count: 7, spacing: 0.9, laneIndex: 1, delayBefore: 0.5 },
+        { type: 'shadowarcher', count: 8, spacing: 0.58, delayBefore: 0.4 },
+      ],
+      clearBonus: 195,
     },
   ],
   shadowmire: [
@@ -1451,25 +1704,27 @@ export const WAVES_BY_MAP: Record<MapId, WaveDefinition[]> = {
     },
     {
       index: 6,
-      title: 'Minotaur Legion',
-      preview: '4× Minotaur Warlord, 8× Berserker, 8× Gargoyle, 3× Necromancer',
+      title: 'Minotaur & Spellbreaker Legion',
+      preview: '5× Spellbreaker (Magic Resist!), 5× Cinder Drake, 6× Shadow Archer, 4× Minotaur',
       groups: [
-        { type: 'minotaur', count: 4, spacing: 1.35 },
-        { type: 'berserker', count: 8, spacing: 0.65, delayBefore: 0.7 },
-        { type: 'necromancer', count: 3, spacing: 1.25, delayBefore: 0.4 },
-        { type: 'gargoyle', count: 8, spacing: 0.72, delayBefore: 0.6 },
+        { type: 'spellbreaker', count: 5, spacing: 1.05 },
+        { type: 'cinderdrake', count: 5, spacing: 0.86, delayBefore: 0.6 },
+        { type: 'shadowarcher', count: 6, spacing: 0.68, delayBefore: 0.5 },
+        { type: 'minotaur', count: 4, spacing: 1.35, delayBefore: 0.6 },
+        { type: 'necromancer', count: 3, spacing: 1.2, delayBefore: 0.4 },
       ],
       clearBonus: 130,
     },
     {
       index: 7,
-      title: 'Wyrmflight Over Shadowmire',
-      preview: '3× CRIMSON DRAGON (Flying!), 6× Death Knight, 6× Minotaur, 4× Necromancer',
+      title: 'Wyrmflight & Juggernauts',
+      preview: '3× CRIMSON DRAGON, 5× Bone Juggernaut (Splits!), 6× Cinder Drake, 6× Shadow Archer',
       groups: [
-        { type: 'dragon', count: 3, spacing: 2.5 },
-        { type: 'deathknight', count: 6, spacing: 1.15, delayBefore: 0.8 },
-        { type: 'minotaur', count: 6, spacing: 1.15, delayBefore: 0.6 },
-        { type: 'necromancer', count: 4, spacing: 1.1, delayBefore: 0.5 },
+        { type: 'dragon', count: 3, spacing: 2.4 },
+        { type: 'juggernaut', count: 5, spacing: 1.45, delayBefore: 0.6 },
+        { type: 'cinderdrake', count: 6, spacing: 0.82, delayBefore: 0.6 },
+        { type: 'shadowarcher', count: 6, spacing: 0.64, delayBefore: 0.5 },
+        { type: 'necromancer', count: 4, spacing: 1.1, delayBefore: 0.4 },
       ],
       clearBonus: 145,
     },
@@ -1599,12 +1854,13 @@ export const WAVES_BY_MAP: Record<MapId, WaveDefinition[]> = {
     {
       index: 8,
       title: 'Citadel Apocalypse',
-      preview: '5× Crimson Dragon, 8× Death Knight, 8× Minotaur, 12× Gargoyle, 5× Necromancer',
+      preview: '5× Crimson Dragon, 6× Bone Juggernaut, 8× Spellbreaker, 8× Cinder Drake, 8× Shadow Archer',
       groups: [
         { type: 'dragon', count: 5, spacing: 1.85 },
-        { type: 'gargoyle', count: 12, spacing: 0.58, delayBefore: 0.6 },
-        { type: 'deathknight', count: 8, spacing: 0.96, delayBefore: 0.5 },
-        { type: 'minotaur', count: 8, spacing: 0.96, delayBefore: 0.5 },
+        { type: 'juggernaut', count: 6, spacing: 1.3, delayBefore: 0.5 },
+        { type: 'spellbreaker', count: 8, spacing: 0.86, delayBefore: 0.5 },
+        { type: 'cinderdrake', count: 8, spacing: 0.72, delayBefore: 0.5 },
+        { type: 'shadowarcher', count: 8, spacing: 0.56, delayBefore: 0.4 },
         { type: 'necromancer', count: 5, spacing: 0.95, delayBefore: 0.4 },
       ],
       clearBonus: 145,

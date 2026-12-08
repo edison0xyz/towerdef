@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Castle Rush — Tower Wiki, Heroes & Changelog</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;800&family=Fredoka:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #0f131a;
+        --panel: #171d27;
+        --card: #1d2431;
+        --border: #2f3a4d;
+        --gold: #ffe074;
+        --gold-dim: #c79d46;
+        --text: #eef2f6;
+        --muted: #a6b4c8;
+        --red: #f87171;
+        --green: #4ade80;
+        --blue: #38bdf8;
+        --purple: #c084fc;
+        --orange: #fb923c;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: radial-gradient(circle at top, #1b2232 0%, var(--bg) 55%);
+        color: var(--text);
+        font-family: 'Fredoka', system-ui, -apple-system, sans-serif;
+        line-height: 1.55;
+      }
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        background: rgba(15, 19, 26, 0.94);
+        backdrop-filter: blur(8px);
+        border-bottom: 2px solid var(--gold-dim);
+      }
+      .header-inner {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 14px 24px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .brand h1 {
+        margin: 0;
+        font-family: 'Cinzel', Georgia, serif;
+        font-size: 24px;
+        color: var(--gold);
+        letter-spacing: 0.04em;
+      }
+      .ver-pill {
+        background: #2b2314;
+        border: 1.5px solid var(--gold-dim);
+        color: var(--gold);
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 700;
+      }
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      nav a {
+        color: var(--text);
+        text-decoration: none;
+        padding: 7px 14px;
+        border-radius: 8px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        font-weight: 600;
+        font-size: 14px;
+        transition: border-color 0.15s, background 0.15s;
+      }
+      nav a:hover {
+        border-color: var(--gold);
+        background: #263144;
+      }
+      main {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 28px 24px 64px;
+      }
+      section {
+        margin-bottom: 48px;
+        scroll-margin-top: 84px;
+      }
+      h2 {
+        font-family: 'Cinzel', Georgia, serif;
+        font-size: 26px;
+        color: var(--gold);
+        margin: 0 0 8px;
+        border-bottom: 1.5px solid var(--border);
+        padding-bottom: 8px;
+      }
+      .section-lead {
+        color: var(--muted);
+        margin: 0 0 22px;
+        font-size: 15px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+        gap: 18px;
+      }
+      .card {
+        background: var(--panel);
+        border: 1.5px solid var(--border);
+        border-radius: 14px;
+        padding: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .card-head {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+      .card-head img {
+        width: 68px;
+        height: 68px;
+        object-fit: contain;
+        background: #121720;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 4px;
+      }
+      .card-head h3 {
+        margin: 0;
+        font-family: 'Cinzel', Georgia, serif;
+        font-size: 19px;
+        color: #fff8df;
+      }
+      .sub {
+        color: var(--muted);
+        font-size: 13px;
+        margin-top: 2px;
+      }
+      .badges {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .badge {
+        font-size: 12px;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 6px;
+        background: #253042;
+        border: 1px solid #3c4d69;
+        color: #dbeafe;
+      }
+      .badge.fire { background: #3b1c14; border-color: #f97316; color: #fed7aa; }
+      .badge.magic { background: #2d1b46; border-color: #a855f7; color: #f3e8ff; }
+      .badge.frost { background: #143242; border-color: #38bdf8; color: #e0f2fe; }
+      .badge.phys { background: #1c2e22; border-color: #4ade80; color: #dcfce7; }
+      .badge.exp { background: #3a2614; border-color: #f59e0b; color: #fef3c7; }
+      .badge.tag { background: #262336; border-color: #818cf8; color: #e0e7ff; }
+      .badge.boss { background: #45141a; border-color: #ef4444; color: #fecaca; }
+      .skill-box {
+        background: var(--card);
+        border-left: 3.5px solid var(--gold-dim);
+        border-radius: 8px;
+        padding: 10px 12px;
+        font-size: 13.5px;
+      }
+      .skill-box strong {
+        color: var(--gold);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+        background: #131821;
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      th, td {
+        padding: 6px 8px;
+        border-bottom: 1px solid #232d3d;
+        text-align: left;
+      }
+      th {
+        color: var(--gold);
+        background: #1b2230;
+        font-weight: 700;
+      }
+      tr:last-child td {
+        border-bottom: none;
+      }
+      .changelog-entry {
+        background: var(--panel);
+        border: 1.5px solid var(--border);
+        border-radius: 14px;
+        padding: 20px;
+        margin-bottom: 16px;
+      }
+      .changelog-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 10px;
+      }
+      .changelog-head h3 {
+        margin: 0;
+        font-family: 'Cinzel', Georgia, serif;
+        font-size: 20px;
+        color: var(--gold);
+      }
+      .changelog-entry ul {
+        margin: 8px 0 0;
+        padding-left: 20px;
+      }
+      .changelog-entry li {
+        margin-bottom: 6px;
+        font-size: 14.5px;
+        color: #e5ecf4;
+      }
+      .monster-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+        gap: 14px;
+      }
+      .monster-card {
+        background: var(--panel);
+        border: 1.5px solid var(--border);
+        border-radius: 12px;
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .monster-card .card-head img {
+        width: 56px;
+        height: 56px;
+      }
+      .stat-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        font-size: 12.5px;
+        color: var(--muted);
+      }
+      .stat-row span strong {
+        color: var(--text);
+      }
+      footer {
+        text-align: center;
+        color: var(--muted);
+        padding: 24px;
+        border-top: 1px solid var(--border);
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="header-inner">
+        <div class="brand">
+          <h1>CASTLE RUSH WIKI</h1>
+          <span class="ver-pill" id="game-version">v2.0.0</span>
+        </div>
+        <nav>
+          <a href="#towers">Towers &amp; Skills</a>
+          <a href="#heroes">Heroes</a>
+          <a href="#monsters">Monsters &amp; Rampage</a>
+          <a href="#changelog">Changelog</a>
+          <a href="./index.html">⚔ Back to Game</a>
+        </nav>
+      </div>
+    </header>
+    <main id="wiki-root"></main>
+    <footer>Castle Rush Tower Defense • Official Live Data Reference &amp; Versioned Changelog</footer>
+    <script type="module" src="/src/wiki.ts"></script>
+  </body>
+</html>

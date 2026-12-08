@@ -11,7 +11,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
     subtitle: 'Winding Valley • 1 Lane • Classic',
     biome: 'meadow',
     startingGold: 245,
-    enemyHpMult: 0.88,
+    enemyHpMult: 0.92,
     controlLanes: [
       [
         { x: 72, y: 170 },
@@ -49,7 +49,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
       { id: 'p15', x: 928, y: 618 },
       { id: 'p16', x: 112, y: 392 },
     ],
-    heroSpawn: { x: 1095, y: 355 },
+    heroSpawn: { x: 485, y: 340 },
     caves: [{ x: 66, y: 205 }],
     castlePos: { x: 1196, y: 444 },
     streams: [
@@ -88,7 +88,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
     subtitle: 'Tighter Alpine Switchback • Faster Pace',
     biome: 'snow',
     startingGold: 265,
-    enemyHpMult: 0.88,
+    enemyHpMult: 0.94,
     controlLanes: [
       [
         { x: 76, y: 220 },
@@ -121,7 +121,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
       { id: 'f14', x: 758, y: 612 },
       { id: 'f15', x: 980, y: 586 },
     ],
-    heroSpawn: { x: 1045, y: 385 },
+    heroSpawn: { x: 625, y: 535 },
     caves: [{ x: 68, y: 254 }],
     castlePos: { x: 1196, y: 444 },
     streams: [
@@ -163,7 +163,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
     subtitle: '2 Converging Caves • Volcanic Gauntlet',
     biome: 'volcanic',
     startingGold: 290,
-    enemyHpMult: 0.84,
+    enemyHpMult: 0.96,
     controlLanes: [
       [
         { x: 74, y: 175 },
@@ -247,7 +247,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
     subtitle: 'Braided Dual-Loop Marsh • 10 Hard Waves',
     biome: 'swamp',
     startingGold: 400,
-    enemyHpMult: 1.0,
+    enemyHpMult: 1.06,
     controlLanes: [
       // North lane: sweeps down to central crossroads (545, 360), splits UP around crypt island, rejoins at (945, 365)
       [
@@ -345,7 +345,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
     subtitle: '3-Cave Abyssal Labyrinth • 10 Brutal Waves',
     biome: 'abyss',
     startingGold: 460,
-    enemyHpMult: 1.04,
+    enemyHpMult: 1.1,
     controlLanes: [
       // Lane 0 (North Abyss): sweeping upper switchback converging at central nexus (775, 365), then looping north to the gate
       [

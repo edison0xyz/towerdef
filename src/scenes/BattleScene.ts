@@ -19,6 +19,7 @@ import {
   createGameState,
   cycleTowerTargeting,
   drainEvents,
+  enterRampageMode,
   getTowerByPlot,
   getTowerStats,
   sellTower,
@@ -312,6 +313,15 @@ export class BattleScene extends Phaser.Scene {
     return false;
   }
 
+  public actionEnterRampage(): boolean {
+    if (enterRampageMode(this.state)) {
+      this.clearInteraction();
+      this.events.emit('ui-changed');
+      return true;
+    }
+    return false;
+  }
+
   public switchStage(mapId: MapId, difficulty: DifficultyId, heroId?: HeroId): void {
     const nextHero = heroId ?? this.state.hero.heroId;
     saveSelection(mapId, difficulty, nextHero);
@@ -437,6 +447,7 @@ export class BattleScene extends Phaser.Scene {
         if (ev.kind === 'arrow') soundEngine.playArrowTwang();
         else if (ev.kind === 'icicle') soundEngine.playIcicleSpear();
         else if (ev.kind === 'javelin') soundEngine.playJavelinThrow();
+        else if (ev.kind === 'shuriken') soundEngine.playShurikenThrow(ev.variant === 'blue_star');
         else if (ev.kind === 'fireball') soundEngine.playFireball(Boolean(ev.isHeavy));
         else if (ev.kind === 'magic') soundEngine.playChainLightning(ev.isHeavy ? 4 : 1);
         else soundEngine.playCannonFire(Boolean(ev.isHeavy));
@@ -531,17 +542,41 @@ export class BattleScene extends Phaser.Scene {
         this.effects.spawnHeroCleave(ev.x, ev.y, ev.radius);
         soundEngine.playHeroCleave();
         break;
+      case 'hero_sword_storm':
+        this.effects.spawnSwordStorm(ev.x, ev.y, ev.radius, ev.charges);
+        soundEngine.playSwordStorm();
+        break;
+      case 'hero_earthshatter':
+        this.effects.spawnEarthshatter(ev.x, ev.y, ev.angle, ev.length, ev.width);
+        soundEngine.playEarthshatter();
+        break;
+      case 'hero_warrior_rally':
+        this.effects.spawnWarriorRally(ev.x, ev.y, ev.bonusPct);
+        soundEngine.playWarriorRally();
+        break;
       case 'hero_arrow_rain':
         this.effects.spawnArrowRain(ev.x, ev.y, ev.radius);
         soundEngine.playArrowTwang();
         break;
-      case 'hero_arcane_nova':
-        this.effects.spawnArcaneNova(ev.x, ev.y, ev.radius);
-        soundEngine.playChainLightning(4);
+      case 'hero_ninja_spear':
+        this.effects.spawnNinjaSpear(ev.fromX, ev.fromY, ev.angle, ev.length, Boolean(ev.isShadow));
+        if (!ev.isShadow) soundEngine.playNinjaSpear();
+        break;
+      case 'hero_ninja_explosion':
+        this.effects.spawnNinjaExplosion(ev.x, ev.y, ev.radius, Boolean(ev.isShadow));
+        if (!ev.isShadow) soundEngine.playNinjaExplosion();
         break;
       case 'hero_savage_slash':
-        this.effects.spawnSavageSlash(ev.x, ev.y, ev.hitIndex);
-        soundEngine.playSavageBlowSlash(ev.hitIndex);
+        this.effects.spawnSavageSlash(ev.x, ev.y, ev.hitIndex, Boolean(ev.isShadow));
+        if (!ev.isShadow) soundEngine.playSavageBlowSlash(ev.hitIndex);
+        break;
+      case 'rampage_started':
+        this.effects.spawnFloatingText(GAME_WIDTH / 2, 130, '🔥 RAMPAGE MODE ENGAGED! SURVIVE!', '#ff6b6b', 24, 24);
+        soundEngine.playRampageAlarm();
+        break;
+      case 'rampage_tier_up':
+        this.effects.spawnFloatingText(GAME_WIDTH / 2, 125, `🔥 RAMPAGE TIER ${ev.tier}! MONSTERS ENRAGED!`, '#ffb703', 20, 26);
+        soundEngine.playRampageAlarm();
         break;
       case 'hero_polearm_sweep':
         this.effects.spawnPolearmSweep(ev.x, ev.y, ev.facing, ev.radius);
@@ -586,7 +621,15 @@ export class BattleScene extends Phaser.Scene {
         const won = ev.status === 'victory';
         if (won) soundEngine.playVictory();
         else soundEngine.playDefeat();
-        const result = recordRunResult(ev.score, this.state.currentWave, ev.stars, won, this.state.mapId);
+        const result = recordRunResult(
+          ev.score,
+          this.state.currentWave,
+          ev.stars,
+          won,
+          this.state.mapId,
+          this.state.rampageMode ? this.state.rampageElapsed : 0,
+          this.state.rampageMode ? this.state.rampageKills : 0,
+        );
         const rec = result.progress.mapRecords[this.state.mapId];
         this.events.emit('progress-updated');
         this.events.emit('show-end-screen', {
@@ -603,6 +646,10 @@ export class BattleScene extends Phaser.Scene {
           isNewBestScore: result.isNewBestScore,
           heroId: this.state.hero.heroId,
           damageStats: { ...this.state.damageStats },
+          wasRampage: this.state.rampageMode,
+          rampageTier: this.state.rampageTier,
+          rampageSeconds: Math.floor(this.state.rampageElapsed),
+          rampageKills: this.state.rampageKills,
         });
         break;
       }

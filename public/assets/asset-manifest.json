@@ -986,6 +986,162 @@
       },
       "license": "Project-owned generated game asset",
       "technical_checks_passed": true
+    },
+    {
+      "id": "ally-hero-greatsword",
+      "path": "assets/sprites/ally-hero-greatsword.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_cel_shaded",
+        "tool": "Pillow 4x supersampled cel-shaded sprite pipeline (image-generator 503 fallback)",
+        "post_processing": "4x Lanczos downscale, warm top-left directional cel shading, specular rim pass, verified RGBA alpha"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "ally-ninja",
+      "path": "assets/sprites/ally-ninja.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_cel_shaded",
+        "tool": "Pillow 4x supersampled cel-shaded sprite pipeline (image-generator 503 fallback)",
+        "post_processing": "4x Lanczos downscale, warm top-left directional cel shading, specular rim pass, verified RGBA alpha"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "ally-ninja-katana",
+      "path": "assets/sprites/ally-ninja-katana.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_cel_shaded",
+        "tool": "Pillow 4x supersampled cel-shaded sprite pipeline (image-generator 503 fallback)",
+        "post_processing": "4x Lanczos downscale, warm top-left directional cel shading, specular rim pass, verified RGBA alpha"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "ally-ninja-claw",
+      "path": "assets/sprites/ally-ninja-claw.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_cel_shaded",
+        "tool": "Pillow 4x supersampled cel-shaded sprite pipeline (image-generator 503 fallback)",
+        "post_processing": "4x Lanczos downscale, warm top-left directional cel shading, specular rim pass, verified RGBA alpha"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-cinderdrake",
+      "path": "assets/sprites/enemy-cinderdrake.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_cel_shaded",
+        "tool": "Pillow 4x supersampled cel-shaded sprite pipeline (image-generator 503 fallback)",
+        "post_processing": "4x Lanczos downscale, warm top-left directional cel shading, specular rim pass, verified RGBA alpha"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-cinderdrake-2",
+      "path": "assets/sprites/enemy-cinderdrake-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_cel_shaded",
+        "tool": "Pillow 4x supersampled cel-shaded sprite pipeline (image-generator 503 fallback)",
+        "post_processing": "4x Lanczos downscale, warm top-left directional cel shading, specular rim pass, verified RGBA alpha"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-spellbreaker",
+      "path": "assets/sprites/enemy-spellbreaker.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_cel_shaded",
+        "tool": "Pillow 4x supersampled cel-shaded sprite pipeline (image-generator 503 fallback)",
+        "post_processing": "4x Lanczos downscale, warm top-left directional cel shading, specular rim pass, verified RGBA alpha"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-spellbreaker-2",
+      "path": "assets/sprites/enemy-spellbreaker-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_cel_shaded",
+        "tool": "Pillow 4x supersampled cel-shaded sprite pipeline (image-generator 503 fallback)",
+        "post_processing": "4x Lanczos downscale, warm top-left directional cel shading, specular rim pass, verified RGBA alpha"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-shadowarcher",
+      "path": "assets/sprites/enemy-shadowarcher.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_cel_shaded",
+        "tool": "Pillow 4x supersampled cel-shaded sprite pipeline (image-generator 503 fallback)",
+        "post_processing": "4x Lanczos downscale, warm top-left directional cel shading, specular rim pass, verified RGBA alpha"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-shadowarcher-2",
+      "path": "assets/sprites/enemy-shadowarcher-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_cel_shaded",
+        "tool": "Pillow 4x supersampled cel-shaded sprite pipeline (image-generator 503 fallback)",
+        "post_processing": "4x Lanczos downscale, warm top-left directional cel shading, specular rim pass, verified RGBA alpha"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-juggernaut",
+      "path": "assets/sprites/enemy-juggernaut.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_cel_shaded",
+        "tool": "Pillow 4x supersampled cel-shaded sprite pipeline (image-generator 503 fallback)",
+        "post_processing": "4x Lanczos downscale, warm top-left directional cel shading, specular rim pass, verified RGBA alpha"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "enemy-juggernaut-2",
+      "path": "assets/sprites/enemy-juggernaut-2.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "procedural_cel_shaded",
+        "tool": "Pillow 4x supersampled cel-shaded sprite pipeline (image-generator 503 fallback)",
+        "post_processing": "4x Lanczos downscale, warm top-left directional cel shading, specular rim pass, verified RGBA alpha"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
     }
   ]
 }

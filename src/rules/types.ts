@@ -8,8 +8,8 @@ export type DamageSourceKey = TowerType | 'hero' | 'spells';
 export type ArcherSpecialization = 'multishot' | 'rapid';
 export type HydraSpecialization = 'fireblast' | 'tri_hydra';
 export type TowerSpecialization = ArcherSpecialization | HydraSpecialization;
-export type HeroId = 'gerald' | 'lyra' | 'aldric';
-export type HeroWeaponSpec = 'dual_swords' | 'polearm' | 'twin_bow' | 'greatbow' | 'storm_staff' | 'frostfire';
+export type HeroId = 'gerald' | 'lyra' | 'ninja';
+export type HeroWeaponSpec = 'greatsword' | 'polearm' | 'twin_bow' | 'greatbow' | 'dual_katana' | 'claw';
 
 export interface HeroRosterDefinition {
   id: HeroId;
@@ -46,6 +46,10 @@ export type EnemyType =
   | 'deathknight'
   | 'dragon'
   | 'elderdragon'
+  | 'cinderdrake'
+  | 'spellbreaker'
+  | 'shadowarcher'
+  | 'juggernaut'
   | 'troll'
   | 'yeti'
   | 'golem'
@@ -149,9 +153,13 @@ export interface EnemyDefinition {
   speed: number;
   armor: number;
   magicResist?: number; // 0..0.8 reduction to magic & frost damage
+  fireResist?: number; // 0..0.8 reduction to fire damage
   slowResist?: number; // 0..0.9 reduction to incoming slow factor
+  stunResist?: number; // 0..0.8 reduction to stun duration
   enrageSpeedMult?: number; // speed multiplier when below 50% HP
   flying?: boolean;
+  splitOnDeath?: { type: EnemyType; count: number };
+  targetsHeroRanged?: boolean;
   healAmount?: number;
   healRadius?: number;
   healCooldown?: number;
@@ -277,6 +285,15 @@ export interface HeroEntity {
   savageBlowTimer: number;
   savageBlowHitIndex: number;
   airAttackCooldown: number;
+  // Warrior Giant Two-Handed Sword charge stacks (0..5) & Lv.5+ Map-Wide Rally
+  swordChargeStacks: number;
+  rallyCooldown: number;
+  rallyActiveTimer: number;
+  rallyDamageBonus: number;
+  // Ninja Shadow Partner trailing coordinates & animation mirror
+  shadowX: number;
+  shadowY: number;
+  shadowAttackAnim: number;
 }
 
 export interface SoldierEntity {
@@ -319,7 +336,9 @@ export interface EnemyEntity {
   speed: number;
   armor: number;
   magicResist: number;
+  fireResist: number;
   slowResist: number;
+  stunResist: number;
   enrageSpeedMult: number;
   flying: boolean;
   healCooldown: number;
@@ -346,8 +365,8 @@ export interface EnemyEntity {
 
 export interface ProjectileEntity {
   id: number;
-  kind: 'arrow' | 'magic' | 'shell' | 'icicle' | 'javelin' | 'fireball';
-  variant?: 'normal' | 'volley' | 'rapid' | 'lv4' | 'fireblast' | 'tri_hydra';
+  kind: 'arrow' | 'magic' | 'shell' | 'icicle' | 'javelin' | 'fireball' | 'shuriken';
+  variant?: 'normal' | 'volley' | 'rapid' | 'lv4' | 'fireblast' | 'tri_hydra' | 'knife' | 'blue_star' | 'shadow_star';
   source?: DamageSourceKey;
   armorPierce?: number;
   fromX: number;
@@ -413,10 +432,11 @@ export type GameEvent =
   | { type: 'tower_sold'; x: number; y: number; refund: number }
   | {
       type: 'projectile_fired';
-      kind: 'arrow' | 'magic' | 'shell' | 'icicle' | 'javelin' | 'fireball';
+      kind: 'arrow' | 'magic' | 'shell' | 'icicle' | 'javelin' | 'fireball' | 'shuriken';
       x: number;
       y: number;
       isHeavy?: boolean;
+      variant?: string;
     }
   | { type: 'chain_lightning'; points: Vec2[]; level: number }
   | { type: 'frost_nova'; x: number; y: number; radius: number; level: number }
@@ -477,10 +497,16 @@ export type GameEvent =
   | { type: 'soldier_died'; x: number; y: number }
   | { type: 'hero_moved'; x: number; y: number }
   | { type: 'hero_cleave'; x: number; y: number; radius: number }
+  | { type: 'hero_sword_storm'; x: number; y: number; radius: number; charges: number }
+  | { type: 'hero_earthshatter'; x: number; y: number; angle: number; length: number; width: number }
+  | { type: 'hero_warrior_rally'; x: number; y: number; bonusPct: number; duration: number }
   | { type: 'hero_arrow_rain'; x: number; y: number; radius: number }
-  | { type: 'hero_arcane_nova'; x: number; y: number; radius: number }
-  | { type: 'hero_savage_slash'; x: number; y: number; hitIndex: number }
+  | { type: 'hero_ninja_spear'; fromX: number; fromY: number; angle: number; length: number; isShadow?: boolean }
+  | { type: 'hero_ninja_explosion'; x: number; y: number; radius: number; isShadow?: boolean }
+  | { type: 'hero_savage_slash'; x: number; y: number; hitIndex: number; isShadow?: boolean }
   | { type: 'hero_polearm_sweep'; x: number; y: number; facing: number; radius: number }
+  | { type: 'rampage_started'; tier: number }
+  | { type: 'rampage_tier_up'; tier: number }
   | { type: 'hero_weapon_chosen'; weapon: HeroWeaponSpec; x: number; y: number }
   | { type: 'hero_leveled_up'; level: number; x: number; y: number }
   | { type: 'hero_died'; x: number; y: number }
@@ -520,6 +546,12 @@ export interface GameState {
   burnZones: BurnZone[];
   spells: Record<SpellType, SpellState>;
   damageStats: Record<DamageSourceKey, number>;
+  rampageMode: boolean;
+  rampageElapsed: number;
+  rampageTier: number;
+  rampageSpawnTimer: number;
+  rampageBossTimer: number;
+  rampageKills: number;
   events: GameEvent[];
 }
 
@@ -527,6 +559,8 @@ export interface MapRecord {
   bestScore: number;
   bestWave: number;
   bestStars: number;
+  bestRampageSeconds?: number;
+  bestRampageKills?: number;
 }
 
 export interface PersistedProgress {

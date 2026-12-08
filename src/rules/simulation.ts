@@ -4,18 +4,25 @@ import {
   CRIT_DAMAGE_MULT,
   DAMAGE_VARIANCE_SPREAD,
   DIFFICULTIES,
+  EARTHSHATTER_LENGTH,
+  EARTHSHATTER_STUN_DURATION,
+  EARTHSHATTER_WIDTH,
   ENEMY_DEFS,
   GAME_HEIGHT,
   GAME_WIDTH,
   getHeroStatsForLevel,
   getMapWaves,
+  getShadowPartnerMult,
+  getWarriorRallyBonus,
   getWaveHpMultiplier,
+  GREATSWORD_DAMAGE_MULT,
+  GREATSWORD_MAX_CHARGES,
+  GREATSWORD_STUN_DURATION,
   HERO_AIR_RANGE,
   HERO_AURA_DAMAGE_MULT,
   HERO_AURA_RADIUS,
   HERO_CLEAVE_HEAL_FRACTION,
   HERO_INTERCEPT_RADIUS,
-  HERO_MOVE_SPEED,
   HERO_RESPAWN_SECONDS,
   HERO_ROSTER,
   HERO_WEAPON_DEFS,
@@ -25,7 +32,13 @@ import {
   METEOR_FALL_DURATION,
   METEOR_RADIUS,
   NEXT_WAVE_COUNTDOWN_SECONDS,
+  NINJA_BLUE_STAR_LEVEL,
+  NINJA_CLAW_RANGE,
+  NINJA_EXPLOSION_RADIUS,
+  NINJA_SPEAR_LENGTH,
+  NINJA_SPEAR_WIDTH,
   POLEARM_ARMOR_PIERCE,
+  POLEARM_ATTACK_RATE_MULT,
   POLEARM_DAMAGE_MULT,
   POLEARM_MAX_TARGETS,
   POLEARM_SWEEP_RADIUS,
@@ -36,8 +49,12 @@ import {
   SAVAGE_BLOW_INTERVAL,
   SELL_REFUND_RATE,
   SOLDIER_AIR_RANGE,
+  SWORD_STORM_RADIUS,
   TOWER_DEFS,
   TOWER_SPECIALIZATIONS,
+  WARRIOR_RALLY_COOLDOWN,
+  WARRIOR_RALLY_DURATION,
+  WARRIOR_RALLY_UNLOCK_LEVEL,
 } from './config.ts';
 import { getMapDef, getMapLanes } from './maps.ts';
 import { closestPointOnAnyLane, samplePath } from './path.ts';
@@ -137,6 +154,13 @@ function createInitialHero(id: number, spawn: Vec2, heroId: HeroId = 'gerald'): 
     savageBlowTimer: 0,
     savageBlowHitIndex: 0,
     airAttackCooldown: 0,
+    swordChargeStacks: 0,
+    rallyCooldown: 0,
+    rallyActiveTimer: 0,
+    rallyDamageBonus: 0,
+    shadowX: spawn.x + 22,
+    shadowY: spawn.y + 4,
+    shadowAttackAnim: 0,
   };
 }
 
@@ -151,7 +175,49 @@ export function chooseHeroWeapon(state: GameState, weapon: HeroWeaponSpec): bool
   const wDef = HERO_WEAPON_DEFS[weapon];
   if (!wDef || wDef.heroId !== h.heroId) return false;
   h.weaponSpec = weapon;
+  const roster = HERO_ROSTER[h.heroId];
+  if (weapon === 'polearm') {
+    h.attackRate = roster.attackRate * POLEARM_ATTACK_RATE_MULT; // 30% slower than Giant Two-Handed Sword
+  } else if (weapon === 'greatsword') {
+    h.attackRate = roster.attackRate;
+  } else if (weapon === 'claw') {
+    h.attackRange = NINJA_CLAW_RANGE;
+    h.attackRate = roster.attackRate;
+    releaseHeroEngagement(state);
+  } else if (weapon === 'dual_katana') {
+    h.attackRange = 0;
+    h.attackRate = roster.attackRate;
+  }
   state.events.push({ type: 'hero_weapon_chosen', weapon, x: h.x, y: h.y });
+  return true;
+}
+
+export function isTowerRalliedByWarrior(state: GameState, towerType: TowerType): boolean {
+  return (
+    state.hero.heroId === 'gerald' &&
+    state.hero.rallyActiveTimer > 0 &&
+    (towerType === 'barracks' || towerType === 'artillery' || towerType === 'archer')
+  );
+}
+
+export function getWarriorRallyMult(state: GameState, towerType: TowerType): number {
+  return isTowerRalliedByWarrior(state, towerType) ? 1 + state.hero.rallyDamageBonus : 1;
+}
+
+export function enterRampageMode(state: GameState): boolean {
+  if (state.status !== 'victory' && state.currentWave < state.totalWaves) return false;
+  state.status = 'playing';
+  state.rampageMode = true;
+  state.rampageElapsed = 0;
+  state.rampageTier = 1;
+  state.rampageSpawnTimer = 0.5;
+  state.rampageBossTimer = 42;
+  state.rampageKills = 0;
+  state.waveInProgress = true;
+  state.spawningActive = true;
+  state.canCallNextWave = false;
+  state.waveCountdown = null;
+  state.events.push({ type: 'rampage_started', tier: 1 });
   return true;
 }
 
@@ -213,6 +279,12 @@ export function createGameState(
       hero: 0,
       spells: 0,
     },
+    rampageMode: false,
+    rampageElapsed: 0,
+    rampageTier: 0,
+    rampageSpawnTimer: 0,
+    rampageBossTimer: 0,
+    rampageKills: 0,
     events: [],
   };
 }
@@ -353,6 +425,7 @@ export function computeDamageAfterArmor(
   damageType: DamageType,
   armor: number,
   magicResist = 0,
+  fireResist = 0,
 ): {
   damage: number;
   resisted: boolean;
@@ -361,10 +434,56 @@ export function computeDamageAfterArmor(
     const reduced = Math.max(1, Math.round(rawDamage * (1 - magicResist)));
     return { damage: reduced, resisted: magicResist >= 0.35 };
   }
-  const effectiveArmor =
-    damageType === 'fire' ? armor * 0.45 : damageType === 'explosive' ? armor * 0.55 : armor;
+  if (damageType === 'fire') {
+    const effArmor = armor * 0.45;
+    const mult = (1 - effArmor) * (1 - fireResist);
+    const reduced = Math.max(1, Math.round(rawDamage * mult));
+    return { damage: reduced, resisted: fireResist >= 0.35 || effArmor >= 0.35 };
+  }
+  const effectiveArmor = damageType === 'explosive' ? armor * 0.55 : armor;
   const reduced = Math.max(1, Math.round(rawDamage * (1 - effectiveArmor)));
   return { damage: reduced, resisted: effectiveArmor >= 0.35 };
+}
+
+function addBurnZone(
+  state: GameState,
+  source: DamageSourceKey,
+  x: number,
+  y: number,
+  radius: number,
+  dps: number,
+  duration: number,
+): void {
+  const existing = state.burnZones.find((bz) => bz.source === source && Math.hypot(bz.x - x, bz.y - y) <= 42);
+  if (existing) {
+    existing.remaining = Math.max(existing.remaining, duration);
+    existing.dps = Math.max(existing.dps, dps);
+    existing.radius = Math.max(existing.radius, radius);
+    return;
+  }
+  if (state.burnZones.length >= 10) {
+    state.burnZones.shift();
+  }
+  state.burnZones.push({
+    id: state.nextEntityId++,
+    source,
+    x,
+    y,
+    radius,
+    dps,
+    tickTimer: 0.5,
+    remaining: duration,
+    maxDuration: duration,
+  });
+}
+
+function applyEnemyStun(state: GameState, enemy: EnemyEntity, rawDuration: number): void {
+  if (enemy.hp <= 0 || rawDuration <= 0) return;
+  const bossScale = enemy.isBoss ? 0.5 : 1.0;
+  const dur = rawDuration * bossScale * (1 - enemy.stunResist);
+  if (dur <= 0.08) return;
+  enemy.stunTimer = Math.max(enemy.stunTimer, dur);
+  state.events.push({ type: 'enemy_stunned', x: enemy.x, y: enemy.y, duration: dur });
 }
 
 function getSoldierFormationOffset(slotIndex: number, count: number): Vec2 {
@@ -767,9 +886,14 @@ export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): En
   const lanes = getMapLanes(state.mapId);
   const safeLane = laneIndex % lanes.length;
   const start = samplePath(lanes[safeLane], 0);
-  const waveMult = def.isBoss ? 1.0 : getWaveHpMultiplier(state.currentWave);
+  const effectiveWave = state.rampageMode ? state.totalWaves + state.rampageTier : state.currentWave;
+  const waveMult = def.isBoss
+    ? state.rampageMode
+      ? 1.0 + (state.rampageTier - 1) * 0.28
+      : 1.0
+    : getWaveHpMultiplier(effectiveWave);
   const scaledHp = Math.round(def.maxHp * waveMult * mapDef.enemyHpMult * diff.hpMult);
-  const scaledSpeed = def.speed * diff.speedMult;
+  const scaledSpeed = def.speed * diff.speedMult * (state.rampageMode ? 1 + Math.min(0.28, state.rampageTier * 0.025) : 1);
   const spreadTable = [-14, -7, 0, 7, 14];
   const laneOffset = def.isBoss ? 0 : spreadTable[(state.nextEntityId * 3) % spreadTable.length];
   const perpX = -start.dy;
@@ -788,7 +912,9 @@ export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): En
     speed: scaledSpeed,
     armor: def.armor,
     magicResist: def.magicResist ?? 0,
+    fireResist: def.fireResist ?? 0,
     slowResist: def.slowResist ?? 0,
+    stunResist: def.stunResist ?? 0,
     enrageSpeedMult: def.enrageSpeedMult ?? 1,
     flying: Boolean(def.flying),
     healCooldown: def.healCooldown ? def.healCooldown * 0.7 : 0,
@@ -899,7 +1025,13 @@ function damageEnemy(
 ): void {
   if (enemy.hp <= 0) return;
   const effArmor = enemy.armor * (1 - Math.max(0, Math.min(1, armorPierce)));
-  const { damage: postArmor, resisted } = computeDamageAfterArmor(rawDamage, damageType, effArmor, enemy.magicResist);
+  const { damage: postArmor, resisted } = computeDamageAfterArmor(
+    rawDamage,
+    damageType,
+    effArmor,
+    enemy.magicResist,
+    enemy.fireResist,
+  );
   const varied = rollDamageVariance(postArmor);
   const { damage, isCrit } = allowCrit ? rollCriticalDamage(varied, simulationRng, critChance) : { damage: varied, isCrit: false };
   const effectiveDealt = Math.min(enemy.hp, damage);
@@ -927,6 +1059,9 @@ function killEnemy(state: GameState, enemy: EnemyEntity): void {
   const diff = DIFFICULTIES[state.difficulty];
   state.gold += enemy.bounty;
   state.enemiesKilled += 1;
+  if (state.rampageMode) {
+    state.rampageKills += 1;
+  }
   state.score += Math.round((enemy.bounty * 10 + (enemy.isBoss ? 1500 : 0)) * diff.scoreMult);
   state.events.push({
     type: 'enemy_killed',
@@ -936,6 +1071,26 @@ function killEnemy(state: GameState, enemy: EnemyEntity): void {
     bounty: enemy.bounty,
     facing: enemy.facing,
   });
+
+  // Bone Juggernaut splits into fast brood minions right where it fell!
+  const split = ENEMY_DEFS[enemy.type].splitOnDeath;
+  if (split) {
+    const lane = getMapLanes(state.mapId)[enemy.laneIndex];
+    for (let k = 0; k < split.count; k++) {
+      const child = spawnEnemy(state, split.type, enemy.laneIndex);
+      child.hp = Math.round(child.maxHp * 0.65);
+      child.maxHp = child.hp;
+      const offsetDist = Math.max(0, Math.min(lane.totalLength - 10, enemy.pathDistance + (k - 1) * 18));
+      child.pathDistance = offsetDist;
+      const pt = samplePath(lane, offsetDist);
+      const perpX = -pt.dy;
+      const perpY = pt.dx;
+      const lat = (k - (split.count - 1) / 2) * 14;
+      child.laneOffset = lat;
+      child.x = pt.x + perpX * lat;
+      child.y = pt.y + perpY * lat;
+    }
+  }
 }
 
 function damageSoldier(state: GameState, soldier: SoldierEntity, rawDamage: number, armorPierce = 0): void {
@@ -1040,29 +1195,78 @@ export function stepSimulation(state: GameState, rawDt: number): void {
   state.spells.reinforcements.cooldownRemaining = Math.max(0, state.spells.reinforcements.cooldownRemaining - dt);
   state.spells.meteor.cooldownRemaining = Math.max(0, state.spells.meteor.cooldownRemaining - dt);
 
-  // 2. Wave spawning & countdown
-  if (state.spawnQueue.length > 0) {
-    for (let i = state.spawnQueue.length - 1; i >= 0; i--) {
-      state.spawnQueue[i].timeRemaining -= dt;
-      if (state.spawnQueue[i].timeRemaining <= 0) {
-        const task = state.spawnQueue[i];
-        state.spawnQueue.splice(i, 1);
-        spawnEnemy(state, task.type, task.laneIndex);
-      }
+  // 2. Wave spawning & countdown (or Continuous Rampage Director after Wave 10!)
+  if (state.rampageMode) {
+    state.rampageElapsed += dt;
+    const nextTier = Math.floor(state.rampageElapsed / 25) + 1;
+    if (nextTier > state.rampageTier) {
+      state.rampageTier = nextTier;
+      state.events.push({ type: 'rampage_tier_up', tier: nextTier });
     }
-    if (state.spawnQueue.length === 0) {
-      state.spawningActive = false;
-      if (state.currentWave < state.totalWaves) {
-        state.canCallNextWave = true;
-        state.waveCountdown = state.waveCountdownMax;
-      }
-    }
-  }
 
-  if (state.waveCountdown !== null && state.currentWave < state.totalWaves) {
-    state.waveCountdown -= dt;
-    if (state.waveCountdown <= 0) {
-      startWaveInternal(state, state.currentWave + 1, 0);
+    const rampagePool: EnemyType[] = [
+      'goblin',
+      'spider',
+      'orc',
+      'berserker',
+      'bat',
+      'gargoyle',
+      'shaman',
+      'necromancer',
+      'knight',
+      'minotaur',
+      'deathknight',
+      'cinderdrake',
+      'spellbreaker',
+      'shadowarcher',
+      'juggernaut',
+      'dragon',
+    ];
+    state.rampageSpawnTimer -= dt;
+    if (state.rampageSpawnTimer <= 0) {
+      const interval = Math.max(0.28, 0.96 - state.rampageTier * 0.055);
+      state.rampageSpawnTimer += interval;
+      const pickIdx = Math.floor(simulationRng() * rampagePool.length);
+      const laneIdx = Math.floor(simulationRng() * lanes.length);
+      spawnEnemy(state, rampagePool[pickIdx], laneIdx);
+      // Higher Rampage tiers occasionally spawn twin pairs across lanes!
+      if (state.rampageTier >= 3 && simulationRng() < Math.min(0.55, 0.16 + state.rampageTier * 0.05)) {
+        const pick2 = Math.floor(simulationRng() * rampagePool.length);
+        spawnEnemy(state, rampagePool[pick2], (laneIdx + 1) % lanes.length);
+      }
+    }
+
+    state.rampageBossTimer -= dt;
+    if (state.rampageBossTimer <= 0) {
+      state.rampageBossTimer += Math.max(28, 46 - state.rampageTier * 2);
+      const bossPool: EnemyType[] = ['troll', 'yeti', 'golem', 'elderdragon', 'voiddragon'];
+      const bType = bossPool[Math.floor(simulationRng() * bossPool.length)];
+      spawnEnemy(state, bType, Math.floor(simulationRng() * lanes.length));
+    }
+  } else {
+    if (state.spawnQueue.length > 0) {
+      for (let i = state.spawnQueue.length - 1; i >= 0; i--) {
+        state.spawnQueue[i].timeRemaining -= dt;
+        if (state.spawnQueue[i].timeRemaining <= 0) {
+          const task = state.spawnQueue[i];
+          state.spawnQueue.splice(i, 1);
+          spawnEnemy(state, task.type, task.laneIndex);
+        }
+      }
+      if (state.spawnQueue.length === 0) {
+        state.spawningActive = false;
+        if (state.currentWave < state.totalWaves) {
+          state.canCallNextWave = true;
+          state.waveCountdown = state.waveCountdownMax;
+        }
+      }
+    }
+
+    if (state.waveCountdown !== null && state.currentWave < state.totalWaves) {
+      state.waveCountdown -= dt;
+      if (state.waveCountdown <= 0) {
+        startWaveInternal(state, state.currentWave + 1, 0);
+      }
     }
   }
 
@@ -1158,7 +1362,16 @@ export function stepSimulation(state: GameState, rawDt: number): void {
             healedPositions.push({ x: s.x, y: s.y });
           }
           for (const e of nearbyGroundEnemies) {
-            damageEnemy(state, e, stats.spellDamage ?? 3600, 'physical', true, undefined, stats.critChance ?? CRIT_CHANCE, 'barracks');
+            damageEnemy(
+              state,
+              e,
+              (stats.spellDamage ?? 3600) * getWarriorRallyMult(state, 'barracks'),
+              'physical',
+              true,
+              undefined,
+              stats.critChance ?? CRIT_CHANCE,
+              'barracks',
+            );
           }
           state.events.push({
             type: 'barracks_warhorn',
@@ -1253,33 +1466,23 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       continue;
     }
 
-    // 4b-1. Hydra Lv.4+ Active Spell: INFERNO NOVA (6.5s CD volcanic dragonfire wave across range!)
+    // 4b-1. Hydra Lv.4+ Active Spell: INFERNO NOVA (6.5s CD volcanic dragonfire wave)
     if (tower.type === 'hydra' && tower.level >= 4 && stats.spellCooldown && tower.secondaryCooldown <= 0) {
-      const novaRadius = Math.max(stats.spellRadius ?? 155, stats.range);
+      const novaRadius = stats.spellRadius ?? 145;
       const inNova = state.enemies.filter(
         (e) => e.hp > 0 && Math.hypot(e.x - tower.x, e.y - tower.y) <= novaRadius + e.radius,
       );
       if (inNova.length > 0) {
         tower.secondaryCooldown = stats.spellCooldown;
         tower.fireAnim = 1.0;
-        const spellDmg = stats.spellDamage ?? 10000;
+        const spellDmg = stats.spellDamage ?? 7400;
         for (const e of inNova) {
           damageEnemy(state, e, spellDmg, 'fire', true, undefined, stats.critChance ?? CRIT_CHANCE, 'hydra');
         }
         // Leave a scorching magma ring under the frontmost struck foe
         const lead = inNova.slice().sort((a, b) => b.pathDistance - a.pathDistance)[0];
         if (lead && stats.burnDps && stats.burnDuration) {
-          state.burnZones.push({
-            id: state.nextEntityId++,
-            source: 'hydra',
-            x: lead.x,
-            y: lead.y,
-            radius: 74,
-            dps: Math.round(stats.burnDps * 1.15),
-            tickTimer: 0.5,
-            remaining: stats.burnDuration,
-            maxDuration: stats.burnDuration,
-          });
+          addBurnZone(state, 'hydra', lead.x, lead.y, 68, Math.round(stats.burnDps * 1.05), stats.burnDuration);
         }
         state.events.push({
           type: 'hydra_inferno_nova',
@@ -1403,7 +1606,16 @@ export function stepSimulation(state: GameState, rawDt: number): void {
           e.x = newPos.x + perpX * e.laneOffset;
           e.y = newPos.y + perpY * e.laneOffset;
           pushedTargets.push({ fromX, fromY, toX: e.x, toY: e.y });
-          damageEnemy(state, e, stats.damage * 1.15, 'physical', true, undefined, stats.critChance ?? CRIT_CHANCE, 'archer');
+          damageEnemy(
+            state,
+            e,
+            stats.damage * 1.15 * getWarriorRallyMult(state, 'archer'),
+            'physical',
+            true,
+            undefined,
+            stats.critChance ?? CRIT_CHANCE,
+            'archer',
+          );
         }
 
         state.events.push({
@@ -1441,9 +1653,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
           strikes.push({ x: sx, y: sy });
           damageEnemy(state, e, stats.spellDamage ?? 11200, 'magic', true, undefined, stats.critChance ?? CRIT_CHANCE, 'mage');
           if (e.hp > 0) {
-            const stunDur = e.isBoss ? baseStunDur * 0.55 : baseStunDur;
-            e.stunTimer = Math.max(e.stunTimer, stunDur);
-            state.events.push({ type: 'enemy_stunned', x: e.x, y: e.y, duration: stunDur });
+            applyEnemyStun(state, e, baseStunDur);
           }
         }
         state.events.push({
@@ -1497,11 +1707,11 @@ export function stepSimulation(state: GameState, rawDt: number): void {
             targetX: aimX,
             targetY: aimY,
             targetEnemyId: null,
-            damage: stats.spellDamage ?? 10200,
+            damage: Math.round((stats.spellDamage ?? 10200) * getWarriorRallyMult(state, 'artillery')),
             damageType: 'explosive',
             critChance: stats.critChance ?? CRIT_CHANCE,
             splashRadius: stats.spellRadius ?? 96,
-            burnDps: Math.round((stats.burnDps ?? 2600) * 1.15),
+            burnDps: Math.round((stats.burnDps ?? 2600) * 1.15 * getWarriorRallyMult(state, 'artillery')),
             burnDuration: (stats.burnDuration ?? 3.6) + 0.4,
             speed,
             progress: 0,
@@ -1562,9 +1772,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
 
         // 10% chance to stun struck enemies!
         if (current.hp > 0 && stunChance > 0 && simulationRng() < stunChance) {
-          const stunDur = current.isBoss ? baseStunDur * 0.6 : baseStunDur;
-          current.stunTimer = Math.max(current.stunTimer, stunDur);
-          state.events.push({ type: 'enemy_stunned', x: curX, y: curY, duration: stunDur });
+          applyEnemyStun(state, current, baseStunDur);
         }
 
         // Find closest remaining enemy within chainRadius for next hop
@@ -1656,11 +1864,11 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         targetX: aimX,
         targetY: kind === 'fireball' ? aimY - (target.flying ? 26 : 8) : aimY,
         targetEnemyId: kind === 'shell' ? null : target.id,
-        damage: stats.damage,
+        damage: Math.round(stats.damage * getWarriorRallyMult(state, tower.type)),
         damageType: def.damageType,
         critChance: stats.critChance ?? CRIT_CHANCE,
         splashRadius: stats.splashRadius ?? 0,
-        burnDps: stats.burnDps,
+        burnDps: stats.burnDps ? Math.round(stats.burnDps * getWarriorRallyMult(state, tower.type)) : undefined,
         burnDuration: stats.burnDuration,
         speed,
         progress: 0,
@@ -1710,17 +1918,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
           }
         }
         if (p.burnDps && p.burnDuration) {
-          state.burnZones.push({
-            id: state.nextEntityId++,
-            source: p.source ?? 'artillery',
-            x: p.targetX,
-            y: p.targetY,
-            radius: p.splashRadius * 0.68,
-            dps: p.burnDps,
-            tickTimer: 0.5,
-            remaining: p.burnDuration,
-            maxDuration: p.burnDuration,
-          });
+          addBurnZone(state, p.source ?? 'artillery', p.targetX, p.targetY, p.splashRadius * 0.68, p.burnDps, p.burnDuration);
         }
       }
       continue;
@@ -1760,18 +1958,16 @@ export function stepSimulation(state: GameState, rawDt: number): void {
             damageEnemy(state, enemy, p.damage * falloff, 'fire', true, undefined, p.critChance ?? CRIT_CHANCE, p.source ?? 'hydra');
           }
         }
-        if (p.burnDps && p.burnDuration && (isLargeBlast || state.burnZones.length < 12)) {
-          state.burnZones.push({
-            id: state.nextEntityId++,
-            source: p.source ?? 'hydra',
-            x: impactX,
-            y: impactY,
-            radius: isLargeBlast ? splashR * 0.74 : Math.max(24, splashR * 0.65),
-            dps: p.burnDps,
-            tickTimer: 0.5,
-            remaining: p.burnDuration,
-            maxDuration: p.burnDuration,
-          });
+        if (p.burnDps && p.burnDuration) {
+          addBurnZone(
+            state,
+            p.source ?? 'hydra',
+            impactX,
+            impactY,
+            isLargeBlast ? splashR * 0.72 : Math.max(24, splashR * 0.62),
+            p.burnDps,
+            p.burnDuration,
+          );
         }
       } else if (p.kind === 'magic' && p.splashRadius > 0) {
         const impactX = target ? target.x : p.targetX;
@@ -1899,7 +2095,8 @@ export function stepSimulation(state: GameState, rawDt: number): void {
           s.attackAnim = 0.18;
           const heroMult = isSoldierInspiredByHero(state, s) ? HERO_AURA_DAMAGE_MULT : 1;
           const furyMult = furyBuff ? 1.35 : 1;
-          const boostedDmg = s.damage * heroMult * furyMult;
+          const rallyMult = s.isTemporary ? 1 : getWarriorRallyMult(state, 'barracks');
+          const boostedDmg = s.damage * heroMult * furyMult * rallyMult;
           damageEnemy(state, enemy, boostedDmg, 'physical', true, undefined, s.critChance, s.isTemporary ? 'spells' : 'barracks');
           state.events.push({ type: 'melee_clash', x: (s.x + enemy.x) * 0.5, y: (s.y + enemy.y) * 0.5 });
         }
@@ -2057,7 +2254,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       }
     }
 
-    // Flying units (Bats, Gargoyles) & Casters (Shamans, Necromancers) attack nearby infantry!
+    // Flying units (Bats, Gargoyles), Casters (Shamans, Necromancers), Shadow Archers & Cinder Drakes attack nearby infantry AND Heroes!
     if (
       !isImmobilized &&
       def.rangedDamage &&
@@ -2077,18 +2274,56 @@ export function stepSimulation(state: GameState, rawDt: number): void {
           bestSoldier = s;
         }
       }
-      if (bestSoldier) {
+      // Also evaluate targeting the Hero (prioritized by Shadow Archers / Cinder Drakes, or when Hero is closer!)
+      let targetHero = false;
+      if (state.hero.alive) {
+        const dh = Math.hypot(state.hero.x - e.x, state.hero.y - e.y);
+        if (dh <= def.rangedRange && (def.targetsHeroRanged || !bestSoldier || dh < bestDist)) {
+          targetHero = true;
+        }
+      }
+
+      if (targetHero) {
+        e.rangedAttackCooldown = def.rangedCooldown;
+        e.attackAnim = 0.24;
+        e.facing = state.hero.x >= e.x ? 1 : -1;
+        damageHero(state, def.rangedDamage);
+        const boltCol =
+          e.type === 'shadowarcher'
+            ? 0xc084fc
+            : e.type === 'cinderdrake'
+              ? 0xff6b24
+              : e.type === 'necromancer'
+                ? 0x4ade80
+                : e.type === 'gargoyle'
+                  ? 0xc084fc
+                  : e.type === 'shaman'
+                    ? 0x86efac
+                    : 0xf97316;
+        state.events.push({
+          type: 'enemy_ranged_attack',
+          fromX: e.x,
+          fromY: e.y - (e.flying ? 30 : 12),
+          toX: state.hero.x,
+          toY: state.hero.y - 12,
+          color: boltCol,
+        });
+      } else if (bestSoldier) {
         e.rangedAttackCooldown = def.rangedCooldown;
         e.attackAnim = 0.24;
         damageSoldier(state, bestSoldier, def.rangedDamage);
         const boltCol =
-          e.type === 'necromancer'
-            ? 0x4ade80
-            : e.type === 'gargoyle'
-              ? 0xc084fc
-              : e.type === 'shaman'
-                ? 0x86efac
-                : 0xf97316;
+          e.type === 'shadowarcher'
+            ? 0xc084fc
+            : e.type === 'cinderdrake'
+              ? 0xff6b24
+              : e.type === 'necromancer'
+                ? 0x4ade80
+                : e.type === 'gargoyle'
+                  ? 0xc084fc
+                  : e.type === 'shaman'
+                    ? 0x86efac
+                    : 0xf97316;
         state.events.push({
           type: 'enemy_ranged_attack',
           fromX: e.x,
@@ -2188,8 +2423,8 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
   }
 
-  // 8. Check wave clear & Victory
-  if (state.waveInProgress && !state.spawningActive && state.enemies.length === 0) {
+  // 8. Check wave clear & Victory (disabled during endless Rampage Mode!)
+  if (!state.rampageMode && state.waveInProgress && !state.spawningActive && state.enemies.length === 0) {
     state.waveInProgress = false;
     const waveDef = getMapWaves(state.mapId)[state.currentWave - 1];
     if (waveDef) {
@@ -2207,12 +2442,58 @@ export function stepSimulation(state: GameState, rawDt: number): void {
   }
 }
 
+function hitEnemiesInLine(
+  state: GameState,
+  fromX: number,
+  fromY: number,
+  angle: number,
+  length: number,
+  width: number,
+  damage: number,
+  damageType: DamageType,
+  critChance: number,
+  stunDuration = 0,
+  armorPierce = 0,
+  stackIndex?: number,
+): number {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  let hits = 0;
+  for (const other of state.enemies) {
+    if (other.hp <= 0) continue;
+    const dx = other.x - fromX;
+    const dy = other.y - fromY;
+    const proj = dx * cos + dy * sin;
+    const perp = Math.abs(-dx * sin + dy * cos);
+    if (proj >= -18 && proj <= length + other.radius && perp <= width * 0.5 + other.radius) {
+      const wasAlive = other.hp > 0;
+      damageEnemy(state, other, damage, damageType, true, stackIndex, critChance, 'hero', armorPierce);
+      if (other.hp > 0 && stunDuration > 0) {
+        applyEnemyStun(state, other, stunDuration);
+      }
+      hits += 1;
+      if (wasAlive && other.hp <= 0) {
+        awardHeroXp(state, other.bounty * 2);
+      }
+    }
+  }
+  return hits;
+}
+
 function stepHero(state: GameState, dt: number): void {
   const h = state.hero;
   const mapDef = getMapDef(state.mapId);
   const roster = HERO_ROSTER[h.heroId];
   const heroSpeed = roster.moveSpeed;
   const lanes = getMapLanes(state.mapId);
+
+  // Warrior Lv.5+ Map-Wide Rally timer ticks even if Warrior falls (so it disappears after 15s unless recast!)
+  if (h.rallyActiveTimer > 0) {
+    h.rallyActiveTimer = Math.max(0, h.rallyActiveTimer - dt);
+    if (h.rallyActiveTimer <= 0) {
+      h.rallyDamageBonus = 0;
+    }
+  }
 
   if (!h.alive) {
     h.respawnTimer -= dt;
@@ -2224,9 +2505,12 @@ function stepHero(state: GameState, dt: number): void {
       h.y = mapDef.heroSpawn.y;
       h.rallyX = mapDef.heroSpawn.x;
       h.rallyY = mapDef.heroSpawn.y;
+      h.shadowX = h.x + 22;
+      h.shadowY = h.y + 4;
       h.engagedEnemyId = null;
       h.savageBlowRemaining = 0;
       h.savageBlowTargetId = null;
+      h.swordChargeStacks = 0;
       state.events.push({ type: 'hero_respawned', x: h.x, y: h.y });
     }
     return;
@@ -2236,12 +2520,43 @@ function stepHero(state: GameState, dt: number): void {
   h.attackAnim = Math.max(0, h.attackAnim - dt);
   h.cleaveAnim = Math.max(0, h.cleaveAnim - dt);
   h.sweepAnim = Math.max(0, h.sweepAnim - dt);
+  h.shadowAttackAnim = Math.max(0, h.shadowAttackAnim - dt);
   h.attackCooldown = Math.max(0, h.attackCooldown - dt);
   h.cleaveCooldown = Math.max(0, h.cleaveCooldown - dt);
   h.airAttackCooldown = Math.max(0, h.airAttackCooldown - dt);
 
-  // Ranged Hero branch: Lyra (Sylvan Ranger) & Aldric (Arcane Archmage)
-  if (h.heroId !== 'gerald') {
+  // Smooth Ninja Shadow Partner trailing position
+  if (h.heroId === 'ninja') {
+    const desiredShadowX = h.x - h.facing * 24;
+    const desiredShadowY = h.y + 6;
+    const follow = Math.min(1, dt * 11);
+    h.shadowX += (desiredShadowX - h.shadowX) * follow;
+    h.shadowY += (desiredShadowY - h.shadowY) * follow;
+  }
+
+  // Warrior Lv.5+ Map-Wide Rally: boosts ALL Barracks, Artillery & Archers across entire map!
+  // Lasts 15 seconds, Warrior can recast once every 10 seconds while alive!
+  if (h.heroId === 'gerald' && h.level >= WARRIOR_RALLY_UNLOCK_LEVEL) {
+    h.rallyCooldown = Math.max(0, h.rallyCooldown - dt);
+    if (h.rallyCooldown <= 0) {
+      h.rallyCooldown = WARRIOR_RALLY_COOLDOWN;
+      h.rallyActiveTimer = WARRIOR_RALLY_DURATION;
+      h.rallyDamageBonus = getWarriorRallyBonus(h.level);
+      state.events.push({
+        type: 'hero_warrior_rally',
+        x: h.x,
+        y: h.y,
+        bonusPct: Math.round(h.rallyDamageBonus * 100),
+        duration: WARRIOR_RALLY_DURATION,
+      });
+    }
+  }
+
+  // =========================================================================
+  // 1. RANGED HERO BRANCH: Lyra (Sylvan Ranger) & Ninja Claw (Throwing Stars)
+  // =========================================================================
+  const isRangedMode = h.heroId === 'lyra' || (h.heroId === 'ninja' && h.weaponSpec === 'claw');
+  if (isRangedMode) {
     const distToRally = Math.hypot(h.rallyX - h.x, h.rallyY - h.y);
     if (distToRally > 4) {
       const dx = h.rallyX - h.x;
@@ -2250,29 +2565,29 @@ function stepHero(state: GameState, dt: number): void {
       h.x += (dx / distToRally) * move;
       h.y += (dy / distToRally) * move;
       h.facing = dx >= 0 ? 1 : -1;
-      h.walkPhase += dt * 11;
+      h.walkPhase += dt * (h.heroId === 'ninja' ? 18 : 11);
     }
 
-    // Passive regen for ranged heroes when undamaged
     h.regenDelay = Math.max(0, h.regenDelay - dt);
     if (h.regenDelay <= 0 && h.hp < h.maxHp) {
       h.hp = Math.min(h.maxHp, h.hp + h.maxHp * 0.14 * dt);
     }
 
-    // 1. Ranged Hero Active Ability (7.0s Rain of Arrows / 7.5s Arcane Nova)
+    // Active Mobbing Ability: Lyra Rain of Arrows (6.5s) / Ninja Claw Giant Piercing Spear (6s)
     if (h.cleaveCooldown <= 0) {
-      const primary = selectTowerTarget(state.enemies, h.x, h.y, h.attackRange, 'first', true, lanes);
+      const range = h.attackRange > 0 ? h.attackRange : NINJA_CLAW_RANGE;
+      const primary = selectTowerTarget(state.enemies, h.x, h.y, range, 'first', true, lanes);
       if (primary) {
         h.cleaveCooldown = h.cleaveMaxCooldown;
         h.cleaveAnim = 0.4;
-        h.attackCooldown = Math.max(h.attackCooldown, 0.35);
+        h.attackCooldown = Math.max(h.attackCooldown, 0.28);
         h.facing = primary.x >= h.x ? 1 : -1;
-        const cx = primary.x;
-        const cy = primary.y;
-        const radius = h.cleaveRadius;
-        let hits = 0;
 
         if (h.heroId === 'lyra') {
+          const cx = primary.x;
+          const cy = primary.y;
+          const radius = h.cleaveRadius;
+          let hits = 0;
           state.events.push({ type: 'hero_arrow_rain', x: cx, y: cy, radius });
           for (const other of state.enemies) {
             if (other.hp <= 0) continue;
@@ -2284,29 +2599,65 @@ function stepHero(state: GameState, dt: number): void {
               if (wasAlive && other.hp <= 0) awardHeroXp(state, other.bounty * 2);
             }
           }
+          awardHeroXp(state, 5 + hits * 3);
         } else {
-          // Aldric Arcane Nova: armor-ignoring AoE magic blast + 1.3s stun!
-          state.events.push({ type: 'hero_arcane_nova', x: cx, y: cy, radius });
-          for (const other of state.enemies) {
-            if (other.hp <= 0) continue;
-            if (Math.hypot(other.x - cx, other.y - cy) <= radius + other.radius) {
-              const wasAlive = other.hp > 0;
-              damageEnemy(state, other, h.cleaveDamage, 'magic', true, undefined, h.critChance, 'hero');
-              if (other.hp > 0) {
-                const stunDur = other.isBoss ? 0.65 : 1.3;
-                other.stunTimer = Math.max(other.stunTimer, stunDur);
-                state.events.push({ type: 'enemy_stunned', x: other.x, y: other.y, duration: stunDur });
-              }
-              hits += 1;
-              if (wasAlive && other.hp <= 0) awardHeroXp(state, other.bounty * 2);
-            }
+          // Ninja Claw 6s Mobbing Skill: Throws a LARGE PIERCING SPEAR hitting all enemies in a straight line!
+          const angle = Math.atan2(primary.y - h.y, primary.x - h.x);
+          const spearDmg = h.cleaveDamage * 1.45;
+          const hits = hitEnemiesInLine(
+            state,
+            h.x,
+            h.y,
+            angle,
+            NINJA_SPEAR_LENGTH,
+            NINJA_SPEAR_WIDTH,
+            spearDmg,
+            'physical',
+            h.critChance,
+            0,
+            0.25,
+          );
+          state.events.push({
+            type: 'hero_ninja_spear',
+            fromX: h.x,
+            fromY: h.y - 20,
+            angle,
+            length: NINJA_SPEAR_LENGTH,
+          });
+
+          // Lv.6+ Shadow Partner mirrors the Giant Piercing Spear right behind Kage!
+          const shadowMult = getShadowPartnerMult(h.level);
+          if (shadowMult > 0) {
+            h.shadowAttackAnim = 0.34;
+            hitEnemiesInLine(
+              state,
+              h.shadowX,
+              h.shadowY,
+              angle,
+              NINJA_SPEAR_LENGTH,
+              NINJA_SPEAR_WIDTH,
+              spearDmg * shadowMult,
+              'physical',
+              h.critChance,
+              0,
+              0.25,
+              1,
+            );
+            state.events.push({
+              type: 'hero_ninja_spear',
+              fromX: h.shadowX,
+              fromY: h.shadowY - 20,
+              angle,
+              length: NINJA_SPEAR_LENGTH,
+              isShadow: true,
+            });
           }
+          awardHeroXp(state, 6 + hits * 3);
         }
-        awardHeroXp(state, 5 + hits * 3);
       }
     }
 
-    // 2. Ranged Hero Basic Attack (Lyra Arrows / Aldric Arcane Bolts)
+    // Basic Ranged Attack: Lyra Arrows / Ninja Claw (Throwing Knives Lv.3–5 → Blue Throwing Stars Lv.6+)
     if (h.attackCooldown <= 0) {
       if (h.heroId === 'lyra') {
         const isTwin = h.weaponSpec === 'twin_bow';
@@ -2317,7 +2668,7 @@ function stepHero(state: GameState, dt: number): void {
           h.attackAnim = 0.2;
           h.facing = targets[0].x >= h.x ? 1 : -1;
           const speed = isGreat ? 760 : 680;
-          const dmgMult = isTwin ? 0.72 : isGreat ? 1.45 : 1.0;
+          const dmgMult = isTwin ? 0.76 : isGreat ? 1.42 : 1.0;
           const critBonus = isGreat ? 0.12 : 0;
           const pierce = isGreat ? 0.5 : 0;
 
@@ -2339,7 +2690,7 @@ function stepHero(state: GameState, dt: number): void {
               targetEnemyId: target.id,
               damage: Math.round(h.damage * dmgMult),
               damageType: 'physical',
-              critChance: Math.min(0.6, h.critChance + critBonus),
+              critChance: Math.min(0.62, h.critChance + critBonus),
               splashRadius: 0,
               speed,
               progress: 0,
@@ -2353,104 +2704,107 @@ function stepHero(state: GameState, dt: number): void {
           state.events.push({ type: 'projectile_fired', kind: 'arrow', x: h.x, y: h.y - 24 });
         }
       } else {
-        // Aldric Arcane Archmage
+        // Ninja Claw Throwing Stars! (Throwing Knives Lv.3–5 -> Blue Throwing Stars Lv.6+!)
         const primary = selectTowerTarget(state.enemies, h.x, h.y, h.attackRange, 'first', true, lanes);
         if (primary) {
-          h.attackCooldown = 1 / h.attackRate;
-          h.attackAnim = 0.24;
+          h.attackCooldown = 1 / h.attackRate; // 2.50/s (2x Warrior attack rate!)
+          h.attackAnim = 0.16;
           h.facing = primary.x >= h.x ? 1 : -1;
+          const isBlueStar = h.level >= NINJA_BLUE_STAR_LEVEL;
+          const starVariant = isBlueStar ? 'blue_star' : 'knife';
+          const starMult = isBlueStar ? 1.28 * 1.15 : 1.28;
+          const critBonus = isBlueStar ? 0.06 : 0;
+          const shotDmg = Math.round(h.damage * starMult);
+          const speed = isBlueStar ? 780 : 700;
+          const aimY = primary.y - (primary.flying ? 26 : 8);
+          const dist = Math.hypot(primary.x - h.x, aimY - (h.y - 22));
 
-          if (h.weaponSpec === 'frostfire') {
-            const aimY = primary.y - (primary.flying ? 26 : 8);
-            const speed = 520;
-            const dist = Math.hypot(primary.x - h.x, aimY - (h.y - 28));
+          state.projectiles.push({
+            id: state.nextEntityId++,
+            kind: 'shuriken',
+            variant: starVariant,
+            source: 'hero',
+            armorPierce: isBlueStar ? 0.25 : 0.12,
+            fromX: h.x,
+            fromY: h.y - 22,
+            x: h.x,
+            y: h.y - 22,
+            targetX: primary.x,
+            targetY: aimY,
+            targetEnemyId: primary.id,
+            damage: shotDmg,
+            damageType: 'physical',
+            critChance: Math.min(0.62, h.critChance + critBonus),
+            splashRadius: 0,
+            speed,
+            progress: 0,
+            flightDuration: Math.max(0.1, dist / speed),
+            elapsed: 0,
+            arcHeight: 0,
+            angle: Math.atan2(aimY - (h.y - 22), primary.x - h.x),
+          });
+
+          // Lv.6–10 Shadow Partner simultaneously throws a violet shadow star!
+          const shadowMult = getShadowPartnerMult(h.level);
+          if (shadowMult > 0) {
+            h.shadowAttackAnim = 0.18;
+            const sDist = Math.hypot(primary.x - h.shadowX, aimY - (h.shadowY - 22));
             state.projectiles.push({
               id: state.nextEntityId++,
-              kind: 'magic',
-              variant: 'lv4',
+              kind: 'shuriken',
+              variant: 'shadow_star',
               source: 'hero',
-              fromX: h.x,
-              fromY: h.y - 28,
-              x: h.x,
-              y: h.y - 28,
+              armorPierce: isBlueStar ? 0.25 : 0.12,
+              fromX: h.shadowX,
+              fromY: h.shadowY - 22,
+              x: h.shadowX,
+              y: h.shadowY - 22,
               targetX: primary.x,
               targetY: aimY,
               targetEnemyId: primary.id,
-              damage: Math.round(h.damage * 1.25),
-              damageType: 'magic',
-              critChance: h.critChance,
-              splashRadius: 72,
-              slowFactor: 0.45,
-              slowDuration: 2.6,
-              speed,
+              damage: Math.round(shotDmg * shadowMult),
+              damageType: 'physical',
+              critChance: Math.min(0.62, h.critChance + critBonus),
+              splashRadius: 0,
+              speed: speed * 0.94,
               progress: 0,
-              flightDuration: Math.max(0.14, dist / speed),
+              flightDuration: Math.max(0.11, sDist / (speed * 0.94)),
               elapsed: 0,
               arcHeight: 0,
-              angle: Math.atan2(aimY - (h.y - 28), primary.x - h.x),
+              angle: Math.atan2(aimY - (h.shadowY - 22), primary.x - h.shadowX),
             });
-            awardHeroXp(state, 4);
-            state.events.push({ type: 'projectile_fired', kind: 'magic', x: h.x, y: h.y - 28, isHeavy: false });
-          } else {
-            // Base 2-target Arcane Chain (Storm Staff upgrades to 3-target + 14% stun!)
-            const maxHops = h.weaponSpec === 'storm_staff' ? 3 : 2;
-            const stunChance = h.weaponSpec === 'storm_staff' ? 0.14 : 0.06;
-            const hitIds = new Set<number>();
-            const points: Vec2[] = [{ x: h.x, y: h.y - 32 }];
-            let current: EnemyEntity | null = primary;
-            let kills = 0;
-
-            for (let hop = 0; hop < maxHops && current; hop++) {
-              hitIds.add(current.id);
-              points.push({ x: current.x, y: current.y - (current.flying ? 26 : 8) });
-              const wasAlive = current.hp > 0;
-              const hopDmg = h.damage * Math.pow(0.88, hop);
-              const curX = current.x;
-              const curY = current.y;
-              damageEnemy(state, current, hopDmg, 'magic', true, undefined, h.critChance, 'hero');
-              if (wasAlive && current.hp <= 0) {
-                kills += 1;
-                awardHeroXp(state, current.bounty * 2 + 4);
-              } else if (current.hp > 0 && simulationRng() < stunChance) {
-                const stunDur = current.isBoss ? 0.5 : 0.9;
-                current.stunTimer = Math.max(current.stunTimer, stunDur);
-                state.events.push({ type: 'enemy_stunned', x: curX, y: curY, duration: stunDur });
-              }
-
-              let nextTarget: EnemyEntity | null = null;
-              let bestDistSq = 135 * 135;
-              for (const cand of state.enemies) {
-                if (cand.hp <= 0 || hitIds.has(cand.id)) continue;
-                const dSq = (cand.x - curX) ** 2 + (cand.y - curY) ** 2;
-                if (dSq <= bestDistSq) {
-                  bestDistSq = dSq;
-                  nextTarget = cand;
-                }
-              }
-              current = nextTarget;
-            }
-            if (kills === 0) awardHeroXp(state, 4);
-            state.events.push({ type: 'chain_lightning', points, level: h.weaponSpec === 'storm_staff' ? 4 : 2 });
-            state.events.push({ type: 'projectile_fired', kind: 'magic', x: h.x, y: h.y - 32, isHeavy: false });
           }
+
+          awardHeroXp(state, 3);
+          state.events.push({
+            type: 'projectile_fired',
+            kind: 'shuriken',
+            x: h.x,
+            y: h.y - 22,
+            variant: starVariant,
+          });
         }
       }
     }
     return;
   }
 
-  // Process ongoing Dual-Sword Savage Blow multi-hit flurry!
+  // =========================================================================
+  // 2. MELEE HERO BRANCH: Sir Gerald (Warrior) & Kage (Base / Dual Katana)
+  // =========================================================================
+
+  // Process ongoing Ninja Dual-Katana 6-Hit Savage Blow consecutive flurry!
   if (h.savageBlowRemaining > 0) {
     h.savageBlowTimer -= dt;
+    const shadowMult = h.heroId === 'ninja' ? getShadowPartnerMult(h.level) : 0;
     while (h.savageBlowRemaining > 0 && h.savageBlowTimer <= 0) {
       let target =
         h.savageBlowTargetId !== null
           ? state.enemies.find((e) => e.id === h.savageBlowTargetId && e.hp > 0)
           : undefined;
       if (!target) {
-        // Carry remaining flurry hits onto the closest adjacent enemy within melee reach!
         target = state.enemies.find(
-          (e) => e.hp > 0 && !e.flying && Math.hypot(e.x - h.x, e.y - h.y) <= e.radius + MELEE_ENGAGE_DISTANCE + 24,
+          (e) => e.hp > 0 && !e.flying && Math.hypot(e.x - h.x, e.y - h.y) <= e.radius + MELEE_ENGAGE_DISTANCE + 28,
         );
         h.savageBlowTargetId = target ? target.id : null;
       }
@@ -2461,9 +2815,18 @@ function stepHero(state: GameState, dt: number): void {
       h.attackAnim = 0.14;
       h.facing = target.x >= h.x ? 1 : -1;
       const hitIdx = h.savageBlowHitIndex;
+      const hitDmg = h.damage * SAVAGE_BLOW_DAMAGE_MULT;
       const wasAlive = target.hp > 0;
-      damageEnemy(state, target, h.damage * SAVAGE_BLOW_DAMAGE_MULT, 'physical', true, hitIdx, h.critChance, 'hero');
+      damageEnemy(state, target, hitDmg, 'physical', true, hitIdx, h.critChance, 'hero', 0.18);
       state.events.push({ type: 'hero_savage_slash', x: target.x, y: target.y - 6, hitIndex: hitIdx });
+
+      // Lv.6–10 Shadow Partner strikes together on every Savage Blow hit!
+      if (shadowMult > 0 && target.hp > 0) {
+        h.shadowAttackAnim = 0.16;
+        damageEnemy(state, target, hitDmg * shadowMult, 'physical', true, hitIdx + 1, h.critChance, 'hero', 0.18);
+        state.events.push({ type: 'hero_savage_slash', x: target.x + 8, y: target.y - 10, hitIndex: hitIdx, isShadow: true });
+      }
+
       if (wasAlive && target.hp <= 0) {
         awardHeroXp(state, target.bounty * 2 + 5);
       } else if (hitIdx === 0) {
@@ -2477,13 +2840,13 @@ function stepHero(state: GameState, dt: number): void {
 
   const distToRally = Math.hypot(h.rallyX - h.x, h.rallyY - h.y);
   if (distToRally > 32 && h.engagedEnemyId === null) {
-    const move = Math.min(distToRally, HERO_MOVE_SPEED * dt);
+    const move = Math.min(distToRally, heroSpeed * dt);
     const dx = h.rallyX - h.x;
     const dy = h.rallyY - h.y;
     h.x += (dx / distToRally) * move;
     h.y += (dy / distToRally) * move;
     h.facing = dx >= 0 ? 1 : -1;
-    h.walkPhase += dt * 11;
+    h.walkPhase += dt * (h.heroId === 'ninja' ? 18 : 11);
     h.regenDelay = Math.max(0, h.regenDelay - dt);
     if (h.regenDelay <= 0 && h.hp < h.maxHp) {
       h.hp = Math.min(h.maxHp, h.hp + h.maxHp * 0.16 * dt);
@@ -2491,7 +2854,7 @@ function stepHero(state: GameState, dt: number): void {
     return;
   }
 
-  // Hero engages GROUND enemies only (cannot block flying Bat Riders!)
+  // Hero engages GROUND enemies only (flying enemies pass overhead!)
   let enemy =
     h.engagedEnemyId !== null ? state.enemies.find((e) => e.id === h.engagedEnemyId && e.hp > 0 && !e.flying) : undefined;
   if (!enemy) {
@@ -2529,47 +2892,141 @@ function stepHero(state: GameState, dt: number): void {
     h.facing = enemy.x >= h.x ? 1 : -1;
 
     if (dist > 6) {
-      const move = Math.min(dist, HERO_MOVE_SPEED * dt);
+      const move = Math.min(dist, heroSpeed * dt);
       h.x += (dx / dist) * move;
       h.y += (dy / dist) * move;
-      h.walkPhase += dt * 10;
+      h.walkPhase += dt * (h.heroId === 'ninja' ? 18 : 10);
     }
 
     if (Math.hypot(enemy.x - h.x, enemy.y - h.y) <= enemy.radius + MELEE_ENGAGE_DISTANCE + 4) {
+      // 2A. Signature Active Mobbing Spells (Warrior 5s Sword Storm / Earthshatter; Ninja 6s Shadow Explosion)
       if (h.cleaveCooldown <= 0) {
         h.cleaveCooldown = h.cleaveMaxCooldown;
-        h.cleaveAnim = 0.35;
-        h.attackCooldown = 1 / h.attackRate;
-        state.events.push({ type: 'hero_cleave', x: h.x, y: h.y, radius: h.cleaveRadius });
-        let hits = 0;
-        for (const other of state.enemies) {
-          if (other.hp <= 0) continue; // Radiant Cleave shockwave also clips flying enemies!
-          if (Math.hypot(other.x - h.x, other.y - h.y) <= h.cleaveRadius + other.radius) {
-            const wasAlive = other.hp > 0;
-            damageEnemy(state, other, h.cleaveDamage, 'magic', true, undefined, h.critChance, 'hero');
-            hits += 1;
-            if (wasAlive && other.hp <= 0) awardHeroXp(state, other.bounty * 2);
+        h.cleaveAnim = 0.42;
+        h.attackCooldown = Math.max(h.attackCooldown, 0.3);
+
+        if (h.heroId === 'ninja') {
+          // Ninja Dual Katana (or base Lv.1–2) 6s Mobbing Skill: SHADOW EXPLOSION AOE!
+          const radius = NINJA_EXPLOSION_RADIUS;
+          const expDmg = h.cleaveDamage * 1.35;
+          const shadowMult = getShadowPartnerMult(h.level);
+          state.events.push({ type: 'hero_ninja_explosion', x: h.x, y: h.y, radius });
+          let hits = 0;
+          for (const other of state.enemies) {
+            if (other.hp <= 0) continue;
+            if (Math.hypot(other.x - h.x, other.y - h.y) <= radius + other.radius) {
+              const wasAlive = other.hp > 0;
+              damageEnemy(state, other, expDmg, 'fire', true, undefined, h.critChance, 'hero');
+              if (shadowMult > 0 && other.hp > 0) {
+                damageEnemy(state, other, expDmg * shadowMult, 'magic', true, 1, h.critChance, 'hero');
+              }
+              hits += 1;
+              if (wasAlive && other.hp <= 0) awardHeroXp(state, other.bounty * 2);
+            }
           }
+          if (shadowMult > 0) {
+            h.shadowAttackAnim = 0.36;
+            state.events.push({ type: 'hero_ninja_explosion', x: h.shadowX, y: h.shadowY, radius: radius * 0.85, isShadow: true });
+          }
+          awardHeroXp(state, 6 + hits * 4);
+        } else if (h.weaponSpec === 'greatsword') {
+          // Warrior Giant Two-Handed Sword 5s Ultimate: GIANT SWORD STORM (Tornado Spin powered by strike charges!)
+          const charges = h.swordChargeStacks;
+          h.swordChargeStacks = 0;
+          const stormMult = 1.2 + charges * 0.22; // up to 2.3x at 5 full charges!
+          const stormDmg = h.cleaveDamage * stormMult;
+          state.events.push({ type: 'hero_sword_storm', x: h.x, y: h.y, radius: SWORD_STORM_RADIUS, charges });
+          let hits = 0;
+          for (const other of state.enemies) {
+            if (other.hp <= 0) continue;
+            if (Math.hypot(other.x - h.x, other.y - h.y) <= SWORD_STORM_RADIUS + other.radius) {
+              const wasAlive = other.hp > 0;
+              damageEnemy(state, other, stormDmg, 'physical', true, undefined, h.critChance, 'hero', 0.35);
+              if (other.hp > 0 && charges >= 3) {
+                applyEnemyStun(state, other, 0.5);
+              }
+              hits += 1;
+              if (wasAlive && other.hp <= 0) awardHeroXp(state, other.bounty * 2);
+            }
+          }
+          if (hits > 0 && h.hp < h.maxHp) {
+            h.hp = Math.min(h.maxHp, h.hp + Math.round(h.maxHp * HERO_CLEAVE_HEAL_FRACTION));
+          }
+          awardHeroXp(state, 8 + hits * 4);
+        } else if (h.weaponSpec === 'polearm') {
+          // Warrior Polearm 5s Ultimate: EARTHSHATTER (slams polearm, hits & stuns mobs in a row!)
+          const angle = Math.atan2(enemy.y - h.y, enemy.x - h.x);
+          const shatterDmg = h.cleaveDamage * 1.48;
+          const hits = hitEnemiesInLine(
+            state,
+            h.x,
+            h.y,
+            angle,
+            EARTHSHATTER_LENGTH,
+            EARTHSHATTER_WIDTH,
+            shatterDmg,
+            'physical',
+            h.critChance,
+            EARTHSHATTER_STUN_DURATION,
+            0.4,
+          );
+          state.events.push({
+            type: 'hero_earthshatter',
+            x: h.x,
+            y: h.y,
+            angle,
+            length: EARTHSHATTER_LENGTH,
+            width: EARTHSHATTER_WIDTH,
+          });
+          if (hits > 0 && h.hp < h.maxHp) {
+            h.hp = Math.min(h.maxHp, h.hp + Math.round(h.maxHp * HERO_CLEAVE_HEAL_FRACTION));
+          }
+          awardHeroXp(state, 8 + hits * 4);
+        } else {
+          // Pre-Lv.3 Paladin Radiant Cleave (5s CD)
+          state.events.push({ type: 'hero_cleave', x: h.x, y: h.y, radius: h.cleaveRadius });
+          let hits = 0;
+          for (const other of state.enemies) {
+            if (other.hp <= 0) continue;
+            if (Math.hypot(other.x - h.x, other.y - h.y) <= h.cleaveRadius + other.radius) {
+              const wasAlive = other.hp > 0;
+              damageEnemy(state, other, h.cleaveDamage, 'magic', true, undefined, h.critChance, 'hero');
+              hits += 1;
+              if (wasAlive && other.hp <= 0) awardHeroXp(state, other.bounty * 2);
+            }
+          }
+          if (hits > 0 && h.hp < h.maxHp) {
+            h.hp = Math.min(h.maxHp, h.hp + Math.round(h.maxHp * HERO_CLEAVE_HEAL_FRACTION));
+          }
+          awardHeroXp(state, 6 + hits * 4);
         }
-        // Radiant Cleave restores 15% max HP on hit so Sir Gerald endures late-game elites!
-        if (hits > 0 && h.hp < h.maxHp) {
-          h.hp = Math.min(h.maxHp, h.hp + Math.round(h.maxHp * HERO_CLEAVE_HEAL_FRACTION));
-        }
-        awardHeroXp(state, 6 + hits * 4);
       } else if (h.attackCooldown <= 0 && h.savageBlowRemaining === 0) {
-        if (h.weaponSpec === 'dual_swords') {
-          // MapleStory Bandit Savage Blow: rapid 5-hit flurry with vertically stacked damage!
-          h.attackCooldown = 0.88;
+        // 2B. Basic Melee Attacks
+        if (h.heroId === 'ninja' && h.weaponSpec === 'dual_katana') {
+          // Ninja Dual Katana: Consecutive 6-hit SAVAGE BLOW flurry!
+          h.attackCooldown = 0.56;
           h.attackAnim = 0.16;
           h.savageBlowTargetId = enemy.id;
-          h.savageBlowRemaining = SAVAGE_BLOW_HITS;
+          h.savageBlowRemaining = SAVAGE_BLOW_HITS; // 6 consecutive hits!
           h.savageBlowHitIndex = 0;
           h.savageBlowTimer = 0;
-        } else if (h.weaponSpec === 'polearm') {
-          // Polearm Halberd Sweep: hits up to 4 enemies (including overhead flying foes!) with 35% armor pierce!
+        } else if (h.heroId === 'gerald' && h.weaponSpec === 'greatsword') {
+          // Warrior Giant Two-Handed Sword: Massive single-target strike + brief stun + builds Sword Storm charge!
           h.attackCooldown = 1 / h.attackRate;
           h.attackAnim = 0.24;
-          h.sweepAnim = 0.28;
+          h.swordChargeStacks = Math.min(GREATSWORD_MAX_CHARGES, h.swordChargeStacks + 1);
+          const wasAlive = enemy.hp > 0;
+          damageEnemy(state, enemy, h.damage * GREATSWORD_DAMAGE_MULT, 'physical', true, undefined, h.critChance, 'hero', 0.25);
+          if (enemy.hp > 0) {
+            applyEnemyStun(state, enemy, GREATSWORD_STUN_DURATION);
+          }
+          awardHeroXp(state, wasAlive && enemy.hp <= 0 ? enemy.bounty * 2 + 6 : 5);
+          state.events.push({ type: 'melee_clash', x: (h.x + enemy.x) * 0.5, y: (h.y + enemy.y) * 0.5, heavy: true, isHero: true });
+        } else if (h.heroId === 'gerald' && h.weaponSpec === 'polearm') {
+          // Warrior Polearm Halberd: 30% slower than Greatsword, higher per-hit damage, sweeps up to 4 foes (clips air!)
+          h.attackCooldown = 1 / h.attackRate;
+          h.attackAnim = 0.26;
+          h.sweepAnim = 0.3;
           state.events.push({
             type: 'hero_polearm_sweep',
             x: h.x,
@@ -2598,13 +3055,19 @@ function stepHero(state: GameState, dt: number): void {
               awardHeroXp(state, t.bounty * 2 + 5);
             }
           }
-          if (kills === 0) awardHeroXp(state, 4 + sweepTargets.length * 2);
-          state.events.push({ type: 'melee_clash', x: (h.x + enemy.x) * 0.5, y: (h.y + enemy.y) * 0.5, isHero: true });
+          if (kills === 0) awardHeroXp(state, 5 + sweepTargets.length * 2);
+          state.events.push({ type: 'melee_clash', x: (h.x + enemy.x) * 0.5, y: (h.y + enemy.y) * 0.5, heavy: true, isHero: true });
         } else {
+          // Base Lv.1–2 Paladin or Base Lv.1–2 Ninja rapid melee strike
           h.attackCooldown = 1 / h.attackRate;
-          h.attackAnim = 0.22;
+          h.attackAnim = h.heroId === 'ninja' ? 0.14 : 0.22;
           const wasAlive = enemy.hp > 0;
           damageEnemy(state, enemy, h.damage, 'physical', true, undefined, h.critChance, 'hero');
+          const shadowMult = h.heroId === 'ninja' ? getShadowPartnerMult(h.level) : 0;
+          if (shadowMult > 0 && enemy.hp > 0) {
+            h.shadowAttackAnim = 0.15;
+            damageEnemy(state, enemy, h.damage * shadowMult, 'physical', true, 1, h.critChance, 'hero');
+          }
           awardHeroXp(state, wasAlive && enemy.hp <= 0 ? enemy.bounty * 2 + 6 : 4);
           state.events.push({ type: 'melee_clash', x: (h.x + enemy.x) * 0.5, y: (h.y + enemy.y) * 0.5, isHero: true });
         }
@@ -2614,27 +3077,27 @@ function stepHero(state: GameState, dt: number): void {
     if (distToRally > 2) {
       const dx = h.rallyX - h.x;
       const dy = h.rallyY - h.y;
-      const move = Math.min(distToRally, HERO_MOVE_SPEED * dt);
+      const move = Math.min(distToRally, heroSpeed * dt);
       h.x += (dx / distToRally) * move;
       h.y += (dy / distToRally) * move;
       h.facing = dx >= 0 ? 1 : -1;
-      h.walkPhase += dt * 10;
+      h.walkPhase += dt * (h.heroId === 'ninja' ? 18 : 10);
     } else if (h.airAttackCooldown <= 0) {
-      // Unengaged Sir Gerald hurls Holy Javelins (or swift dual-blades) at nearby flying enemies!
+      // Unengaged melee Heroes hurl anti-air Javelins / Ninja Kunai at nearby flying enemies!
       const flyer = state.enemies
         .filter((e) => e.hp > 0 && e.flying && Math.hypot(e.x - h.x, e.y - h.y) <= HERO_AIR_RANGE)
         .sort((a, b) => b.pathDistance - a.pathDistance)[0];
       if (flyer) {
-        const isDual = h.weaponSpec === 'dual_swords';
-        h.airAttackCooldown = isDual ? 0.55 : 0.95;
+        const isNinja = h.heroId === 'ninja';
+        h.airAttackCooldown = isNinja ? 0.42 : 0.9;
         h.attackAnim = 0.18;
         h.facing = flyer.x >= h.x ? 1 : -1;
-        const speed = isDual ? 660 : 580;
+        const speed = isNinja ? 720 : 580;
         const d = Math.hypot(flyer.x - h.x, flyer.y - 26 - (h.y - 22));
         state.projectiles.push({
           id: state.nextEntityId++,
-          kind: 'javelin',
-          variant: isDual ? 'rapid' : 'lv4',
+          kind: isNinja ? 'shuriken' : 'javelin',
+          variant: isNinja ? (h.level >= NINJA_BLUE_STAR_LEVEL ? 'blue_star' : 'knife') : 'lv4',
           source: 'hero',
           fromX: h.x,
           fromY: h.y - 22,
@@ -2643,19 +3106,19 @@ function stepHero(state: GameState, dt: number): void {
           targetX: flyer.x,
           targetY: flyer.y - 26,
           targetEnemyId: flyer.id,
-          damage: isDual ? Math.round(h.damage * 0.85) : Math.round(h.damage * 1.15),
+          damage: isNinja ? Math.round(h.damage * 1.15) : Math.round(h.damage * 1.2),
           damageType: 'physical',
           critChance: h.critChance,
           splashRadius: 0,
           speed,
           progress: 0,
-          flightDuration: Math.max(0.12, d / speed),
+          flightDuration: Math.max(0.11, d / speed),
           elapsed: 0,
           arcHeight: 0,
           angle: Math.atan2(flyer.y - 26 - (h.y - 22), flyer.x - h.x),
         });
         awardHeroXp(state, 5);
-        state.events.push({ type: 'projectile_fired', kind: 'javelin', x: h.x, y: h.y - 22 });
+        state.events.push({ type: 'projectile_fired', kind: isNinja ? 'shuriken' : 'javelin', x: h.x, y: h.y - 22 });
       }
     }
     h.regenDelay = Math.max(0, h.regenDelay - dt);

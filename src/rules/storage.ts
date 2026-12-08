@@ -3,15 +3,15 @@ import type { DifficultyId, HeroId, MapId, MapRecord, PersistedProgress } from '
 const STORAGE_KEY = 'castle_rush_td_progress_v1';
 
 const ALL_MAP_IDS: MapId[] = ['highlands', 'frostpeak', 'caldera', 'shadowmire', 'citadel'];
-const ALL_HERO_IDS: HeroId[] = ['gerald', 'lyra', 'aldric'];
+const ALL_HERO_IDS: HeroId[] = ['gerald', 'lyra', 'ninja'];
 
 function emptyMapRecords(): Record<MapId, MapRecord> {
   return {
-    highlands: { bestScore: 0, bestWave: 0, bestStars: 0 },
-    frostpeak: { bestScore: 0, bestWave: 0, bestStars: 0 },
-    caldera: { bestScore: 0, bestWave: 0, bestStars: 0 },
-    shadowmire: { bestScore: 0, bestWave: 0, bestStars: 0 },
-    citadel: { bestScore: 0, bestWave: 0, bestStars: 0 },
+    highlands: { bestScore: 0, bestWave: 0, bestStars: 0, bestRampageSeconds: 0, bestRampageKills: 0 },
+    frostpeak: { bestScore: 0, bestWave: 0, bestStars: 0, bestRampageSeconds: 0, bestRampageKills: 0 },
+    caldera: { bestScore: 0, bestWave: 0, bestStars: 0, bestRampageSeconds: 0, bestRampageKills: 0 },
+    shadowmire: { bestScore: 0, bestWave: 0, bestStars: 0, bestRampageSeconds: 0, bestRampageKills: 0 },
+    citadel: { bestScore: 0, bestWave: 0, bestStars: 0, bestRampageSeconds: 0, bestRampageKills: 0 },
   };
 }
 
@@ -47,6 +47,8 @@ export function loadProgress(): PersistedProgress {
             bestScore: typeof rec.bestScore === 'number' ? rec.bestScore : 0,
             bestWave: typeof rec.bestWave === 'number' ? rec.bestWave : 0,
             bestStars: typeof rec.bestStars === 'number' ? rec.bestStars : 0,
+            bestRampageSeconds: typeof rec.bestRampageSeconds === 'number' ? rec.bestRampageSeconds : 0,
+            bestRampageKills: typeof rec.bestRampageKills === 'number' ? rec.bestRampageKills : 0,
           };
         }
       }
@@ -65,7 +67,9 @@ export function loadProgress(): PersistedProgress {
       parsed.lastDifficulty === 'veteran' || parsed.lastDifficulty === 'heroic' ? parsed.lastDifficulty : 'normal';
     const lastHeroId: HeroId = ALL_HERO_IDS.includes(parsed.lastHeroId as HeroId)
       ? (parsed.lastHeroId as HeroId)
-      : 'gerald';
+      : (parsed.lastHeroId as string) === 'aldric'
+        ? 'ninja'
+        : 'gerald';
 
     return {
       bestScore: typeof parsed.bestScore === 'number' && Number.isFinite(parsed.bestScore) ? parsed.bestScore : 0,
@@ -108,6 +112,8 @@ export function recordRunResult(
   stars: number,
   won: boolean,
   mapId: MapId = 'highlands',
+  rampageSeconds = 0,
+  rampageKills = 0,
 ): { progress: PersistedProgress; isNewBestScore: boolean; isNewBestWave: boolean } {
   const current = loadProgress();
   const prevMap = current.mapRecords[mapId];
@@ -118,6 +124,8 @@ export function recordRunResult(
     bestScore: Math.max(prevMap.bestScore, score),
     bestWave: Math.max(prevMap.bestWave, waveReached),
     bestStars: Math.max(prevMap.bestStars, stars),
+    bestRampageSeconds: Math.max(prevMap.bestRampageSeconds ?? 0, Math.floor(rampageSeconds)),
+    bestRampageKills: Math.max(prevMap.bestRampageKills ?? 0, rampageKills),
   };
 
   const updated: PersistedProgress = {

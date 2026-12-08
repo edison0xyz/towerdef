@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { DIFFICULTIES, DIFFICULTY_ORDER, GAME_HEIGHT, GAME_WIDTH, getMapWaves, HERO_ORDER, HERO_ROSTER } from '../rules/config.ts';
+import { DIFFICULTIES, DIFFICULTY_ORDER, GAME_HEIGHT, GAME_VERSION, GAME_WIDTH, getMapWaves, HERO_ORDER, HERO_ROSTER } from '../rules/config.ts';
 import { MAP_ORDER, MAPS } from '../rules/maps.ts';
 import { loadProgress, saveSelection } from '../rules/storage.ts';
 import type { DifficultyId, HeroId, MapId } from '../rules/types.ts';
@@ -498,7 +498,7 @@ export class TitleScene extends Phaser.Scene {
     ribbonG.strokeRoundedRect(cx - 320, 266, 640, 34, 17);
 
     const ribbonTxt = this.add
-      .text(cx, 283, '6 TOWERS INCL. BARRACKS & HYDRA   •   3 PLAYABLE HEROES   •   LV.4+ SPELLS   •   5 STAGES', {
+      .text(cx, 283, `v${GAME_VERSION}  •  6 TOWERS  •  WARRIOR / RANGER / NINJA  •  10 WAVES + RAMPAGE MODE`, {
         fontFamily: FONT_UI,
         fontSize: '12px',
         fontStyle: 'bold',
@@ -550,7 +550,7 @@ export class TitleScene extends Phaser.Scene {
     });
     playZone.on('pointerdown', () => this.launchBattle());
 
-    // Secondary STAGE & DIFFICULTY selector button
+    // Secondary STAGE & DIFFICULTY selector button + standalone HTML WIKI button
     const stageY = 632;
     const stageW = 292;
     const stageH = 44;
@@ -563,6 +563,38 @@ export class TitleScene extends Phaser.Scene {
       stageG.strokeRoundedRect(cx - stageW / 2, stageY - stageH / 2, stageW, stageH, 11);
     };
     drawStageBtn(false);
+
+    // Wiki & Changelog button (opens wiki.html in a new tab!)
+    const wikiX = cx + 244;
+    const wikiY = 632;
+    const wikiW = 164;
+    const wikiH = 44;
+    const wikiG = this.add.graphics();
+    const drawWikiBtn = (hover: boolean) => {
+      wikiG.clear();
+      wikiG.fillStyle(hover ? 0x3b2f52 : 0x241d33, 0.95);
+      wikiG.fillRoundedRect(wikiX - wikiW / 2, wikiY - wikiH / 2, wikiW, wikiH, 11);
+      wikiG.lineStyle(2, hover ? 0xffe478 : 0xa78bfa, 1);
+      wikiG.strokeRoundedRect(wikiX - wikiW / 2, wikiY - wikiH / 2, wikiW, wikiH, 11);
+    };
+    drawWikiBtn(false);
+    const wikiTxt = this.add
+      .text(wikiX, wikiY, '📖 WIKI & LOG ↗', {
+        fontFamily: FONT_UI,
+        fontSize: '12px',
+        fontStyle: 'bold',
+        color: '#ede9fe',
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+    const wikiZone = this.add.zone(wikiX, wikiY, wikiW, wikiH).setInteractive({ useHandCursor: true });
+    wikiZone.on('pointerover', () => drawWikiBtn(true));
+    wikiZone.on('pointerout', () => drawWikiBtn(false));
+    wikiZone.on('pointerdown', () => {
+      if (typeof window !== 'undefined') {
+        window.open('wiki.html', '_blank', 'noopener,noreferrer');
+      }
+    });
 
     const mapName = MAPS[this.selectedMap].name;
     const diffName = DIFFICULTIES[this.selectedDiff].name;
@@ -647,7 +679,19 @@ export class TitleScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    this.menuContainer.add([...heroZones, playG, playTxt, playZone, stageG, stageTxt, stageZone, hintTxt]);
+    this.menuContainer.add([
+      ...heroZones,
+      playG,
+      playTxt,
+      playZone,
+      stageG,
+      stageTxt,
+      stageZone,
+      wikiG,
+      wikiTxt,
+      wikiZone,
+      hintTxt,
+    ]);
   }
 
   private openStageModal(labelToSync: Phaser.GameObjects.Text): void {

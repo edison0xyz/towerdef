@@ -104,6 +104,72 @@ export function drawProjectile(g: Phaser.GameObjects.Graphics, p: ProjectileEnti
       p.x + cos * 7 - perpX * 3.5,
       p.y + sin * 7 - perpY * 3.5,
     );
+  } else if (p.kind === 'shuriken') {
+    const isBlueStar = p.variant === 'blue_star';
+    const isShadow = p.variant === 'shadow_star';
+    if (isBlueStar || isShadow) {
+      // MapleStory-style spinning 4-point Blue Throwing Star (or violet Shadow Partner star!)
+      const spin = p.elapsed * 26 + p.id;
+      const outerR = isBlueStar ? 10.5 : 8.5;
+      const innerR = outerR * 0.34;
+      const glowCol = isShadow ? 0xa855f7 : 0x38bdf8;
+      const bladeCol = isShadow ? 0xc084fc : 0x2563eb;
+      const edgeCol = isShadow ? 0xf5d0fe : 0xbae6fd;
+
+      // Swift luminous motion trail
+      g.lineStyle(isBlueStar ? 3.2 : 2.4, glowCol, 0.58);
+      g.beginPath();
+      g.moveTo(p.x - cos * 30, p.y - sin * 30);
+      g.lineTo(p.x - cos * 6, p.y - sin * 6);
+      g.strokePath();
+
+      g.fillStyle(glowCol, 0.34);
+      g.fillCircle(p.x, p.y, outerR * 1.25);
+
+      // 4-point spinning shuriken blades
+      for (let i = 0; i < 4; i++) {
+        const a0 = spin + (i * Math.PI) / 2;
+        const aL = a0 - 0.38;
+        const aR = a0 + 0.38;
+        const tipX = p.x + Math.cos(a0) * outerR;
+        const tipY = p.y + Math.sin(a0) * outerR;
+        const lX = p.x + Math.cos(aL) * innerR;
+        const lY = p.y + Math.sin(aL) * innerR;
+        const rX = p.x + Math.cos(aR) * innerR;
+        const rY = p.y + Math.sin(aR) * innerR;
+        g.fillStyle(i % 2 === 0 ? bladeCol : glowCol, 0.96);
+        g.fillTriangle(p.x, p.y, tipX, tipY, lX, lY);
+        g.fillStyle(edgeCol, 0.95);
+        g.fillTriangle(p.x, p.y, tipX, tipY, rX, rY);
+      }
+      g.fillStyle(0xffffff, 1);
+      g.fillCircle(p.x, p.y, 2.3);
+    } else {
+      // Sharp steel Throwing Knife (initial Claw weapon Lv.3–5)
+      const perpX = -sin;
+      const perpY = cos;
+      g.lineStyle(2.0, 0xe2e8f0, 0.48);
+      g.beginPath();
+      g.moveTo(p.x - cos * 24, p.y - sin * 24);
+      g.lineTo(p.x - cos * 7, p.y - sin * 7);
+      g.strokePath();
+
+      // Sleek silver knife blade + crimson hilt wrap
+      g.fillStyle(0xe2e8f0, 1);
+      g.fillTriangle(
+        p.x + cos * 12,
+        p.y + sin * 12,
+        p.x - cos * 3 + perpX * 3.2,
+        p.y - sin * 3 + perpY * 3.2,
+        p.x - cos * 3 - perpX * 3.2,
+        p.y - sin * 3 - perpY * 3.2,
+      );
+      g.lineStyle(2.4, 0xdc2626, 1);
+      g.beginPath();
+      g.moveTo(p.x - cos * 3, p.y - sin * 3);
+      g.lineTo(p.x - cos * 9, p.y - sin * 9);
+      g.strokePath();
+    }
   } else if (p.kind === 'magic') {
     // Glowing arcane orb with crackling energy trail
     g.lineStyle(3, 0xc084fc, 0.55);

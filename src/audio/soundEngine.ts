@@ -24,6 +24,13 @@ type SfxKey =
   | 'savage'
   | 'polearm'
   | 'javelin'
+  | 'shuriken'
+  | 'sword_storm'
+  | 'earthshatter'
+  | 'rally'
+  | 'ninja_spear'
+  | 'ninja_explosion'
+  | 'rampage'
   | 'windblast'
   | 'hero_cleave'
   | 'hero_level'
@@ -1157,6 +1164,145 @@ export class SoundEngine {
       this.playBrassHorn(ctx, this.uiBus!, t, freq, idx === 3 ? 0.75 : 0.32, 0.18);
       this.playWarDrum(ctx, this.uiBus!, t, 60 - idx * 3, 0.28);
     });
+  }
+
+  public playShurikenThrow(isBlueStar = false): void {
+    if (!this.canTrigger('shuriken', 38)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
+    const now = ctx.currentTime;
+    const p = this.pitchJitter(0.1);
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.whiteNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime((isBlueStar ? 3600 : 2600) * p, now);
+    bp.frequency.exponentialRampToValueAtTime((isBlueStar ? 1400 : 950) * p, now + 0.065);
+    bp.Q.value = 3.5;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(isBlueStar ? 0.22 : 0.17, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + 0.08);
+
+    if (isBlueStar) {
+      const osc = ctx.createOscillator();
+      const og = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1650 * p, now);
+      osc.frequency.exponentialRampToValueAtTime(820 * p, now + 0.06);
+      og.gain.setValueAtTime(0.1, now);
+      og.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+      osc.connect(og);
+      og.connect(this.sfxBus);
+      osc.start(now);
+      osc.stop(now + 0.07);
+    }
+  }
+
+  public playSwordStorm(): void {
+    if (!this.canTrigger('sword_storm', 180)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
+    const now = ctx.currentTime;
+    // Spinning tornado steel cyclone + twin war-drum boom!
+    this.playWarDrum(ctx, this.sfxBus, now, 68, 0.44);
+    for (let i = 0; i < 4; i++) {
+      const t = now + i * 0.075;
+      this.playSteelClashLayer(ctx, this.sfxBus, t, 760 + i * 190, 0.34, 0.2);
+    }
+    const whoosh = ctx.createBufferSource();
+    whoosh.buffer = this.whiteNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(420, now);
+    bp.frequency.exponentialRampToValueAtTime(2200, now + 0.16);
+    bp.frequency.exponentialRampToValueAtTime(340, now + 0.42);
+    bp.Q.value = 1.6;
+    const wg = ctx.createGain();
+    wg.gain.setValueAtTime(0.42, now);
+    wg.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+    whoosh.connect(bp);
+    bp.connect(wg);
+    wg.connect(this.sfxBus);
+    whoosh.start(now);
+    whoosh.stop(now + 0.46);
+  }
+
+  public playEarthshatter(): void {
+    if (!this.canTrigger('earthshatter', 180)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus || !this.brownNoiseBuffer) return;
+    const now = ctx.currentTime;
+    this.playWarDrum(ctx, this.sfxBus, now, 52, 0.56);
+    this.playWarDrum(ctx, this.sfxBus, now + 0.08, 44, 0.42);
+
+    const rumble = ctx.createBufferSource();
+    rumble.buffer = this.brownNoiseBuffer;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(620, now);
+    lp.frequency.exponentialRampToValueAtTime(95, now + 0.5);
+    const rg = ctx.createGain();
+    rg.gain.setValueAtTime(0.5, now);
+    rg.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+    rumble.connect(lp);
+    lp.connect(rg);
+    rg.connect(this.sfxBus);
+    rumble.start(now);
+    rumble.stop(now + 0.54);
+  }
+
+  public playWarriorRally(): void {
+    if (!this.canTrigger('rally', 300)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.uiBus) return;
+    const now = ctx.currentTime;
+    this.playWarDrum(ctx, this.uiBus, now, 72, 0.36);
+    this.playBrassHorn(ctx, this.uiBus, now + 0.02, 329.63, 0.22, 0.17);
+    this.playBrassHorn(ctx, this.uiBus, now + 0.16, 440.0, 0.36, 0.2);
+  }
+
+  public playNinjaSpear(): void {
+    if (!this.canTrigger('ninja_spear', 120)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.whiteNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2800, now);
+    bp.frequency.exponentialRampToValueAtTime(580, now + 0.24);
+    bp.Q.value = 2.4;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.36, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + 0.28);
+    this.playSteelClashLayer(ctx, this.sfxBus, now, 1380, 0.3, 0.22);
+  }
+
+  public playNinjaExplosion(): void {
+    if (!this.canTrigger('ninja_explosion', 140)) return;
+    this.playExplosion(false);
+  }
+
+  public playRampageAlarm(): void {
+    if (!this.canTrigger('rampage', 500)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.uiBus) return;
+    const now = ctx.currentTime;
+    this.playWarDrum(ctx, this.uiBus, now, 54, 0.5);
+    this.playBrassHorn(ctx, this.uiBus, now + 0.05, 196.0, 0.42, 0.22);
+    this.playBrassHorn(ctx, this.uiBus, now + 0.28, 233.08, 0.58, 0.24);
   }
 }
 

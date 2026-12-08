@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import type { EnemyEntity, GameState, HeroEntity, MapId, SoldierEntity, TowerEntity } from '../rules/types.ts';
 import { getMapDef } from '../rules/maps.ts';
-import { getTowerByPlot, isSoldierInspiredByHero } from '../rules/simulation.ts';
+import { getTowerByPlot, isSoldierInspiredByHero, isTowerRalliedByWarrior } from '../rules/simulation.ts';
 
 export const SPRITE_KEYS = [
   'tower-archer-1',
@@ -55,6 +55,14 @@ export const SPRITE_KEYS = [
   'enemy-deathknight-2',
   'enemy-dragon',
   'enemy-dragon-2',
+  'enemy-cinderdrake',
+  'enemy-cinderdrake-2',
+  'enemy-spellbreaker',
+  'enemy-spellbreaker-2',
+  'enemy-shadowarcher',
+  'enemy-shadowarcher-2',
+  'enemy-juggernaut',
+  'enemy-juggernaut-2',
   'enemy-troll',
   'enemy-troll-2',
   'enemy-yeti',
@@ -68,10 +76,12 @@ export const SPRITE_KEYS = [
   'ally-hero-walk',
   'ally-hero-slash',
   'ally-hero-cleave',
-  'ally-hero-dual',
+  'ally-hero-greatsword',
   'ally-hero-polearm',
   'ally-lyra',
-  'ally-aldric',
+  'ally-ninja',
+  'ally-ninja-katana',
+  'ally-ninja-claw',
   'landmark-cave',
   'landmark-castle',
   'prop-tree-pine',
@@ -101,6 +111,7 @@ export class SpriteManager {
   private meteorSprites = new Map<number, Phaser.GameObjects.Image>();
   private caveSprites: Phaser.GameObjects.Image[] = [];
   private heroSprite: Phaser.GameObjects.Image;
+  private shadowPartnerSprite: Phaser.GameObjects.Image;
   private castleSprite: Phaser.GameObjects.Image;
 
   private groundFxGraphics: Phaser.GameObjects.Graphics;
@@ -148,6 +159,12 @@ export class SpriteManager {
       .setDepth(10 + (mapDef.castlePos.y - 50) * 0.01);
 
     this.heroSprite = scene.add.image(0, 0, 'ally-hero').setOrigin(0.5, 0.92).setScale(0.52);
+    this.shadowPartnerSprite = scene.add
+      .image(0, 0, 'ally-ninja')
+      .setOrigin(0.5, 0.92)
+      .setScale(0.52)
+      .setAlpha(0.62)
+      .setVisible(false);
   }
 
   public sync(
@@ -191,7 +208,8 @@ export class SpriteManager {
     const activeTowerIds = new Set<number>();
     for (const tower of state.towers) {
       activeTowerIds.add(tower.id);
-      this.syncTower(tower, timeSec, tower.id === selectedTowerId, getTowerPopScale(tower.id));
+      const rallied = isTowerRalliedByWarrior(state, tower.type);
+      this.syncTower(tower, timeSec, tower.id === selectedTowerId, getTowerPopScale(tower.id), rallied);
     }
     for (const [id, spr] of this.towerSprites.entries()) {
       if (!activeTowerIds.has(id)) {
@@ -276,7 +294,7 @@ export class SpriteManager {
     }
   }
 
-  private syncTower(tower: TowerEntity, timeSec: number, selected: boolean, popScale: number): void {
+  private syncTower(tower: TowerEntity, timeSec: number, selected: boolean, popScale: number, rallied = false): void {
     const maxSpriteTier = tower.type === 'barracks' ? 5 : 4;
     const spriteTier = Math.min(maxSpriteTier, tower.level);
     const texKey =
@@ -311,6 +329,16 @@ export class SpriteManager {
     const gg = this.groundFxGraphics;
     gg.fillStyle(0x1b3016, 0.52);
     gg.fillEllipse(tower.x, tower.y + 9, 60 * popScale, 33 * popScale);
+    // Subtle crimson aura below Barracks, Artillery & Archers boosted by Warrior Lv.5+ Map-Wide Rally!
+    if (rallied) {
+      const rPulse = 0.55 + Math.sin(timeSec * 5.2 + tower.id) * 0.2;
+      gg.fillStyle(0xdc2626, 0.16 * rPulse);
+      gg.fillEllipse(tower.x, tower.y + 8, 86 * popScale, 50 * popScale);
+      gg.lineStyle(2.4, 0xef4444, 0.78 * rPulse);
+      gg.strokeEllipse(tower.x, tower.y + 8, 86 * popScale, 50 * popScale);
+      gg.lineStyle(1.3, 0xfca5a5, 0.5 * rPulse);
+      gg.strokeEllipse(tower.x, tower.y + 8, 72 * popScale, 42 * popScale);
+    }
     const isMaxAura = tower.type === 'barracks' ? tower.level >= 5 : tower.level >= 4;
     const isUltimateTier = tower.type === 'barracks' ? tower.level >= 6 : tower.level >= 5;
     if (isMaxAura) {
@@ -670,44 +698,56 @@ export class SpriteManager {
 
   private syncHero(h: HeroEntity, timeSec: number, selected: boolean): void {
     this.heroSprite.setVisible(h.alive);
-    if (!h.alive) return;
+    if (!h.alive) {
+      this.shadowPartnerSprite.setVisible(false);
+      return;
+    }
 
     const moving = Math.hypot(h.rallyX - h.x, h.rallyY - h.y) > 4;
 
-    // Choose hand-painted Hero pose based on selected Hero Roster character!
+    // Choose hand-painted Hero pose based on selected Hero Roster character & Lv.3 weapon!
     let poseKey =
       h.heroId === 'lyra'
         ? 'ally-lyra'
-        : h.heroId === 'aldric'
-          ? 'ally-aldric'
-          : h.weaponSpec === 'dual_swords'
-            ? 'ally-hero-dual'
+        : h.heroId === 'ninja'
+          ? h.weaponSpec === 'dual_katana'
+            ? 'ally-ninja-katana'
+            : h.weaponSpec === 'claw'
+              ? 'ally-ninja-claw'
+              : 'ally-ninja'
+          : h.weaponSpec === 'greatsword'
+            ? 'ally-hero-greatsword'
             : h.weaponSpec === 'polearm'
               ? 'ally-hero-polearm'
               : 'ally-hero';
-    let scale = h.heroId !== 'gerald' ? 0.56 : h.weaponSpec ? 0.56 : 0.52;
+    let scale = h.heroId !== 'gerald' ? 0.56 : h.weaponSpec ? 0.57 : 0.52;
     let offsetX = 0;
     let offsetY = 0;
     let extraRot = 0;
 
     if (h.cleaveAnim > 0) {
       if (h.heroId === 'gerald' && !h.weaponSpec) poseKey = 'ally-hero-cleave';
-      scale = 0.61;
-      const leap = Math.sin((h.cleaveAnim / 0.35) * Math.PI) * (h.heroId === 'gerald' ? 12 : 7);
+      scale = 0.62;
+      const leap = Math.sin((h.cleaveAnim / 0.42) * Math.PI) * (h.heroId === 'gerald' ? 14 : 9);
       offsetY = -leap;
-      offsetX = h.heroId === 'gerald' ? h.facing * 6 : 0;
+      if (h.heroId === 'gerald' && h.weaponSpec === 'greatsword') {
+        // Giant Sword Storm tornado spin!
+        extraRot = ((0.42 - h.cleaveAnim) / 0.42) * Math.PI * 6 * h.facing;
+      } else {
+        offsetX = h.heroId === 'gerald' ? h.facing * 8 : 0;
+      }
     } else if (h.sweepAnim > 0 && h.weaponSpec === 'polearm') {
-      scale = 0.6;
-      const swing = Math.sin((h.sweepAnim / 0.28) * Math.PI);
-      offsetX = h.facing * swing * 11;
-      extraRot = h.facing * swing * 0.18;
+      scale = 0.61;
+      const swing = Math.sin((h.sweepAnim / 0.3) * Math.PI);
+      offsetX = h.facing * swing * 12;
+      extraRot = h.facing * swing * 0.2;
     } else if (h.attackAnim > 0) {
       if (h.heroId === 'gerald' && !h.weaponSpec) poseKey = 'ally-hero-slash';
-      scale = h.heroId !== 'gerald' ? 0.59 : h.weaponSpec ? 0.59 : 0.58;
-      const lunge = Math.sin((h.attackAnim / 0.2) * Math.PI) * (h.heroId === 'gerald' ? 9 : 4);
+      scale = h.heroId !== 'gerald' ? 0.59 : h.weaponSpec ? 0.6 : 0.58;
+      const lunge = Math.sin((h.attackAnim / 0.2) * Math.PI) * (h.heroId === 'gerald' ? 10 : 6);
       offsetX = h.facing * lunge;
-      if (h.weaponSpec === 'dual_swords') {
-        extraRot = h.facing * Math.sin(timeSec * 52) * 0.14;
+      if (h.weaponSpec === 'dual_katana') {
+        extraRot = h.facing * Math.sin(timeSec * 56) * 0.16;
       }
     } else if (moving) {
       if (h.heroId === 'gerald' && !h.weaponSpec) {
@@ -715,7 +755,7 @@ export class SpriteManager {
         poseKey = stepFrame === 0 ? 'ally-hero' : 'ally-hero-walk';
         scale = stepFrame === 0 ? 0.52 : 0.54;
       }
-      offsetY = -Math.abs(Math.sin(h.walkPhase)) * 3.5;
+      offsetY = -Math.abs(Math.sin(h.walkPhase)) * (h.heroId === 'ninja' ? 4.8 : 3.5);
     } else {
       scale = (h.heroId !== 'gerald' || h.weaponSpec ? 0.56 : 0.52) + Math.sin(timeSec * 3.2) * 0.008;
     }
@@ -727,7 +767,7 @@ export class SpriteManager {
     this.heroSprite.setPosition(h.x + offsetX, h.y + 8 + offsetY);
     this.heroSprite.setScale(scale);
     this.heroSprite.setFlipX(h.facing < 0);
-    this.heroSprite.setRotation(extraRot + (moving && h.attackAnim <= 0 ? Math.sin(h.walkPhase) * 0.05 : 0));
+    this.heroSprite.setRotation(extraRot + (moving && h.attackAnim <= 0 && h.cleaveAnim <= 0 ? Math.sin(h.walkPhase) * 0.05 : 0));
     this.heroSprite.setDepth(10 + h.y * 0.01);
 
     if (h.hurtFlash > 0) {
@@ -736,11 +776,40 @@ export class SpriteManager {
       this.heroSprite.clearTint();
     }
 
+    // Ninja Lv.6–10 Shadow Partner translucent violet silhouette trailing behind Kage!
+    const hasShadowPartner = h.heroId === 'ninja' && h.level >= 6;
+    this.shadowPartnerSprite.setVisible(hasShadowPartner);
+    if (hasShadowPartner) {
+      if (this.shadowPartnerSprite.texture.key !== poseKey) {
+        this.shadowPartnerSprite.setTexture(poseKey);
+      }
+      const sLunge = h.shadowAttackAnim > 0 ? Math.sin((h.shadowAttackAnim / 0.2) * Math.PI) * 8 * h.facing : 0;
+      const sHover = Math.sin(timeSec * 6.5) * 3;
+      this.shadowPartnerSprite.setPosition(h.shadowX + sLunge, h.shadowY + 8 + sHover);
+      this.shadowPartnerSprite.setScale(scale * 0.96);
+      this.shadowPartnerSprite.setFlipX(h.facing < 0);
+      this.shadowPartnerSprite.setRotation(h.shadowAttackAnim > 0 ? h.facing * 0.14 : 0);
+      this.shadowPartnerSprite.setDepth(9.95 + h.shadowY * 0.01);
+      this.shadowPartnerSprite.setTint(0x8b5cf6).setTintMode(Phaser.TintModes.MULTIPLY);
+      this.shadowPartnerSprite.setAlpha(0.58 + (h.shadowAttackAnim > 0 ? 0.22 : Math.sin(timeSec * 5) * 0.08));
+      this.groundFxGraphics.fillStyle(0x6d28d9, 0.28);
+      this.groundFxGraphics.fillEllipse(h.shadowX, h.shadowY + 9, 28, 12);
+      this.groundFxGraphics.lineStyle(1.6, 0xa855f7, 0.55);
+      this.groundFxGraphics.strokeEllipse(h.shadowX, h.shadowY + 9, 32, 14);
+    }
+
     const gg = this.groundFxGraphics;
     const auraPulse = 0.22 + 0.08 * Math.sin(timeSec * 3.5);
-    const auraColor = h.heroId === 'lyra' ? 0x34d399 : h.heroId === 'aldric' ? 0xa855f7 : 0xffe066;
+    const auraColor = h.heroId === 'lyra' ? 0x34d399 : h.heroId === 'ninja' ? 0x38bdf8 : 0xffe066;
     gg.lineStyle(1.8, auraColor, selected ? 0.6 : auraPulse);
     gg.strokeCircle(h.x, h.y + 5, h.auraRadius);
+
+    // Warrior Lv.5+ Active Map-Wide Rally crimson war-halo under Sir Gerald!
+    if (h.heroId === 'gerald' && h.rallyActiveTimer > 0) {
+      const rp = 0.62 + Math.sin(timeSec * 6) * 0.22;
+      gg.lineStyle(2.6, 0xef4444, rp);
+      gg.strokeEllipse(h.x, h.y + 8, 52, 24);
+    }
 
     if (selected) {
       gg.lineStyle(3, 0xffe46b, 0.95);
@@ -755,28 +824,37 @@ export class SpriteManager {
     gg.fillEllipse(h.x, h.y + 9, 32, 13);
 
     // Subtle colored ground aura under the Hero matching chosen Lv.3 weapon specialization
-    if (h.weaponSpec === 'dual_swords') {
-      gg.lineStyle(2, 0xf43f5e, 0.55 + Math.sin(timeSec * 5) * 0.18);
-      gg.strokeEllipse(h.x, h.y + 8, 38, 17);
+    if (h.weaponSpec === 'greatsword') {
+      gg.lineStyle(2.2, 0xf59e0b, 0.58 + Math.sin(timeSec * 5) * 0.18);
+      gg.strokeEllipse(h.x, h.y + 8, 40, 18);
+      // Orbiting Sword Charge pips showing charge-up toward 5s Giant Sword Storm!
+      for (let c = 0; c < h.swordChargeStacks; c++) {
+        const ca = timeSec * 4.5 + (c * Math.PI * 2) / Math.max(1, h.swordChargeStacks);
+        const cx = h.x + Math.cos(ca) * 26;
+        const cy = h.y - 24 + Math.sin(ca) * 10;
+        this.unitHudGraphics.fillStyle(0xfef08a, 0.95);
+        this.unitHudGraphics.fillCircle(cx, cy, 3.2);
+        this.unitHudGraphics.lineStyle(1.4, 0xf97316, 0.9);
+        this.unitHudGraphics.strokeCircle(cx, cy, 4.4);
+      }
     } else if (h.weaponSpec === 'polearm') {
       gg.lineStyle(2, 0x38bdf8, 0.55 + Math.sin(timeSec * 4) * 0.18);
       gg.strokeEllipse(h.x, h.y + 8, 40, 18);
     } else if (h.weaponSpec === 'twin_bow' || h.weaponSpec === 'greatbow') {
       gg.lineStyle(2, h.weaponSpec === 'twin_bow' ? 0x34d399 : 0xf59e0b, 0.55 + Math.sin(timeSec * 4.5) * 0.18);
       gg.strokeEllipse(h.x, h.y + 8, 38, 17);
-    } else if (h.weaponSpec === 'storm_staff' || h.weaponSpec === 'frostfire') {
-      gg.lineStyle(2, h.weaponSpec === 'storm_staff' ? 0x60a5fa : 0xec4899, 0.55 + Math.sin(timeSec * 4.5) * 0.18);
-      gg.strokeEllipse(h.x, h.y + 8, 40, 18);
+    } else if (h.weaponSpec === 'dual_katana' || h.weaponSpec === 'claw') {
+      gg.lineStyle(2, h.weaponSpec === 'dual_katana' ? 0xf43f5e : 0x38bdf8, 0.58 + Math.sin(timeSec * 5.5) * 0.18);
+      gg.strokeEllipse(h.x, h.y + 8, 38, 17);
     }
 
     // Extra radiant ring burst during Hero active ability
     if (h.cleaveAnim > 0 && h.heroId === 'gerald') {
-      const prog = 1 - h.cleaveAnim / 0.35;
+      const prog = 1 - h.cleaveAnim / 0.42;
       const arcR = h.cleaveRadius * (0.45 + prog * 0.55);
-      this.unitHudGraphics.lineStyle(6 * (1 - prog), 0xffe570, (1 - prog) * 0.95);
+      const col = h.weaponSpec === 'greatsword' ? 0xff7b29 : 0xffe570;
+      this.unitHudGraphics.lineStyle(6 * (1 - prog), col, (1 - prog) * 0.95);
       this.unitHudGraphics.strokeCircle(h.x, h.y - 6, arcR);
-      this.unitHudGraphics.fillStyle(0xfff2a6, (1 - prog) * 0.25);
-      this.unitHudGraphics.fillCircle(h.x, h.y - 6, arcR * 0.85);
     }
 
     this.drawHealthBar(h.x, h.y - 56, 38, 5, h.hp / h.maxHp, 0x52f282);
@@ -818,46 +896,65 @@ export class SpriteManager {
     }
 
     const flyLift = e.flying ? (isDragon ? 44 : 32) + Math.sin(timeSec * (isDragon ? 4.2 : 6.5) + e.id) * 6 : 0;
-    const bob = !e.flying && moving ? Math.abs(Math.sin(e.walkPhase)) * (e.isBoss ? 4.2 : 3.2) : 0;
-    const wobble = !e.flying && moving ? Math.sin(e.walkPhase) * (e.isBoss ? 0.045 : 0.07) : 0;
-    const lunge = e.attackAnim > 0 ? Math.sin((e.attackAnim / 0.22) * Math.PI) * (e.isBoss ? 10 : 6) * e.facing : 0;
-    const attackTilt = e.attackAnim > 0 ? e.facing * 0.16 * (e.attackAnim / 0.22) : 0;
+    const isStunned = e.stunTimer > 0 && e.freezeTimer <= 0;
+    const bob = !e.flying && moving && !isStunned ? Math.abs(Math.sin(e.walkPhase)) * (e.isBoss ? 4.2 : 3.2) : 0;
+    const wobble = !e.flying && moving && !isStunned ? Math.sin(e.walkPhase) * (e.isBoss ? 0.045 : 0.07) : 0;
+    const lunge = e.attackAnim > 0 && !isStunned ? Math.sin((e.attackAnim / 0.22) * Math.PI) * (e.isBoss ? 10 : 6) * e.facing : 0;
+    const attackTilt = e.attackAnim > 0 && !isStunned ? e.facing * 0.16 * (e.attackAnim / 0.22) : 0;
+
+    // Distinct Stunned Animation: rapid electric tremor shake + stunned recoil hunch + tilted stagger!
+    const stunShakeX = isStunned ? Math.sin(timeSec * 58 + e.id * 3) * (e.isBoss ? 2.6 : 4.2) : 0;
+    const stunDropY = isStunned ? 2.5 + Math.abs(Math.cos(timeSec * 36 + e.id)) * 2.2 : 0;
+    const stunTilt = isStunned ? -e.facing * (0.22 + Math.sin(timeSec * 28 + e.id) * 0.09) : 0;
 
     const baseScale =
       e.type === 'goblin'
         ? 0.37
         : e.type === 'spider'
           ? 0.42
-          : e.type === 'bat'
-            ? 0.44
-            : e.type === 'gargoyle'
-              ? 0.51
-              : e.type === 'shaman'
-                ? 0.45
-                : e.type === 'necromancer'
-                  ? 0.5
-                  : e.type === 'orc'
-                    ? 0.46
-                    : e.type === 'berserker'
-                      ? 0.5
-                      : e.type === 'knight'
-                        ? 0.46
-                        : e.type === 'deathknight'
-                          ? 0.54
-                          : e.type === 'minotaur'
-                            ? 0.58
-                            : e.type === 'dragon'
-                              ? 0.68
-                              : e.type === 'elderdragon'
-                                ? 0.85
-                                : e.type === 'voiddragon'
-                                  ? 0.88
-                                  : 0.72;
+          : e.type === 'shadowarcher'
+            ? 0.43
+            : e.type === 'bat'
+              ? 0.44
+              : e.type === 'gargoyle'
+                ? 0.51
+                : e.type === 'shaman'
+                  ? 0.45
+                  : e.type === 'necromancer'
+                    ? 0.5
+                    : e.type === 'orc'
+                      ? 0.46
+                      : e.type === 'berserker'
+                        ? 0.5
+                        : e.type === 'knight'
+                          ? 0.46
+                          : e.type === 'cinderdrake'
+                            ? 0.54
+                            : e.type === 'spellbreaker'
+                              ? 0.53
+                              : e.type === 'deathknight'
+                                ? 0.54
+                                : e.type === 'minotaur'
+                                  ? 0.58
+                                  : e.type === 'juggernaut'
+                                    ? 0.62
+                                    : e.type === 'dragon'
+                                      ? 0.68
+                                      : e.type === 'elderdragon'
+                                        ? 0.85
+                                        : e.type === 'voiddragon'
+                                          ? 0.88
+                                          : 0.72;
 
-    spr.setPosition(e.x + lunge, e.y + 7 - bob - flyLift);
-    spr.setScale(baseScale);
+    spr.setPosition(e.x + lunge + stunShakeX, e.y + 7 - bob - flyLift + stunDropY);
+    if (isStunned) {
+      // Hunched/compressed stagger squash while stunned!
+      spr.setScale(baseScale * 1.07, baseScale * 0.89);
+    } else {
+      spr.setScale(baseScale);
+    }
     spr.setFlipX(e.facing < 0);
-    spr.setRotation(wobble + attackTilt);
+    spr.setRotation(wobble + attackTilt + stunTilt);
     // Flying units draw cleanly above ground towers & units
     spr.setDepth(e.flying ? 22 + e.y * 0.005 : 10 + e.y * 0.01);
 
@@ -867,7 +964,9 @@ export class SpriteManager {
     } else if (e.freezeTimer > 0) {
       spr.setTint(0xb8f4ff).setTintMode(Phaser.TintModes.MULTIPLY);
     } else if (e.stunTimer > 0) {
-      spr.setTint(0xfff0a3).setTintMode(Phaser.TintModes.MULTIPLY);
+      // Flickering electric gold/cyan shock tint during stun animation!
+      const shockFlash = Math.floor(timeSec * 16 + e.id) % 2 === 0;
+      spr.setTint(shockFlash ? 0xffe875 : 0x93e5ff).setTintMode(Phaser.TintModes.MULTIPLY);
     } else if (e.slowTimer > 0) {
       spr.setTint(0x88e8ff).setTintMode(Phaser.TintModes.MULTIPLY);
     } else if (enraged) {
@@ -1013,16 +1112,41 @@ export class SpriteManager {
     }
 
     if (e.stunTimer > 0) {
-      // Crackling electric stun halo & dizzy golden-cyan sparks!
-      const sy = e.y - e.radius * 2.1 - flyLift - 8;
+      // Dramatic Stunned Animation: double dizzy halo, orbiting 4-point stun stars & crackling electric arcs!
+      const sy = e.y - e.radius * 2.1 - flyLift - 10;
       const a = timeSec * 10 + e.id;
-      this.unitHudGraphics.lineStyle(2, 0xffe46b, 0.92);
-      this.unitHudGraphics.strokeEllipse(e.x, sy, e.radius * 1.5, 7);
+      const ug = this.unitHudGraphics;
+      // Ground stun shock ring
+      gg.lineStyle(1.8, 0xfef08a, 0.72);
+      gg.strokeEllipse(e.x, e.y + 7, e.radius * 2.35, e.radius * 1.05);
+      // Spinning dizzy rings overhead
+      ug.lineStyle(2.2, 0xffe46b, 0.92);
+      ug.strokeEllipse(e.x, sy, e.radius * 1.85, 8.5);
+      ug.lineStyle(1.3, 0x7dd3fc, 0.78);
+      ug.strokeEllipse(e.x, sy - 4, e.radius * 1.25, 5.5);
+      // 3 Orbiting 4-point dizzy stun stars
       for (let k = 0; k < 3; k++) {
         const ang = a + (k * Math.PI * 2) / 3;
-        this.unitHudGraphics.fillStyle(k % 2 === 0 ? 0xfff3a3 : 0x7dd3fc, 1);
-        this.unitHudGraphics.fillCircle(e.x + Math.cos(ang) * (e.radius * 0.75), sy + Math.sin(ang) * 3.5, 2.4);
+        const sx = e.x + Math.cos(ang) * (e.radius * 0.92);
+        const starY = sy + Math.sin(ang) * 4.2;
+        const stR = 4.5;
+        ug.lineStyle(2.0, k % 2 === 0 ? 0xffe46b : 0xffffff, 1);
+        ug.beginPath();
+        ug.moveTo(sx - stR, starY);
+        ug.lineTo(sx + stR, starY);
+        ug.moveTo(sx, starY - stR);
+        ug.lineTo(sx, starY + stR);
+        ug.strokePath();
       }
+      // Crackling stun zig-zag spark across torso
+      const zY = e.y - e.radius - flyLift;
+      const zOff = Math.sin(timeSec * 42 + e.id) * e.radius * 0.65;
+      ug.lineStyle(1.8, 0x7dd3fc, 0.85);
+      ug.beginPath();
+      ug.moveTo(e.x - e.radius * 0.7, zY + 4);
+      ug.lineTo(e.x + zOff * 0.4, zY - 4);
+      ug.lineTo(e.x + e.radius * 0.7, zY + 2);
+      ug.strokePath();
     }
 
     if (e.hp < e.maxHp || e.isBoss || e.type === 'dragon') {
@@ -1089,6 +1213,7 @@ export class SpriteManager {
     for (const c of this.caveSprites) c.destroy();
     this.caveSprites = [];
     this.heroSprite.destroy();
+    this.shadowPartnerSprite.destroy();
     this.castleSprite.destroy();
   }
 }

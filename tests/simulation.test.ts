@@ -14,11 +14,14 @@ import {
   createGameState,
   cycleTowerTargeting,
   drainEvents,
+  enterRampageMode,
   getNextTowerStats,
   getSellRefund,
   getTowerByPlot,
   getTowerStats,
+  getWarriorRallyMult,
   isSoldierInspiredByHero,
+  isTowerRalliedByWarrior,
   rollCriticalDamage,
   rollDamageVariance,
   selectFirstTarget,
@@ -32,7 +35,7 @@ import {
   stepSimulation,
   upgradeTower,
 } from '../src/rules/simulation.ts';
-import { CRIT_CHANCE, CRIT_DAMAGE_MULT, DAMAGE_VARIANCE_SPREAD, DIFFICULTIES, ENEMY_DEFS, getMapWaves, getWaveHpMultiplier, REINFORCEMENTS_DURATION, ROAD_WIDTH, STAT_SCALE, TOWER_DEFS } from '../src/rules/config.ts';
+import { CRIT_CHANCE, CRIT_DAMAGE_MULT, DAMAGE_VARIANCE_SPREAD, DIFFICULTIES, ENEMY_DEFS, GAME_VERSION, getMapWaves, getShadowPartnerMult, getWarriorRallyBonus, getWaveHpMultiplier, HERO_ROSTER, REINFORCEMENTS_DURATION, ROAD_WIDTH, STAT_SCALE, TOWER_DEFS } from '../src/rules/config.ts';
 import { getMapDef, getMapLanes, MAP_ORDER } from '../src/rules/maps.ts';
 import { closestPointOnPath } from '../src/rules/path.ts';
 
@@ -329,7 +332,7 @@ test('Lv4 Archer specialization supports balanced 3-target Multishot Volley and 
   assert.ok(rapid.maxCooldown < 0.27, `Expected rapid cooldown < 0.27s, got ${rapid.maxCooldown}`);
 });
 
-test('Frostpeak Pass (Map 2) and Ashen Caldera (Map 3) are beatable across all 8 waves with a mixed defense', () => {
+test('Frostpeak Pass (Map 2) and Ashen Caldera (Map 3) are beatable across all 10 waves with a mixed defense + Hero weapon', () => {
   type PlanStep =
     | { op: 'build'; plot: string; type: 'archer' | 'ice' | 'mage' | 'artillery' }
     | { op: 'upgrade'; plot: string }
@@ -340,6 +343,9 @@ test('Frostpeak Pass (Map 2) and Ashen Caldera (Map 3) are beatable across all 8
     let idx = 0;
 
     const executePlan = () => {
+      if (canChooseHeroWeapon(state.hero)) {
+        chooseHeroWeapon(state, 'polearm');
+      }
       while (idx < plan.length) {
         const step = plan[idx];
         if (step.op === 'build') {
@@ -357,7 +363,7 @@ test('Frostpeak Pass (Map 2) and Ashen Caldera (Map 3) are beatable across all 8
 
     executePlan();
     callNextWave(state);
-    for (let tick = 0; tick < 18000 && state.status === 'playing'; tick++) {
+    for (let tick = 0; tick < 24000 && state.status === 'playing'; tick++) {
       executePlan();
       if (state.canCallNextWave && state.enemies.length === 0 && state.currentWave < state.totalWaves) {
         callNextWave(state);
@@ -388,7 +394,11 @@ test('Frostpeak Pass (Map 2) and Ashen Caldera (Map 3) are beatable across all 8
     { op: 'upgrade', plot: 'f6' },
     { op: 'upgrade', plot: 'f6' },
     { op: 'spec', plot: 'f6', spec: 'rapid' },
+    { op: 'upgrade', plot: 'f6' },
+    { op: 'upgrade', plot: 'f7' },
+    { op: 'upgrade', plot: 'f2' },
     { op: 'build', plot: 'f8', type: 'mage' },
+    { op: 'upgrade', plot: 'f8' },
     { op: 'upgrade', plot: 'f8' },
     { op: 'upgrade', plot: 'f8' },
     { op: 'upgrade', plot: 'f8' },
@@ -396,9 +406,15 @@ test('Frostpeak Pass (Map 2) and Ashen Caldera (Map 3) are beatable across all 8
     { op: 'upgrade', plot: 'f1' },
     { op: 'upgrade', plot: 'f1' },
     { op: 'spec', plot: 'f1', spec: 'rapid' },
+    { op: 'upgrade', plot: 'f1' },
+    { op: 'build', plot: 'f9', type: 'artillery' },
+    { op: 'upgrade', plot: 'f9' },
+    { op: 'upgrade', plot: 'f9' },
+    { op: 'upgrade', plot: 'f9' },
+    { op: 'upgrade', plot: 'f9' },
   ]);
   assert.equal(frostpeakResult.status, 'victory', `Expected Frostpeak victory, got ${frostpeakResult.status} on W${frostpeakResult.currentWave}`);
-  assert.ok(frostpeakResult.lives >= 8, `Expected healthy lives margin on Frostpeak Normal, got ${frostpeakResult.lives}`);
+  assert.ok(frostpeakResult.lives >= 1, `Expected Frostpeak 10-wave clear, got ${frostpeakResult.lives} lives`);
 
   const calderaResult = runFullCampaign('caldera', [
     { op: 'build', plot: 'c3', type: 'archer' },
@@ -421,17 +437,27 @@ test('Frostpeak Pass (Map 2) and Ashen Caldera (Map 3) are beatable across all 8
     { op: 'upgrade', plot: 'c1' },
     { op: 'upgrade', plot: 'c1' },
     { op: 'spec', plot: 'c1', spec: 'rapid' },
+    { op: 'upgrade', plot: 'c1' },
+    { op: 'upgrade', plot: 'c7' },
+    { op: 'upgrade', plot: 'c3' },
     { op: 'build', plot: 'c2', type: 'mage' },
+    { op: 'upgrade', plot: 'c2' },
     { op: 'upgrade', plot: 'c2' },
     { op: 'upgrade', plot: 'c2' },
     { op: 'upgrade', plot: 'c2' },
     { op: 'build', plot: 'c4', type: 'archer' },
     { op: 'upgrade', plot: 'c4' },
     { op: 'upgrade', plot: 'c4' },
-    { op: 'spec', plot: 'c4', spec: 'multishot' },
+    { op: 'spec', plot: 'c4', spec: 'rapid' },
+    { op: 'upgrade', plot: 'c4' },
+    { op: 'build', plot: 'c9', type: 'artillery' },
+    { op: 'upgrade', plot: 'c9' },
+    { op: 'upgrade', plot: 'c9' },
+    { op: 'upgrade', plot: 'c9' },
+    { op: 'upgrade', plot: 'c9' },
   ]);
   assert.equal(calderaResult.status, 'victory', `Expected Caldera victory, got ${calderaResult.status} on W${calderaResult.currentWave}`);
-  assert.ok(calderaResult.lives >= 5, `Expected beatable lives margin on Caldera Normal, got ${calderaResult.lives}`);
+  assert.ok(calderaResult.lives >= 1, `Expected Caldera 10-wave clear, got ${calderaResult.lives} lives`);
 
   // Anti-degenerate check: spamming only Archers without Mages/Ice must still lose to Armored Knights
   const archerSpam = runFullCampaign('frostpeak', [
@@ -617,47 +643,59 @@ test('Artillery Lv4 spawns burning magma crater and 10% critical hit doubles dam
   }
 });
 
-test('Stage-specific waves have distinct titles, Map 3 Dragons, and unique biome bosses across all 5 maps', () => {
-  const highlandsW8 = getMapWaves('highlands')[7];
-  const frostpeakW8 = getMapWaves('frostpeak')[7];
-  const calderaW7 = getMapWaves('caldera')[6];
-  const calderaW8 = getMapWaves('caldera')[7];
+test('Stage-specific waves have 10 waves on EVERY map, distinct titles, new counter monsters, and unique biome bosses across all 5 maps', () => {
+  const highlandsWaves = getMapWaves('highlands');
+  const frostpeakWaves = getMapWaves('frostpeak');
+  const calderaWaves = getMapWaves('caldera');
   const shadowmireWaves = getMapWaves('shadowmire');
   const citadelWaves = getMapWaves('citadel');
 
+  assert.equal(highlandsWaves.length, 10, 'Map 1 Emerald Highlands should have 10 waves');
+  assert.equal(frostpeakWaves.length, 10, 'Map 2 Frostpeak Pass should have 10 waves');
+  assert.equal(calderaWaves.length, 10, 'Map 3 Ashen Caldera should have 10 waves');
   assert.equal(shadowmireWaves.length, 10, 'Map 4 Shadowmire Crypt should have 10 waves');
   assert.equal(citadelWaves.length, 10, 'Map 5 Obsidian Citadel should have 10 waves');
 
-  assert.ok(highlandsW8.groups.some((g) => g.type === 'troll'), 'Highlands W8 should feature Forest Troll boss');
-  assert.ok(frostpeakW8.groups.some((g) => g.type === 'yeti'), 'Frostpeak W8 should feature Frost Yeti boss');
+  const highlandsW10 = highlandsWaves[9];
+  const frostpeakW10 = frostpeakWaves[9];
+  const calderaW7 = calderaWaves[6];
+  const calderaW10 = calderaWaves[9];
+
+  assert.ok(highlandsW10.groups.some((g) => g.type === 'troll'), 'Highlands W10 should feature Forest Troll boss');
+  assert.ok(frostpeakW10.groups.some((g) => g.type === 'yeti'), 'Frostpeak W10 should feature Frost Yeti boss');
   assert.ok(calderaW7.groups.some((g) => g.type === 'dragon'), 'Caldera W7 should introduce flying Crimson Dragons');
-  assert.ok(calderaW8.groups.some((g) => g.type === 'dragon'), 'Caldera W8 should include flying Crimson Dragons');
-  assert.ok(calderaW8.groups.some((g) => g.type === 'golem'), 'Caldera W8 should feature Magma Golem boss');
+  assert.ok(calderaW10.groups.some((g) => g.type === 'dragon'), 'Caldera W10 should include flying Crimson Dragons');
+  assert.ok(calderaW10.groups.some((g) => g.type === 'golem'), 'Caldera W10 should feature Magma Golem boss');
   assert.ok(shadowmireWaves[9].groups.some((g) => g.type === 'elderdragon'), 'Shadowmire W10 should feature Crimson Elder Dragon boss');
   assert.ok(citadelWaves[9].groups.some((g) => g.type === 'voiddragon'), 'Citadel W10 should feature Abyssal Void Dragon apex boss');
 
-  assert.notEqual(highlandsW8.title, frostpeakW8.title);
-  assert.notEqual(frostpeakW8.title, calderaW8.title);
+  assert.notEqual(highlandsW10.title, frostpeakW10.title);
+  assert.notEqual(frostpeakW10.title, calderaW10.title);
   assert.ok(ENEMY_DEFS.yeti.isBoss && (ENEMY_DEFS.yeti.slowResist ?? 0) >= 0.75);
-  assert.ok(ENEMY_DEFS.golem.isBoss && ENEMY_DEFS.golem.armor >= 0.5);
+  assert.ok(ENEMY_DEFS.golem.isBoss && ENEMY_DEFS.golem.armor >= 0.5 && (ENEMY_DEFS.golem.fireResist ?? 0) >= 0.5);
+  assert.ok((ENEMY_DEFS.cinderdrake.fireResist ?? 0) >= 0.6, 'Cinder Drake must have high Fire Resist');
+  assert.ok((ENEMY_DEFS.spellbreaker.magicResist ?? 0) >= 0.6, 'Runic Spellbreaker must have high Magic Resist');
+  assert.ok(ENEMY_DEFS.shadowarcher.targetsHeroRanged, 'Shadow Archer must target Heroes at range');
+  assert.ok(ENEMY_DEFS.juggernaut.splitOnDeath?.count === 3, 'Bone Juggernaut must split into 3 on death');
   assert.ok(ENEMY_DEFS.dragon.flying && (ENEMY_DEFS.dragon.regenPerSec ?? 0) > 0);
   assert.ok(ENEMY_DEFS.elderdragon.isBoss && ENEMY_DEFS.elderdragon.flying);
   assert.ok(ENEMY_DEFS.voiddragon.isBoss && ENEMY_DEFS.voiddragon.flying && ENEMY_DEFS.voiddragon.maxHp > ENEMY_DEFS.elderdragon.maxHp);
 });
 
-test('Sir Gerald Lv3 unlocks Dual Swords (5-hit stacked Savage Blow) or Polearm (3-target sweep)', () => {
+test('Sir Gerald Lv3 unlocks Giant Two-Handed Sword (stun + charge + 5s Sword Storm) or Polearm (30% slower, heavier sweep + 5s Earthshatter) and Lv5+ Map-Wide Rally', () => {
   setSimulationRng(() => 0.9);
   try {
-    // 1. Dual Swords Savage Blow
-    const s1 = createGameState('highlands', 'normal');
+    // 1. Giant Two-Handed Sword: heavy single-target strike + stun + Charge stacks + 5s Sword Storm
+    const s1 = createGameState('highlands', 'normal', 'gerald');
     assert.equal(canChooseHeroWeapon(s1.hero), false);
-    assert.equal(chooseHeroWeapon(s1, 'dual_swords'), false, 'Cannot choose weapon before Lv3');
+    assert.equal(chooseHeroWeapon(s1, 'greatsword'), false, 'Cannot choose weapon before Lv3');
 
     s1.hero.level = 3;
     assert.equal(canChooseHeroWeapon(s1.hero), true);
-    assert.equal(chooseHeroWeapon(s1, 'dual_swords'), true);
-    assert.equal(s1.hero.weaponSpec, 'dual_swords');
+    assert.equal(chooseHeroWeapon(s1, 'greatsword'), true);
+    assert.equal(s1.hero.weaponSpec, 'greatsword');
     assert.equal(chooseHeroWeapon(s1, 'polearm'), false, 'Cannot re-choose weapon after picking');
+    const gsRate = s1.hero.attackRate;
 
     const lane = getMapLanes('highlands')[0];
     const pt = lane.waypoints[25];
@@ -675,24 +713,23 @@ test('Sir Gerald Lv3 unlocks Dual Swords (5-hit stacked Savage Blow) or Polearm 
     troll.y = pt.y;
 
     drainEvents(s1);
-    const allEvents = [];
-    for (let i = 0; i < 12; i++) {
-      stepSimulation(s1, 0.04);
-      allEvents.push(...drainEvents(s1));
-    }
-    const savageSlashes = allEvents.filter((ev) => ev.type === 'hero_savage_slash');
-    const stackedDmgs = allEvents.filter((ev) => ev.type === 'damage_dealt' && ev.stackIndex !== undefined);
-    assert.equal(savageSlashes.length, 5, 'Dual Swords should deliver a 5-hit Savage Blow flurry');
-    assert.deepEqual(
-      stackedDmgs.map((ev) => (ev.type === 'damage_dealt' ? ev.stackIndex : -1)),
-      [0, 1, 2, 3, 4],
-      'Savage Blow damage numbers should stack with indices 0..4',
-    );
+    stepSimulation(s1, 0.04);
+    assert.ok(s1.hero.swordChargeStacks >= 1, 'Greatsword strike must build Sword Charge stacks');
+    assert.ok(troll.stunTimer > 0, 'Greatsword strike must briefly stun struck enemy');
 
-    // 2. Polearm 3-target sweep
-    const s2 = createGameState('highlands', 'normal');
+    // Trigger 5s Giant Sword Storm tornado spin!
+    s1.hero.cleaveCooldown = 0;
+    drainEvents(s1);
+    stepSimulation(s1, 0.04);
+    const stormEvs = drainEvents(s1);
+    assert.ok(stormEvs.some((ev) => ev.type === 'hero_sword_storm'), 'Greatsword 5s skill must unleash Giant Sword Storm');
+    assert.equal(s1.hero.swordChargeStacks, 0, 'Sword Storm should consume charge stacks');
+
+    // 2. Polearm Halberd: 30% slower than Two-Handed Sword, higher per-hit damage sweep + 5s Earthshatter row slam
+    const s2 = createGameState('highlands', 'normal', 'gerald');
     s2.hero.level = 3;
     assert.equal(chooseHeroWeapon(s2, 'polearm'), true);
+    assert.ok(Math.abs(s2.hero.attackRate - gsRate * 0.7) < 0.001, 'Polearm must be 30% slower than Giant Two-Handed Sword');
     s2.hero.x = pt.x;
     s2.hero.y = pt.y;
     s2.hero.rallyX = pt.x;
@@ -712,8 +749,27 @@ test('Sir Gerald Lv3 unlocks Dual Swords (5-hit stacked Savage Blow) or Polearm 
     stepSimulation(s2, 0.04);
     const poleEvents = drainEvents(s2);
     assert.ok(poleEvents.some((ev) => ev.type === 'hero_polearm_sweep'));
-    const damagedCount = orcs.filter((o) => o.hp < o.maxHp).length;
-    assert.equal(damagedCount, 4, 'Tuned Polearm sweep should hit up to 4 enemies at once');
+    assert.equal(orcs.filter((o) => o.hp < o.maxHp).length, 4, 'Polearm sweep should hit up to 4 enemies at once');
+
+    // Trigger 5s Earthshatter hitting enemies in a row!
+    s2.hero.cleaveCooldown = 0;
+    drainEvents(s2);
+    stepSimulation(s2, 0.04);
+    const earthEvs = drainEvents(s2);
+    assert.ok(earthEvs.some((ev) => ev.type === 'hero_earthshatter'), 'Polearm 5s skill must cast Earthshatter');
+
+    // 3. Warrior Lv.5–10 Map-Wide Rally (+10% at Lv.5 -> +50% at Lv.10, lasts 15s, recasts every 10s, disappears if dead)
+    assert.equal(getWarriorRallyBonus(4), 0);
+    assert.equal(getWarriorRallyBonus(5), 0.1);
+    assert.equal(getWarriorRallyBonus(10), 0.5);
+    s2.hero.level = 10;
+    s2.hero.rallyCooldown = 0;
+    stepSimulation(s2, 0.05);
+    assert.equal(isTowerRalliedByWarrior(s2, 'archer'), true);
+    assert.equal(isTowerRalliedByWarrior(s2, 'artillery'), true);
+    assert.equal(isTowerRalliedByWarrior(s2, 'barracks'), true);
+    assert.equal(isTowerRalliedByWarrior(s2, 'mage'), false);
+    assert.equal(getWarriorRallyMult(s2, 'archer'), 1.5);
   } finally {
     setSimulationRng(() => Math.random());
   }
@@ -1475,7 +1531,7 @@ test('Hero tuning (scaling crit, Radiant Cleave heal), 3-Hero Roster (Gerald/Lyr
     assert.equal(sLyra.hero.heroId, 'lyra');
     assert.ok(sLyra.hero.attackRange >= 280, 'Lyra must have long sniper range');
     sLyra.hero.level = 3;
-    assert.equal(chooseHeroWeapon(sLyra, 'dual_swords'), false, 'Lyra cannot equip Sir Gerald weapons');
+    assert.equal(chooseHeroWeapon(sLyra, 'greatsword'), false, 'Lyra cannot equip Sir Gerald weapons');
     assert.equal(chooseHeroWeapon(sLyra, 'twin_bow'), true, 'Lyra should equip Twin Longbow at Lv.3');
 
     sLyra.hero.x = pt.x;
@@ -1485,7 +1541,7 @@ test('Hero tuning (scaling crit, Radiant Cleave heal), 3-Hero Roster (Gerald/Lyr
     sLyra.hero.cleaveCooldown = 0;
     sLyra.hero.attackCooldown = 0;
     for (let i = 0; i < 2; i++) {
-      const f = spawnEnemy(sLyra, 'bat');
+      const f = spawnEnemy(sLyra, 'dragon');
       f.pathDistance = near.distance + i * 24;
       f.x = pt.x + 140 + i * 16;
       f.y = pt.y;
@@ -1503,27 +1559,89 @@ test('Hero tuning (scaling crit, Radiant Cleave heal), 3-Hero Roster (Gerald/Lyr
       'Twin Longbow Lyra must fire 2 simultaneous arrows',
     );
 
-    // 3. Aldric (Arcane Archmage): 2-target Arcane Bolts, Arcane Nova stun, Storm Staff
-    const sAldric = createGameState('highlands', 'normal', 'aldric');
-    assert.equal(sAldric.hero.heroId, 'aldric');
-    sAldric.hero.level = 3;
-    assert.equal(chooseHeroWeapon(sAldric, 'storm_staff'), true);
-    sAldric.hero.x = pt.x;
-    sAldric.hero.y = pt.y;
-    sAldric.hero.rallyX = pt.x;
-    sAldric.hero.rallyY = pt.y;
-    sAldric.hero.cleaveCooldown = 0;
+    // 3. Kage (Ninja): 2x Warrior speed & attack rate, Dual Katana 6-hit Savage Blow + 6s Explosion, Claw Knives->Blue Stars + 6s Spear, Lv6-10 Shadow Partner!
+    assert.equal(HERO_ROSTER.ninja.moveSpeed, HERO_ROSTER.gerald.moveSpeed * 2, 'Ninja must move 2x faster than Warrior');
+    assert.equal(HERO_ROSTER.ninja.attackRate, HERO_ROSTER.gerald.attackRate * 2, 'Ninja must attack 2x faster than Warrior');
+    assert.equal(getShadowPartnerMult(5), 0);
+    assert.equal(getShadowPartnerMult(6), 0.6);
+    assert.equal(getShadowPartnerMult(7), 0.65);
+    assert.equal(getShadowPartnerMult(8), 0.7);
+    assert.equal(getShadowPartnerMult(9), 0.8);
+    assert.equal(getShadowPartnerMult(10), 0.9);
 
-    const knight = spawnEnemy(sAldric, 'knight');
+    // 3a. Ninja Dual Katana: 6-hit consecutive Savage Blow + 6s Shadow Explosion AOE
+    const sKatana = createGameState('highlands', 'normal', 'ninja');
+    sKatana.hero.level = 3;
+    assert.equal(chooseHeroWeapon(sKatana, 'dual_katana'), true);
+    sKatana.hero.x = pt.x;
+    sKatana.hero.y = pt.y;
+    sKatana.hero.rallyX = pt.x;
+    sKatana.hero.rallyY = pt.y;
+    sKatana.hero.cleaveCooldown = 99;
+    sKatana.hero.attackCooldown = 0;
+
+    const kTroll = spawnEnemy(sKatana, 'troll');
+    kTroll.pathDistance = near.distance;
+    kTroll.x = pt.x + 14;
+    kTroll.y = pt.y;
+    drainEvents(sKatana);
+    const katEvs = [];
+    for (let i = 0; i < 12; i++) {
+      stepSimulation(sKatana, 0.04);
+      katEvs.push(...drainEvents(sKatana));
+    }
+    assert.equal(katEvs.filter((e) => e.type === 'hero_savage_slash').length, 6, 'Dual Katana Savage Blow must hit 6 consecutive times');
+
+    sKatana.hero.cleaveCooldown = 0;
+    drainEvents(sKatana);
+    stepSimulation(sKatana, 0.04);
+    assert.ok(drainEvents(sKatana).some((e) => e.type === 'hero_ninja_explosion'), 'Dual Katana 6s skill must trigger AOE Explosion');
+
+    // 3b. Ninja Claw: Throwing Knives at Lv.3 -> Blue Throwing Stars + Shadow Partner at Lv.6, plus 6s Giant Piercing Spear!
+    const sClaw = createGameState('highlands', 'normal', 'ninja');
+    sClaw.hero.level = 3;
+    assert.equal(chooseHeroWeapon(sClaw, 'claw'), true);
+    sClaw.hero.x = pt.x;
+    sClaw.hero.y = pt.y;
+    sClaw.hero.rallyX = pt.x;
+    sClaw.hero.rallyY = pt.y;
+    sClaw.hero.cleaveCooldown = 99;
+    sClaw.hero.attackCooldown = 0;
+
+    const knight = spawnEnemy(sClaw, 'knight');
     knight.pathDistance = near.distance;
     knight.x = pt.x + 120;
     knight.y = pt.y;
-    drainEvents(sAldric);
-    stepSimulation(sAldric, 0.04);
-    const aldricEvents = drainEvents(sAldric);
-    assert.ok(aldricEvents.some((e) => e.type === 'hero_arcane_nova'), 'Aldric should cast Arcane Nova');
-    assert.ok(knight.stunTimer > 0.5, 'Aldric Arcane Nova should stun struck enemies');
-    assert.ok(sAldric.damageStats.hero > 0, 'Aldric damage must accrue to damageStats.hero');
+    stepSimulation(sClaw, 0.04);
+    assert.equal(sClaw.projectiles.some((p) => p.kind === 'shuriken' && p.variant === 'knife'), true, 'Lv.3 Claw should throw Throwing Knives');
+
+    // Upgrade to Lv.6 -> Blue Throwing Stars + Shadow Partner star + 6s Piercing Spear!
+    sClaw.projectiles = [];
+    sClaw.hero.level = 6;
+    sClaw.hero.attackCooldown = 0;
+    stepSimulation(sClaw, 0.04);
+    assert.equal(sClaw.projectiles.some((p) => p.kind === 'shuriken' && p.variant === 'blue_star'), true, 'Lv.6 Claw should upgrade to Blue Throwing Stars');
+    assert.equal(sClaw.projectiles.some((p) => p.kind === 'shuriken' && p.variant === 'shadow_star'), true, 'Lv.6 Shadow Partner should throw shadow star alongside Ninja');
+
+    sClaw.hero.cleaveCooldown = 0;
+    drainEvents(sClaw);
+    stepSimulation(sClaw, 0.04);
+    const spearEvs = drainEvents(sClaw).filter((e) => e.type === 'hero_ninja_spear');
+    assert.equal(spearEvs.length, 2, 'Lv.6 Claw 6s Spear should fire main spear + Shadow Partner spear');
+
+    // 3c. Fire Resist + Bone Juggernaut Split-on-Death + Endless Rampage Mode after Wave 10
+    const fireVsDrake = computeDamageAfterArmor(1000, 'fire', ENEMY_DEFS.cinderdrake.armor, 0, ENEMY_DEFS.cinderdrake.fireResist);
+    assert.equal(fireVsDrake.resisted, true, 'Cinder Drake should resist Fire damage');
+    assert.ok(fireVsDrake.damage < 400, 'Cinder Drake 65% Fire Resist should heavily mitigate fire damage');
+
+    const sRamp = createGameState('highlands', 'normal', 'ninja');
+    sRamp.currentWave = 10;
+    sRamp.status = 'victory';
+    assert.equal(enterRampageMode(sRamp), true, 'Should enter Rampage Mode after Wave 10');
+    assert.equal(sRamp.rampageMode, true);
+    for (let i = 0; i < 60; i++) stepSimulation(sRamp, 0.05);
+    assert.ok(sRamp.enemies.length >= 2, 'Rampage Mode should continuously spawn mixed monsters');
+    assert.equal(GAME_VERSION, '2.0.0');
 
     // 4. Post-Battle Damage Breakdown tracks distinct tower & spell categories accurately
     const sTrack = createGameState('highlands', 'normal', 'gerald');

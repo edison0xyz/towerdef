@@ -169,6 +169,17 @@ interface WindblastWave {
   maxLife: number;
 }
 
+interface LineBeam {
+  fromX: number;
+  fromY: number;
+  angle: number;
+  length: number;
+  width: number;
+  kind: 'earthshatter' | 'spear' | 'shadow_spear';
+  life: number;
+  maxLife: number;
+}
+
 interface FloatingLabel {
   text: Phaser.GameObjects.Text;
   vy: number;
@@ -212,6 +223,7 @@ export class EffectsManager {
   private dragonBreaths: DragonBreathBeam[] = [];
   private enemyBolts: EnemyBoltStreak[] = [];
   private windblasts: WindblastWave[] = [];
+  private lineBeams: LineBeam[] = [];
   private blastSprites: BlastSpriteEffect[] = [];
   private scorches: ScorchMark[] = [];
   private bloodPools: BloodPool[] = [];
@@ -558,19 +570,188 @@ export class EffectsManager {
     if (isMax) this.addTrauma(0.1);
   }
 
-  spawnSavageSlash(x: number, y: number, hitIndex: number): void {
+  spawnSavageSlash(x: number, y: number, hitIndex: number, isShadow = false): void {
     const baseAngle = hitIndex % 2 === 0 ? -0.68 : 0.68;
     const jitter = (Math.random() - 0.5) * 0.28;
+    const col = isShadow
+      ? hitIndex % 2 === 0
+        ? 0xc084fc
+        : 0x7c3aed
+      : hitIndex % 2 === 0
+        ? 0xffe066
+        : 0xff6b9e;
     this.slashStreaks.push({
       x: x + (Math.random() - 0.5) * 10,
       y: y + (Math.random() - 0.5) * 10,
       angle: baseAngle + jitter,
-      length: 34 + (hitIndex % 2) * 8,
-      color: hitIndex % 2 === 0 ? 0xffe066 : 0xff6b9e,
+      length: (isShadow ? 30 : 36) + (hitIndex % 2) * 8,
+      color: col,
       life: 0.16,
       maxLife: 0.16,
     });
-    this.spawnSparks(x, y, hitIndex % 2 === 0 ? 0xffe478 : 0xff5ec4, 4);
+    this.spawnSparks(x, y, col, isShadow ? 3 : 4);
+  }
+
+  spawnSwordStorm(x: number, y: number, radius: number, charges: number): void {
+    // Dramatic spinning golden-crimson blade tornado (feels super powerful and awaited!)
+    const rings = 3 + Math.min(2, Math.floor(charges / 2));
+    for (let i = 0; i < rings; i++) {
+      this.shockwaves.push({
+        x,
+        y: y - i * 8,
+        radius: 14 + i * 8,
+        maxRadius: radius * (0.75 + i * 0.12),
+        life: 0.44 + i * 0.06,
+        maxLife: 0.44 + i * 0.06,
+        color: i % 2 === 0 ? 0xff9f1c : 0xffe46b,
+        lineWidth: 6.5 - i * 0.8,
+      });
+    }
+    // Swirling diagonal blade cyclone streaks around Sir Gerald!
+    for (let s = 0; s < 10; s++) {
+      const a = (Math.PI * 2 * s) / 10;
+      this.slashStreaks.push({
+        x: x + Math.cos(a) * (radius * 0.45),
+        y: y - 14 + Math.sin(a) * (radius * 0.3),
+        angle: a + Math.PI * 0.5,
+        length: 44 + charges * 4,
+        color: s % 2 === 0 ? 0xffe46b : 0xff5a1f,
+        life: 0.34,
+        maxLife: 0.34,
+      });
+    }
+    // Spiraling upward tornado sparks
+    for (let i = 0; i < 34; i++) {
+      const a = (Math.PI * 2 * i) / 34;
+      const spd = 120 + Math.random() * 140;
+      this.particles.push({
+        x: x + Math.cos(a) * 18,
+        y: y - 8 + Math.sin(a) * 10,
+        vx: Math.cos(a + 0.8) * spd,
+        vy: Math.sin(a + 0.8) * spd * 0.55 - 80 - Math.random() * 70,
+        life: 0.38 + Math.random() * 0.25,
+        maxLife: 0.63,
+        size: 3.2 + Math.random() * 3.0,
+        color: i % 3 === 0 ? 0xffffff : i % 3 === 1 ? 0xffe46b : 0xff6b24,
+        gravity: 90,
+      });
+    }
+    const label = charges >= 4 ? `MAX SWORD STORM! (${charges}⚡)` : 'SWORD STORM!';
+    this.spawnFloatingText(x, y - 54, label, '#ffe46b', 18, 36);
+    this.addTrauma(0.24 + charges * 0.03);
+  }
+
+  spawnEarthshatter(x: number, y: number, angle: number, length: number, width: number): void {
+    // Heavy Polearm Earthshatter seismic fissure ripping across the row!
+    this.lineBeams.push({
+      fromX: x,
+      fromY: y,
+      angle,
+      length,
+      width,
+      kind: 'earthshatter',
+      life: 0.56,
+      maxLife: 0.56,
+    });
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    for (let step = 1; step <= 5; step++) {
+      const d = (length * step) / 5;
+      const px = x + cos * d;
+      const py = y + sin * d;
+      this.shockwaves.push({
+        x: px,
+        y: py,
+        radius: 6,
+        maxRadius: 34 + step * 4,
+        life: 0.34 + step * 0.04,
+        maxLife: 0.34 + step * 0.04,
+        color: step % 2 === 0 ? 0xffae34 : 0xd97706,
+        lineWidth: 4.5,
+      });
+      this.spawnSparks(px, py, step % 2 === 0 ? 0xf59e0b : 0xa8a29e, 7);
+    }
+    this.spawnFloatingText(x, y - 52, 'EARTHSHATTER!', '#ffba42', 18, 36);
+    this.addTrauma(0.28);
+  }
+
+  spawnWarriorRally(x: number, y: number, bonusPct: number): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 14,
+      maxRadius: 170,
+      life: 0.6,
+      maxLife: 0.6,
+      color: 0xef4444,
+      lineWidth: 6,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 10,
+      maxRadius: 120,
+      life: 0.45,
+      maxLife: 0.45,
+      color: 0xffd24c,
+      lineWidth: 3.5,
+    });
+    this.spawnSparks(x, y - 14, 0xf87171, 20);
+    this.spawnFloatingText(x, y - 62, `WARLORD RALLY +${bonusPct}% DMG!`, '#fca5a5', 17, 34);
+    this.addTrauma(0.14);
+  }
+
+  spawnNinjaSpear(fromX: number, fromY: number, angle: number, length: number, isShadow = false): void {
+    this.lineBeams.push({
+      fromX,
+      fromY,
+      angle,
+      length,
+      width: isShadow ? 26 : 36,
+      kind: isShadow ? 'shadow_spear' : 'spear',
+      life: 0.4,
+      maxLife: 0.4,
+    });
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const col = isShadow ? 0xa855f7 : 0x38bdf8;
+    for (let step = 1; step <= 4; step++) {
+      const px = fromX + cos * ((length * step) / 4);
+      const py = fromY + sin * ((length * step) / 4);
+      this.spawnSparks(px, py, col, isShadow ? 4 : 7);
+    }
+    if (!isShadow) {
+      this.spawnFloatingText(fromX, fromY - 40, 'PIERCING SPEAR!', '#7dd3fc', 16, 30);
+      this.addTrauma(0.14);
+    }
+  }
+
+  spawnNinjaExplosion(x: number, y: number, radius: number, isShadow = false): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 12,
+      maxRadius: radius,
+      life: 0.44,
+      maxLife: 0.44,
+      color: isShadow ? 0xa855f7 : 0xf43f5e,
+      lineWidth: isShadow ? 5 : 7,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 8,
+      maxRadius: radius * 0.72,
+      life: 0.34,
+      maxLife: 0.34,
+      color: isShadow ? 0xe9d5ff : 0xffe46b,
+      lineWidth: 4,
+    });
+    this.spawnSparks(x, y, isShadow ? 0xc084fc : 0xff6b24, isShadow ? 14 : 26);
+    if (!isShadow) {
+      this.spawnFloatingText(x, y - 50, 'SHADOW EXPLOSION!', '#fda4af', 17, 32);
+      this.addTrauma(0.22);
+    }
   }
 
   spawnPolearmSweep(x: number, y: number, facing: number, radius: number): void {
@@ -671,9 +852,19 @@ export class EffectsManager {
   }
 
   spawnStunEffect(x: number, y: number): void {
-    this.spawnFloatingText(x, y - 30, 'STUN!', '#7dd3fc', 14, 30);
-    this.spawnSparks(x, y - 10, 0xffe46b, 8);
-    this.spawnSparks(x, y - 10, 0x7dd3fc, 6);
+    this.spawnFloatingText(x, y - 34, '⚡ STUN!', '#ffe46b', 14, 30);
+    this.shockwaves.push({
+      x,
+      y: y - 10,
+      radius: 5,
+      maxRadius: 28,
+      life: 0.24,
+      maxLife: 0.24,
+      color: 0xffe46b,
+      lineWidth: 3.2,
+    });
+    this.spawnSparks(x, y - 10, 0xffe46b, 10);
+    this.spawnSparks(x, y - 10, 0x7dd3fc, 8);
   }
 
   spawnFreezeEffect(x: number, y: number): void {
@@ -1906,6 +2097,72 @@ export class EffectsManager {
       this.fxGraphics.fillCircle(pf.x, pf.y, r);
     }
 
+    for (let i = this.lineBeams.length - 1; i >= 0; i--) {
+      const lb = this.lineBeams[i];
+      lb.life -= realDt;
+      if (lb.life <= 0) {
+        this.lineBeams.splice(i, 1);
+        continue;
+      }
+      const alpha = Math.min(1, lb.life / lb.maxLife);
+      const prog = 1 - alpha;
+      const cos = Math.cos(lb.angle);
+      const sin = Math.sin(lb.angle);
+      const perpX = -sin;
+      const perpY = cos;
+      const curLen = lb.length * Math.min(1, 0.35 + prog * 1.8);
+      const endX = lb.fromX + cos * curLen;
+      const endY = lb.fromY + sin * curLen;
+
+      if (lb.kind === 'earthshatter') {
+        // Jagged seismic ground fissure + molten shockwave trench!
+        this.fxGraphics.lineStyle(lb.width * 0.55 * alpha, 0x78350f, alpha * 0.45);
+        this.fxGraphics.beginPath();
+        this.fxGraphics.moveTo(lb.fromX, lb.fromY);
+        this.fxGraphics.lineTo(endX, endY);
+        this.fxGraphics.strokePath();
+
+        this.fxGraphics.lineStyle(10 * alpha, 0xf59e0b, alpha * 0.85);
+        this.fxGraphics.beginPath();
+        this.fxGraphics.moveTo(lb.fromX, lb.fromY);
+        for (let s = 1; s <= 7; s++) {
+          const t = s / 7;
+          const jag = s === 7 ? 0 : (s % 2 === 0 ? 1 : -1) * 11;
+          this.fxGraphics.lineTo(lb.fromX + cos * curLen * t + perpX * jag, lb.fromY + sin * curLen * t + perpY * jag);
+        }
+        this.fxGraphics.strokePath();
+
+        this.fxGraphics.lineStyle(4 * alpha, 0xfef08a, alpha);
+        this.fxGraphics.beginPath();
+        this.fxGraphics.moveTo(lb.fromX, lb.fromY);
+        this.fxGraphics.lineTo(endX, endY);
+        this.fxGraphics.strokePath();
+      } else {
+        // Giant Piercing Spear / Shadow Spear flying in a blazing straight line!
+        const outerCol = lb.kind === 'shadow_spear' ? 0x9333ea : 0x0284c7;
+        const innerCol = lb.kind === 'shadow_spear' ? 0xe9d5ff : 0x7dd3fc;
+        this.fxGraphics.lineStyle(18 * alpha, outerCol, alpha * 0.42);
+        this.fxGraphics.beginPath();
+        this.fxGraphics.moveTo(lb.fromX, lb.fromY);
+        this.fxGraphics.lineTo(endX, endY);
+        this.fxGraphics.strokePath();
+
+        this.fxGraphics.lineStyle(7 * alpha, innerCol, alpha * 0.92);
+        this.fxGraphics.beginPath();
+        this.fxGraphics.moveTo(lb.fromX, lb.fromY);
+        this.fxGraphics.lineTo(endX, endY);
+        this.fxGraphics.strokePath();
+
+        // Giant glowing spearhead at leading tip!
+        const tipX = endX + cos * 26;
+        const tipY = endY + sin * 26;
+        const bL = { x: endX - cos * 16 + perpX * 14, y: endY - sin * 16 + perpY * 14 };
+        const bR = { x: endX - cos * 16 - perpX * 14, y: endY - sin * 16 - perpY * 14 };
+        this.fxGraphics.fillStyle(0xffffff, alpha);
+        this.fxGraphics.fillTriangle(tipX, tipY, bL.x, bL.y, bR.x, bR.y);
+      }
+    }
+
     for (let i = this.shockwaves.length - 1; i >= 0; i--) {
       const sw = this.shockwaves[i];
       sw.life -= realDt;
@@ -2003,6 +2260,7 @@ export class EffectsManager {
     this.dragonBreaths = [];
     this.enemyBolts = [];
     this.windblasts = [];
+    this.lineBeams = [];
     this.scorches = [];
   }
 }
