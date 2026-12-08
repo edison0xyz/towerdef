@@ -1019,6 +1019,23 @@ export class BattleScene extends Phaser.Scene {
         this.effects.spawnPolearmSweep(ev.x, ev.y, ev.facing, ev.radius);
         soundEngine.playPolearmSweep();
         break;
+      case 'hero_attack_fx':
+        this.effects.spawnHeroAttackFx(
+          ev.heroId,
+          ev.weaponSpec,
+          ev.kind,
+          ev.x,
+          ev.y,
+          ev.angle,
+          ev.facing,
+          ev.swingIndex,
+          Boolean(ev.isShadow),
+          Boolean(ev.isBlueStar),
+        );
+        break;
+      case 'shuriken_impact':
+        this.effects.spawnShurikenImpact(ev.x, ev.y, ev.angle, ev.variant);
+        break;
       case 'hero_weapon_chosen': {
         const wDef = HERO_WEAPON_DEFS[ev.weapon];
         this.effects.spawnTowerUpgrade(ev.x, ev.y, 4, `${wDef.name}!`, wDef.accentColor);

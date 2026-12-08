@@ -6,6 +6,9 @@ import type {
   ElementalComboType,
   EnemyType,
   GameState,
+  HeroAttackKind,
+  HeroId,
+  HeroWeaponSpec,
   Vec2,
 } from '../rules/types.ts';
 import { getCameraBaseScroll, RENDER_DPR, uiTextStyle } from '../ui/typography.ts';
@@ -192,6 +195,20 @@ interface EnemyBoltStreak {
   maxLife: number;
 }
 
+interface HeroWeaponArc {
+  x: number;
+  y: number;
+  radius: number;
+  centerAngle: number;
+  span: number;
+  dir: 1 | -1;
+  thickness: number;
+  color: number;
+  coreColor: number;
+  life: number;
+  maxLife: number;
+}
+
 interface WindblastWave {
   fromX: number;
   fromY: number;
@@ -299,10 +316,10 @@ const MAX_POOLED_LABELS = 48;
 const MAX_POOLED_DAMAGE_BADGES = 96;
 const MAX_HERO_DAMAGE_STACK_LAYERS = 8;
 const MAX_OTHER_DAMAGE_STACK_LAYERS = 3;
-const HERO_STACK_ROW_STEP_Y = 19;
-const OTHER_STACK_ROW_STEP_Y = 13;
-const MINIMAL_HERO_ROW_STEP_Y = 12;
-const MINIMAL_OTHER_ROW_STEP_Y = 9;
+const HERO_STACK_ROW_STEP_Y = 22;
+const OTHER_STACK_ROW_STEP_Y = 17;
+const MINIMAL_HERO_ROW_STEP_Y = 14;
+const MINIMAL_OTHER_ROW_STEP_Y = 11;
 const DAMAGE_STACK_WINDOW_SEC = 0.85;
 const DAMAGE_STACK_RISE_SPEED = 16;
 const MAX_CORPSES = 48;
@@ -322,6 +339,7 @@ export class EffectsManager {
   private upgradeBeams: UpgradeBeam[] = [];
   private slashStreaks: SlashStreak[] = [];
   private polearmArcs: PolearmArc[] = [];
+  private heroWeaponArcs: HeroWeaponArc[] = [];
   private frostNovas: FrostNovaWave[] = [];
   private lightningBolts: LightningBolt[] = [];
   private dragonBreaths: DragonBreathBeam[] = [];
@@ -1095,6 +1113,224 @@ export class EffectsManager {
 
     this.spawnFloatingText(x, y - 54, title, isMax ? '#ffe46b' : '#fff3b0', isMax ? 18 : 16, 30);
     if (isMax) this.addTrauma(0.1);
+  }
+
+  spawnHeroAttackFx(
+    heroId: HeroId,
+    weaponSpec: HeroWeaponSpec | undefined,
+    kind: HeroAttackKind,
+    x: number,
+    y: number,
+    angle: number,
+    facing: number,
+    swingIndex: number,
+    isShadow = false,
+    isBlueStar = false,
+  ): void {
+    const dir: 1 | -1 = swingIndex % 2 === 0 ? 1 : -1;
+
+    if (kind === 'throw') {
+      // Ninja Throwing Star (or Gerald Javelin) crisp wrist-whip release arc + glint + speed streaks!
+      const isNinja = heroId === 'ninja';
+      const primaryCol = isShadow
+        ? 0xa855f7
+        : isNinja
+          ? isBlueStar
+            ? 0x38bdf8
+            : 0xbae6fd
+          : 0xffd24c;
+      const coreCol = isShadow ? 0xf5d0fe : 0xffffff;
+      this.heroWeaponArcs.push({
+        x,
+        y,
+        radius: isNinja ? (isBlueStar ? 24 : 21) : 22,
+        centerAngle: angle,
+        span: isNinja ? 1.85 : 1.35,
+        dir: (dir * (facing >= 0 ? 1 : -1)) as 1 | -1,
+        thickness: isNinja ? 5.2 : 4.6,
+        color: primaryCol,
+        coreColor: coreCol,
+        life: 0.16,
+        maxLife: 0.16,
+      });
+      this.spawnAdditiveGlow(x, y, primaryCol, isBlueStar ? 0.56 : 0.44, 0.12, 0.13, 0.85, VFX_TEX.PLASMA_FLARE);
+
+      // Forward wind-zip lines shooting off the throwing hand along the launch vector
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const perpX = -sin;
+      const perpY = cos;
+      for (let i = -1; i <= 1; i++) {
+        const off = i * 5.5;
+        this.slashStreaks.push({
+          x: x + cos * 12 + perpX * off,
+          y: y + sin * 12 + perpY * off,
+          angle,
+          length: i === 0 ? 28 : 18,
+          color: primaryCol,
+          life: 0.11,
+          maxLife: 0.11,
+        });
+      }
+      return;
+    }
+
+    if (kind === 'bow' || kind === 'rain') {
+      // Lyra Bow / Twin Bow / Greatbow release wind-ring & slipstream chevrons!
+      const isGreat = weaponSpec === 'greatbow';
+      const isTwin = weaponSpec === 'twin_bow';
+      const col = isGreat ? 0xfbbf24 : 0x34d399;
+      const core = isGreat ? 0xfef08a : 0xd1fae5;
+      const effAngle = kind === 'rain' ? -Math.PI * 0.5 + facing * 0.25 : angle;
+      this.heroWeaponArcs.push({
+        x,
+        y,
+        radius: isGreat ? 24 : 18,
+        centerAngle: effAngle,
+        span: isTwin ? 1.5 : 1.15,
+        dir,
+        thickness: isGreat ? 5.4 : 3.8,
+        color: col,
+        coreColor: core,
+        life: 0.16,
+        maxLife: 0.16,
+      });
+      this.spawnAdditiveGlow(x, y, col, isGreat ? 0.58 : 0.42, 0.14, 0.13, 0.78, VFX_TEX.PLASMA_FLARE);
+      const cos = Math.cos(effAngle);
+      const sin = Math.sin(effAngle);
+      this.slashStreaks.push({
+        x: x + cos * 14,
+        y: y + sin * 14,
+        angle: effAngle,
+        length: isGreat ? 36 : 24,
+        color: core,
+        life: 0.12,
+        maxLife: 0.12,
+      });
+      if (kind === 'rain') {
+        for (let k = -1; k <= 1; k++) {
+          const sa = -Math.PI * 0.5 + facing * 0.22 + k * 0.18;
+          this.slashStreaks.push({
+            x: x + Math.cos(sa) * 24,
+            y: y + Math.sin(sa) * 24,
+            angle: sa,
+            length: 34,
+            color: 0x6ee7b7,
+            life: 0.2,
+            maxLife: 0.2,
+          });
+        }
+      }
+      return;
+    }
+
+    // Melee Hero Weapon Swings (Ninja Base Daggers / Dual Katana, Gerald Sword / Greatsword / Polearm)
+    if (heroId === 'ninja') {
+      const isKatana = weaponSpec === 'dual_katana';
+      const col = isShadow ? 0xa855f7 : isKatana ? (swingIndex % 2 === 0 ? 0x38bdf8 : 0xf43f5e) : 0x7dd3fc;
+      const core = isShadow ? 0xf5d0fe : 0xf0f9ff;
+      this.heroWeaponArcs.push({
+        x,
+        y,
+        radius: isKatana ? 34 : 26,
+        centerAngle: angle,
+        span: isKatana ? 2.25 : 1.9,
+        dir: (dir * (facing >= 0 ? 1 : -1)) as 1 | -1,
+        thickness: isKatana ? 7.2 : 5.4,
+        color: col,
+        coreColor: core,
+        life: 0.17,
+        maxLife: 0.17,
+      });
+      if (isKatana) {
+        // Second intersecting twin-blade arc slightly offset for unmistakable dual-katana flurry!
+        this.heroWeaponArcs.push({
+          x: x + Math.cos(angle) * 5,
+          y: y + Math.sin(angle) * 4,
+          radius: 27,
+          centerAngle: angle + dir * 0.22,
+          span: 1.75,
+          dir: (-dir * (facing >= 0 ? 1 : -1)) as 1 | -1,
+          thickness: 4.5,
+          color: 0xe0f2fe,
+          coreColor: 0xffffff,
+          life: 0.14,
+          maxLife: 0.14,
+        });
+      }
+      return;
+    }
+
+    // Sir Gerald (Warrior): Heavy Greatsword Cleave / Polearm Sweep / Paladin Sword Slash
+    if (weaponSpec === 'greatsword') {
+      this.heroWeaponArcs.push({
+        x,
+        y,
+        radius: 44,
+        centerAngle: angle,
+        span: 2.45,
+        dir: (dir * (facing >= 0 ? 1 : -1)) as 1 | -1,
+        thickness: 11.5,
+        color: 0xf59e0b,
+        coreColor: 0xfff7cc,
+        life: 0.24,
+        maxLife: 0.24,
+      });
+      this.spawnAdditiveGlow(x + Math.cos(angle) * 20, y + Math.sin(angle) * 14, 0xffd24c, 0.56, 0.18, 0.16, 0.72, VFX_TEX.PLASMA_FLARE);
+      this.spawnSparks(x + Math.cos(angle) * 26, y + Math.sin(angle) * 16, 0xffe478, 6);
+    } else if (weaponSpec === 'polearm') {
+      this.heroWeaponArcs.push({
+        x,
+        y,
+        radius: 50,
+        centerAngle: angle,
+        span: 2.65,
+        dir: (dir * (facing >= 0 ? 1 : -1)) as 1 | -1,
+        thickness: 9.5,
+        color: 0x38bdf8,
+        coreColor: 0xe0f2fe,
+        life: 0.26,
+        maxLife: 0.26,
+      });
+    } else {
+      this.heroWeaponArcs.push({
+        x,
+        y,
+        radius: 30,
+        centerAngle: angle,
+        span: 2.05,
+        dir: (dir * (facing >= 0 ? 1 : -1)) as 1 | -1,
+        thickness: 7.4,
+        color: 0xffd24c,
+        coreColor: 0xfffbe0,
+        life: 0.2,
+        maxLife: 0.2,
+      });
+    }
+  }
+
+  spawnShurikenImpact(x: number, y: number, angle: number, variant: 'knife' | 'blue_star' | 'shadow_star'): void {
+    const col = variant === 'shadow_star' ? 0xc084fc : variant === 'blue_star' ? 0x38bdf8 : 0xe2e8f0;
+    // Crisp razor X-slice glint right where the spinning throwing star cuts into the enemy!
+    this.slashStreaks.push({
+      x,
+      y,
+      angle: angle + 0.55,
+      length: variant === 'blue_star' ? 24 : 18,
+      color: col,
+      life: 0.12,
+      maxLife: 0.12,
+    });
+    this.slashStreaks.push({
+      x,
+      y,
+      angle: angle - 0.55,
+      length: variant === 'blue_star' ? 20 : 15,
+      color: 0xffffff,
+      life: 0.1,
+      maxLife: 0.1,
+    });
+    this.spawnSparks(x, y, col, variant === 'blue_star' ? 5 : 3);
   }
 
   spawnSavageSlash(x: number, y: number, hitIndex: number, isShadow = false): void {
@@ -3119,6 +3355,47 @@ export class EffectsManager {
       this.fxGraphics.strokePath();
     }
 
+    // Animated Hero Weapon Slash & Throwing-Hand Whip Arcs (tapered leading-edge motion smears!)
+    for (let i = this.heroWeaponArcs.length - 1; i >= 0; i--) {
+      const a = this.heroWeaponArcs[i];
+      a.life -= realDt;
+      if (a.life <= 0) {
+        swapRemove(this.heroWeaponArcs, i);
+        continue;
+      }
+      const p = 1 - a.life / a.maxLife;
+      const alpha = Math.pow(1 - p, 0.72);
+      // Leading head whips across span quickly (0..0.42), trailing tail sweeps behind (0.12..1.0)!
+      const headT = Math.min(1, p / 0.42);
+      const tailT = Math.max(0, (p - 0.1) / 0.9);
+      const easeHead = 1 - Math.pow(1 - headT, 3);
+      const easeTail = tailT * tailT;
+      if (easeHead <= easeTail + 0.02) continue;
+
+      const startBase = a.centerAngle - a.dir * a.span * 0.5;
+      const segs = 10;
+      const curR = a.radius * (0.86 + p * 0.22);
+
+      // Draw tapered glowing outer smear & bright razor white inner edge
+      for (let pass = 0; pass < 2; pass++) {
+        const isCore = pass === 1;
+        for (let s = 0; s < segs; s++) {
+          const f0 = easeTail + (easeHead - easeTail) * (s / segs);
+          const f1 = easeTail + (easeHead - easeTail) * ((s + 1) / segs);
+          const taper = Math.sin((s + 0.5) / segs * Math.PI); // thick in middle, razor-sharp tips!
+          const a0 = startBase + a.dir * a.span * f0;
+          const a1 = startBase + a.dir * a.span * f1;
+          const rOff = isCore ? curR * 1.03 : curR;
+          const w = (isCore ? a.thickness * 0.42 : a.thickness) * (0.28 + 0.85 * taper) * (1 - p * 0.35);
+          this.fxGraphics.lineStyle(w, isCore ? a.coreColor : a.color, alpha * (isCore ? 0.96 : 0.65));
+          this.fxGraphics.beginPath();
+          this.fxGraphics.moveTo(a.x + Math.cos(a0) * rOff, a.y + Math.sin(a0) * rOff);
+          this.fxGraphics.lineTo(a.x + Math.cos(a1) * rOff, a.y + Math.sin(a1) * rOff);
+          this.fxGraphics.strokePath();
+        }
+      }
+    }
+
     // Polearm Halberd sweeping crescent arcs!
     for (let i = this.polearmArcs.length - 1; i >= 0; i--) {
       const pa = this.polearmArcs[i];
@@ -3771,6 +4048,7 @@ export class EffectsManager {
     this.upgradeBeams = [];
     this.slashStreaks = [];
     this.polearmArcs = [];
+    this.heroWeaponArcs = [];
     this.frostNovas = [];
     this.lightningBolts = [];
     this.dragonBreaths = [];

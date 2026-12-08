@@ -429,12 +429,12 @@ export class HudScene extends Phaser.Scene {
       return;
     }
 
-    // Desktop / Tablet full top HUD bar
+    // Desktop / Tablet full top HUD bar (uniform 8px gaps across 1280px)
     const pills = [
-      { x: 14, w: 112 },
-      { x: 134, w: 112 },
-      { x: 254, w: 162 },
-      { x: 424, w: 186 },
+      { x: 12, w: 104 },
+      { x: 124, w: 104 },
+      { x: 236, w: 148 },
+      { x: 392, w: 172 },
     ];
     for (const p of pills) {
       this.topBarGraphics.fillStyle(0x262c33, 0.95);
@@ -445,26 +445,26 @@ export class HudScene extends Phaser.Scene {
 
     // Gold coin icon
     this.topBarGraphics.fillStyle(0xffd24c, 1);
-    this.topBarGraphics.fillCircle(32, 27, 9);
+    this.topBarGraphics.fillCircle(30, 27, 9);
     this.topBarGraphics.lineStyle(1.8, 0xb57c14, 1);
-    this.topBarGraphics.strokeCircle(32, 27, 6.2);
+    this.topBarGraphics.strokeCircle(30, 27, 6.2);
 
     // Heart icon
     this.topBarGraphics.fillStyle(0xff5252, 1);
-    this.topBarGraphics.fillCircle(150, 24, 5.2);
-    this.topBarGraphics.fillCircle(158, 24, 5.2);
-    this.topBarGraphics.fillTriangle(145, 26, 163, 26, 154, 36);
+    this.topBarGraphics.fillCircle(139, 24, 5.2);
+    this.topBarGraphics.fillCircle(147, 24, 5.2);
+    this.topBarGraphics.fillTriangle(134, 26, 152, 26, 143, 36);
 
     // Wave crossed-swords / shield icon
     this.topBarGraphics.lineStyle(2.2, 0xd9e4f0, 1);
     this.topBarGraphics.beginPath();
-    this.topBarGraphics.moveTo(266, 20);
-    this.topBarGraphics.lineTo(279, 33);
-    this.topBarGraphics.moveTo(279, 20);
-    this.topBarGraphics.lineTo(266, 33);
+    this.topBarGraphics.moveTo(248, 20);
+    this.topBarGraphics.lineTo(261, 33);
+    this.topBarGraphics.moveTo(261, 20);
+    this.topBarGraphics.lineTo(248, 33);
     this.topBarGraphics.strokePath();
     this.topBarGraphics.fillStyle(0xe5b94c, 1);
-    this.topBarGraphics.fillCircle(272.5, 26.5, 3);
+    this.topBarGraphics.fillCircle(254.5, 26.5, 3);
 
     const labelStyle: Phaser.Types.GameObjects.Text.TextStyle = {
       fontFamily: FONT_UI,
@@ -474,32 +474,32 @@ export class HudScene extends Phaser.Scene {
       color: '#f5efe0',
     };
 
-    this.goldText = this.add.text(78, 27, '240', { ...labelStyle, color: '#ffd84d' }).setOrigin(0.5).setDepth(102);
-    this.livesText = this.add.text(204, 27, '20/20', { ...labelStyle, color: '#ff8a8a' }).setOrigin(0.5).setDepth(102);
-    this.waveText = this.add.text(348, 27, 'Wave 0/10', { ...labelStyle, fontSize: '15px', color: '#e8eef5' }).setOrigin(0.5).setDepth(102);
+    this.goldText = this.add.text(74, 27, '240', { ...labelStyle, color: '#ffd84d' }).setOrigin(0.5).setDepth(102);
+    this.livesText = this.add.text(188, 27, '20/20', { ...labelStyle, color: '#ff8a8a' }).setOrigin(0.5).setDepth(102);
+    this.waveText = this.add.text(324, 27, 'Wave 0/10', { ...labelStyle, fontSize: '14.5px', color: '#e8eef5' }).setOrigin(0.5).setDepth(102);
 
     const saved = loadProgress();
     const mapRec = saved.mapRecords[this.battle.state.mapId];
     const bestLabel = mapRec.bestScore > 0 ? `★ Best W${mapRec.bestWave} • ${mapRec.bestScore}` : '★ Best: —';
     this.bestText = this.add
-      .text(517, 27, bestLabel, { ...labelStyle, fontSize: '13px', color: '#d8c38a' })
+      .text(478, 27, bestLabel, { ...labelStyle, fontSize: '12.5px', color: '#d8c38a' })
       .setOrigin(0.5)
       .setDepth(102);
 
-    // Stage & Difficulty selector pill button (concise format so long map + difficulty names never clip)
+    // Stage & Difficulty selector pill button (572..780, exact 8px gap on both sides!)
     const stageBtn = this.createTopButton(
-      696,
-      188,
+      676,
+      208,
       `S${curMap.stageNumber}: ${curMap.name.split(' ')[0]} (${shortDiff})`,
       () => {
         this.battle.consumeUiClick();
         this.openMapSelectModal();
       },
     );
-    stageBtn.setFontSize(12);
+    stageBtn.setFontSize(12.5);
 
-    // Wiki button (opens standalone wiki.html in a new browser tab!)
-    const wikiBtn = this.createTopButton(828, 66, '📖 Wiki', () => {
+    // Wiki button (788..856)
+    const wikiBtn = this.createTopButton(822, 68, '📖 Wiki', () => {
       this.battle.consumeUiClick();
       if (typeof window !== 'undefined') {
         window.open('wiki.html', '_blank', 'noopener,noreferrer');
@@ -507,28 +507,28 @@ export class HudScene extends Phaser.Scene {
     });
     wikiBtn.setFontSize(12.5).setColor('#ddd6fe');
 
-    // Right-side control buttons
-    this.speedBtnText = this.createTopButton(902, 72, '1x Speed', () => {
+    // Right-side control buttons (8px uniform spacing across 864..1262)
+    this.speedBtnText = this.createTopButton(902, 76, '1x Speed', () => {
       this.battle.consumeUiClick();
       this.battle.toggleSpeed();
     });
     this.speedBtnText.setFontSize(13.5);
-    this.pauseBtnText = this.createTopButton(978, 68, 'Pause', () => {
+    this.pauseBtnText = this.createTopButton(982, 68, 'Pause', () => {
       this.battle.consumeUiClick();
       this.battle.togglePause();
     });
     this.pauseBtnText.setFontSize(13.5);
-    this.muteBtnText = this.createTopButton(1054, 72, this.isMuted ? 'Muted' : 'SFX On', () => {
+    this.muteBtnText = this.createTopButton(1061, 74, this.isMuted ? 'Muted' : 'SFX On', () => {
       this.battle.consumeUiClick();
       this.battle.toggleMute();
     });
     this.muteBtnText.setFontSize(13.5);
-    const settingsBtn = this.createTopButton(1140, 86, '⚙ Settings', () => {
+    const settingsBtn = this.createTopButton(1154, 96, '⚙ Settings', () => {
       this.battle.consumeUiClick();
       this.openSettingsModal();
     });
     settingsBtn.setFontSize(13).setColor('#ffe478');
-    this.createTopButton(1216, 48, '↻', () => {
+    this.createTopButton(1236, 52, '↻', () => {
       this.battle.consumeUiClick();
       this.battle.restartGame();
     });

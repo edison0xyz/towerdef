@@ -168,6 +168,19 @@ export function rollCriticalDamage(
   return { damage: Math.max(1, Math.round(baseDamage)), isCrit: false };
 }
 
+export function getArtilleryTurretMetrics(
+  level: number,
+  specialization?: TowerSpecialization,
+): { pivotOffsetY: number; barrelLength: number } {
+  if (level <= 1) return { pivotOffsetY: -34, barrelLength: 16 };
+  if (level === 2) return { pivotOffsetY: -36, barrelLength: 23 };
+  const tierLift = level >= 5 ? 6 : level === 4 ? 3 : 0;
+  if (specialization === 'machine_cannon') {
+    return { pivotOffsetY: -40 - tierLift, barrelLength: 27 };
+  }
+  return { pivotOffsetY: -41 - tierLift, barrelLength: 29 };
+}
+
 function createInitialHero(id: number, spawn: Vec2, heroId: HeroId = 'gerald'): HeroEntity {
   const roster = HERO_ROSTER[heroId];
   const lv1 = getHeroStatsForLevel(1, heroId);
@@ -204,6 +217,10 @@ function createInitialHero(id: number, spawn: Vec2, heroId: HeroId = 'gerald'): 
     facing: -1,
     hurtFlash: 0,
     attackAnim: 0,
+    attackAnimMax: 0.2,
+    attackAngle: Math.PI,
+    attackKind: undefined,
+    attackSwingCount: 0,
     cleaveAnim: 0,
     sweepAnim: 0,
     walkPhase: 0,
@@ -224,6 +241,8 @@ function createInitialHero(id: number, spawn: Vec2, heroId: HeroId = 'gerald'): 
     shadowX: spawn.x + 22,
     shadowY: spawn.y + 4,
     shadowAttackAnim: 0,
+    shadowAttackAnimMax: 0.18,
+    shadowAttackAngle: Math.PI,
   };
 }
 
@@ -1511,27 +1530,27 @@ function damageEnemy(
   const varied = rollDamageVariance(postArmor);
   const { damage, isCrit } = allowCrit ? rollCriticalDamage(varied, simulationRng, critChance) : { damage: varied, isCrit: false };
 
-  // Elemental Tower Combos (reward mixing Ice + Physical/Explosive/Fire/Lightning; 5s per-enemy CD preserves v3.1 campaign balance)
+  // Elemental Tower Combos (reward mixing Ice + Physical/Explosive/Fire/Lightning; calibrated per-enemy CD preserves campaign balance)
   let comboTriggered: { combo: 'shatter' | 'thermal_shock' | 'superconduct'; bonus: number } | null = null;
   const bossComboScale = enemy.isBoss ? 0.35 : 1;
   if (allowCombo && (enemy.comboCooldown ?? 0) <= 0) {
     if ((damageType === 'physical' || damageType === 'explosive') && enemy.freezeTimer > 0) {
-      // SHATTER: Physical/Artillery slams a Frozen enemy for +12% brittle bonus damage!
-      comboTriggered = { combo: 'shatter', bonus: Math.max(1, Math.round(damage * 0.12 * bossComboScale)) };
-      enemy.comboCooldown = 5.2;
+      // SHATTER: Physical/Artillery slams a Frozen enemy for +14% brittle bonus damage!
+      comboTriggered = { combo: 'shatter', bonus: Math.max(1, Math.round(damage * 0.14 * bossComboScale)) };
+      enemy.comboCooldown = 5.5;
     } else if (
       (damageType === 'fire' && (enemy.freezeTimer > 0 || enemy.slowTimer > 0)) ||
       (damageType === 'frost' && enemy.burnTimer > 0)
     ) {
       // THERMAL SHOCK: Fire + Frost triggers a scalding steam burst (+10% dmg) & armor shred!
       comboTriggered = { combo: 'thermal_shock', bonus: Math.max(1, Math.round(damage * 0.1 * bossComboScale)) };
-      enemy.armorShredTimer = 1.8;
-      enemy.armorShredAmount = enemy.isBoss ? 0.03 : 0.07;
-      enemy.comboCooldown = 5.4;
+      enemy.armorShredTimer = 1.6;
+      enemy.armorShredAmount = enemy.isBoss ? 0.03 : 0.06;
+      enemy.comboCooldown = 5.6;
     } else if (damageType === 'magic' && source === 'mage' && (enemy.freezeTimer > 0 || enemy.slowTimer > 0)) {
-      // SUPERCONDUCT: Lightning hitting Chilled/Frozen target deals +10% bonus & arcs to a nearby foe!
-      comboTriggered = { combo: 'superconduct', bonus: Math.max(1, Math.round(damage * 0.1 * bossComboScale)) };
-      enemy.comboCooldown = 5.2;
+      // SUPERCONDUCT: Lightning hitting Chilled/Frozen target deals +12% bonus & arcs to a nearby foe!
+      comboTriggered = { combo: 'superconduct', bonus: Math.max(1, Math.round(damage * 0.12 * bossComboScale)) };
+      enemy.comboCooldown = 5.5;
     }
   }
 
@@ -1577,7 +1596,33 @@ function damageEnemy(
       if (bestNear) {
         arcToX = bestNear.x;
         arcToY = bestNear.y - (bestNear.flying ? 26 : 10);
-        damageEnemy(state, bestNear, Math.max(1, Math.round(damage * 0.15)), 'magic', false, undefined, 0, source, 0, false);
+        const arcRaw = Math.max(1, Math.round(damage * 0.14));
+        const { damage: arcDmg, resisted: arcResisted } = computeDamageAfterArmor(
+          arcRaw,
+          'magic',
+          bestNear.armor,
+          bestNear.magicResist,
+          bestNear.fireResist,
+        );
+        const effArc = Math.min(bestNear.hp, arcDmg);
+        state.damageStats[source] += Math.max(0, Math.round(effArc));
+        bestNear.hp -= arcDmg;
+        bestNear.hurtFlash = 0.1;
+        bestNear.shockTimer = Math.max(bestNear.shockTimer, 0.8);
+        state.events.push({
+          type: 'damage_dealt',
+          enemyId: bestNear.id,
+          x: bestNear.x,
+          y: bestNear.y - bestNear.radius - (bestNear.flying ? 26 : 6),
+          amount: arcDmg,
+          damageType: 'magic',
+          resisted: arcResisted,
+          isCrit: false,
+          source,
+        });
+        if (bestNear.hp <= 0) {
+          killEnemy(state, bestNear);
+        }
       }
     }
     state.events.push({
@@ -2674,12 +2719,16 @@ function stepSimulationSingle(state: GameState, dt: number): void {
         tower.ultimateCooldown = stats.ultimateCooldown;
         tower.fireAnim = 1.0;
         const lead = bombTargets[0];
-        tower.aimAngle = Math.atan2(lead.y - tower.y, lead.x - tower.x);
+        const turret = getArtilleryTurretMetrics(tower.level, tower.specialization);
+        const pivotY = tower.y + turret.pivotOffsetY;
+        tower.aimAngle = Math.atan2(lead.y - pivotY, lead.x - tower.x);
         const shellCount = stats.ultimateCount ?? 6;
         const shellRad = stats.ultimateRadius ?? 125;
         const shellDmg = Math.round((stats.ultimateDamage ?? 18000) * getWarriorRallyMult(state, 'artillery'));
         const stunDur = stats.ultimateDuration ?? 0.9;
         const muzzleY = tower.y - 32;
+        const tipX = tower.x + Math.cos(tower.aimAngle) * turret.barrelLength;
+        const tipY = pivotY + Math.sin(tower.aimAngle) * turret.barrelLength;
         const targetPts: Vec2[] = [];
 
         const lane = lanes[lead.laneIndex];
@@ -2703,10 +2752,10 @@ function stepSimulationSingle(state: GameState, dt: number): void {
             kind: 'shell',
             variant: 'catapult',
             source: 'artillery',
-            fromX: tower.x,
-            fromY: muzzleY,
-            x: tower.x,
-            y: muzzleY,
+            fromX: tipX,
+            fromY: tipY,
+            x: tipX,
+            y: tipY,
             targetX: aimX,
             targetY: aimY,
             targetEnemyId: null,
@@ -2722,7 +2771,7 @@ function stepSimulationSingle(state: GameState, dt: number): void {
             flightDuration: Math.max(0.24, dist / speed) + idx * 0.1,
             elapsed: 0,
             arcHeight: Math.min(95, 48 + dist * 0.16),
-            angle: Math.atan2(aimY - muzzleY, aimX - tower.x),
+            angle: Math.atan2(aimY - tipY, aimX - tipX),
           });
         }
 
@@ -2765,16 +2814,20 @@ function stepSimulationSingle(state: GameState, dt: number): void {
           aimX = leadPt.x;
           aimY = leadPt.y;
         }
-        tower.aimAngle = Math.atan2(aimY - tower.y, aimX - tower.x);
+        const catTurret = getArtilleryTurretMetrics(tower.level, tower.specialization);
+        const catPivotY = tower.y + catTurret.pivotOffsetY;
+        tower.aimAngle = Math.atan2(aimY - catPivotY, aimX - tower.x);
+        const catTipX = tower.x + Math.cos(tower.aimAngle) * catTurret.barrelLength;
+        const catTipY = catPivotY + Math.sin(tower.aimAngle) * catTurret.barrelLength;
         state.projectiles.push({
           id: state.nextEntityId++,
           kind: 'shell',
           variant: 'catapult',
           source: 'artillery',
-          fromX: tower.x,
-          fromY: muzzleY,
-          x: tower.x,
-          y: muzzleY,
+          fromX: catTipX,
+          fromY: catTipY,
+          x: catTipX,
+          y: catTipY,
           targetX: aimX,
           targetY: aimY,
           targetEnemyId: null,
@@ -2790,12 +2843,12 @@ function stepSimulationSingle(state: GameState, dt: number): void {
           flightDuration,
           elapsed: 0,
           arcHeight: Math.min(108, 52 + dist * 0.2),
-          angle: Math.atan2(aimY - muzzleY, aimX - tower.x),
+          angle: Math.atan2(aimY - catTipY, aimX - catTipX),
         });
         state.events.push({
           type: 'artillery_barrage',
-          fromX: tower.x,
-          fromY: muzzleY,
+          fromX: catTipX,
+          fromY: catTipY,
           targets: [{ x: aimX, y: aimY }],
         });
       }
@@ -2835,16 +2888,20 @@ function stepSimulationSingle(state: GameState, dt: number): void {
             aimX = leadPt.x;
             aimY = leadPt.y;
           }
-          tower.aimAngle = Math.atan2(aimY - tower.y, aimX - tower.x);
+          const burstTurret = getArtilleryTurretMetrics(tower.level, tower.specialization);
+          const burstPivotY = tower.y + burstTurret.pivotOffsetY;
+          tower.aimAngle = Math.atan2(aimY - burstPivotY, aimX - tower.x);
+          const burstTipX = tower.x + Math.cos(tower.aimAngle) * burstTurret.barrelLength;
+          const burstTipY = burstPivotY + Math.sin(tower.aimAngle) * burstTurret.barrelLength;
           state.projectiles.push({
             id: state.nextEntityId++,
             kind: 'shell',
             variant: 'machine',
             source: 'artillery',
-            fromX: tower.x,
-            fromY: muzzleY,
-            x: tower.x,
-            y: muzzleY,
+            fromX: burstTipX,
+            fromY: burstTipY,
+            x: burstTipX,
+            y: burstTipY,
             targetX: aimX,
             targetY: aimY,
             targetEnemyId: null,
@@ -2865,9 +2922,9 @@ function stepSimulationSingle(state: GameState, dt: number): void {
             flightDuration,
             elapsed: 0,
             arcHeight: Math.min(26, 10 + dist * 0.06),
-            angle: Math.atan2(aimY - muzzleY, aimX - tower.x),
+            angle: Math.atan2(aimY - burstTipY, aimX - burstTipX),
           });
-          state.events.push({ type: 'projectile_fired', kind: 'shell', x: tower.x, y: muzzleY, isHeavy: false });
+          state.events.push({ type: 'projectile_fired', kind: 'shell', x: burstTipX, y: burstTipY, isHeavy: false });
         } else {
           tower.burstRemaining = 0;
         }
@@ -3010,15 +3067,26 @@ function stepSimulationSingle(state: GameState, dt: number): void {
               ? Math.min(46, 20 + dist * 0.14)
               : Math.min(95, 42 + dist * 0.22);
 
+      let launchX = fromX;
+      let launchY = muzzleY;
+      if (kind === 'shell') {
+        const turret = getArtilleryTurretMetrics(tower.level, tower.specialization);
+        const pivotY = tower.y + turret.pivotOffsetY;
+        const aimAng = Math.atan2(aimY - pivotY, aimX - tower.x);
+        if (idx === 0) tower.aimAngle = aimAng;
+        launchX = tower.x + Math.cos(aimAng) * turret.barrelLength;
+        launchY = pivotY + Math.sin(aimAng) * turret.barrelLength;
+      }
+
       state.projectiles.push({
         id: state.nextEntityId++,
         kind,
         variant,
         source: tower.type,
-        fromX,
-        fromY: muzzleY,
-        x: fromX,
-        y: muzzleY,
+        fromX: launchX,
+        fromY: launchY,
+        x: launchX,
+        y: launchY,
         targetX: aimX,
         targetY: kind === 'fireball' ? aimY - (target.flying ? 26 : 8) : aimY,
         targetEnemyId: kind === 'shell' ? null : target.id,
@@ -3039,7 +3107,7 @@ function stepSimulationSingle(state: GameState, dt: number): void {
         flightDuration,
         elapsed: 0,
         arcHeight: kind === 'shell' ? shellArc : kind === 'arrow' ? Math.min(26, dist * 0.08) : 0,
-        angle: Math.atan2(aimY - muzzleY, aimX - fromX),
+        angle: Math.atan2(aimY - launchY, aimX - launchX),
       });
     }
 
@@ -3265,6 +3333,15 @@ function stepSimulationSingle(state: GameState, dt: number): void {
           target.slowFactor = Math.max(target.slowFactor, appliedSlow);
           target.slowTimer = Math.max(target.slowTimer, p.slowDuration * (1 - target.slowResist * 0.35));
         }
+        if (p.kind === 'shuriken') {
+          state.events.push({
+            type: 'shuriken_impact',
+            x: target.x,
+            y: target.y - (target.flying ? 26 : 10),
+            angle: p.angle,
+            variant: p.variant === 'blue_star' || p.variant === 'shadow_star' ? p.variant : 'knife',
+          });
+        }
         const wasAlive = target.hp > 0;
         damageEnemy(
           state,
@@ -3328,6 +3405,7 @@ function stepSimulationSingle(state: GameState, dt: number): void {
     } else {
       p.x += (dx / dist) * step;
       p.y += (dy / dist) * step;
+      p.progress = Math.min(1, p.elapsed / Math.max(0.05, p.flightDuration));
     }
   }
 
@@ -3983,8 +4061,23 @@ function stepHero(state: GameState, dt: number): void {
           const cx = primary.x;
           const cy = primary.y;
           const radius = h.cleaveRadius;
+          const rainAngle = Math.atan2(cy - (h.y - 24), cx - h.x);
+          h.attackAngle = rainAngle;
+          h.attackKind = 'rain';
+          h.attackSwingCount += 1;
           let hits = 0;
           state.events.push({ type: 'hero_arrow_rain', x: cx, y: cy, radius });
+          state.events.push({
+            type: 'hero_attack_fx',
+            heroId: 'lyra',
+            weaponSpec: h.weaponSpec,
+            kind: 'rain',
+            x: h.x,
+            y: h.y - 24,
+            angle: rainAngle,
+            facing: h.facing,
+            swingIndex: h.attackSwingCount,
+          });
           for (const other of state.enemies) {
             if (other.hp <= 0) continue;
             if (Math.hypot(other.x - cx, other.y - cy) <= radius + other.radius) {
@@ -3999,6 +4092,9 @@ function stepHero(state: GameState, dt: number): void {
         } else {
           // Ninja Claw 6s Mobbing Skill: Throws a LARGE PIERCING SPEAR hitting all enemies in a straight line!
           const angle = Math.atan2(primary.y - h.y, primary.x - h.x);
+          h.attackAngle = angle;
+          h.attackKind = 'spear';
+          h.attackSwingCount += 1;
           const spearDmg = h.cleaveDamage * 1.45;
           const hits = hitEnemiesInLine(
             state,
@@ -4025,6 +4121,8 @@ function stepHero(state: GameState, dt: number): void {
           const shadowMult = getShadowPartnerMult(h.level);
           if (shadowMult > 0) {
             h.shadowAttackAnim = 0.34;
+            h.shadowAttackAnimMax = 0.34;
+            h.shadowAttackAngle = angle;
             hitEnemiesInLine(
               state,
               h.shadowX,
@@ -4061,16 +4159,25 @@ function stepHero(state: GameState, dt: number): void {
         const targets = selectTowerTargets(state.enemies, h.x, h.y, h.attackRange, 'first', true, isTwin ? 2 : 1, lanes);
         if (targets.length > 0) {
           h.attackCooldown = 1 / h.attackRate;
-          h.attackAnim = 0.2;
+          h.attackAnim = 0.22;
+          h.attackAnimMax = 0.22;
+          h.attackKind = 'bow';
+          h.attackSwingCount += 1;
           h.facing = targets[0].x >= h.x ? 1 : -1;
+          const primaryAimY = targets[0].y - (targets[0].flying ? 26 : 6);
+          const primaryAngle = Math.atan2(primaryAimY - (h.y - 24), targets[0].x - h.x);
+          h.attackAngle = primaryAngle;
           const speed = isGreat ? 760 : 680;
           const dmgMult = isTwin ? 0.76 : isGreat ? 1.42 : 1.0;
           const critBonus = isGreat ? 0.12 : 0;
           const pierce = isGreat ? 0.5 : 0;
+          const bowTipX = h.x + Math.cos(primaryAngle) * 16;
+          const bowTipY = h.y - 24 + Math.sin(primaryAngle) * 10;
 
           for (const target of targets) {
             const aimY = target.y - (target.flying ? 26 : 6);
             const dist = Math.hypot(target.x - h.x, aimY - (h.y - 24));
+            const shotAng = Math.atan2(aimY - (h.y - 24), target.x - h.x);
             state.projectiles.push({
               id: state.nextEntityId++,
               kind: 'arrow',
@@ -4093,18 +4200,34 @@ function stepHero(state: GameState, dt: number): void {
               flightDuration: Math.max(0.12, dist / speed),
               elapsed: 0,
               arcHeight: Math.min(20, dist * 0.06),
-              angle: Math.atan2(aimY - (h.y - 24), target.x - h.x),
+              angle: shotAng,
+              launchOffsetX: bowTipX - h.x,
+              launchOffsetY: bowTipY - (h.y - 24),
             });
           }
           awardHeroXp(state, 4);
-          state.events.push({ type: 'projectile_fired', kind: 'arrow', x: h.x, y: h.y - 24 });
+          state.events.push({ type: 'projectile_fired', kind: 'arrow', x: bowTipX, y: bowTipY });
+          state.events.push({
+            type: 'hero_attack_fx',
+            heroId: 'lyra',
+            weaponSpec: h.weaponSpec,
+            kind: 'bow',
+            x: bowTipX,
+            y: bowTipY,
+            angle: primaryAngle,
+            facing: h.facing,
+            swingIndex: h.attackSwingCount,
+          });
         }
       } else {
-        // Ninja Claw Throwing Stars! (Throwing Knives Lv.3–5 -> Blue Throwing Stars Lv.6+!)
+        // Ninja Claw Throwing Stars! (Razor Shuriken Lv.3–5 -> Blue Ilbi Throwing Stars Lv.6+!)
         const primary = selectTowerTarget(state.enemies, h.x, h.y, h.attackRange, 'first', true, lanes);
         if (primary) {
           h.attackCooldown = 1 / h.attackRate; // 2.50/s (2x Warrior attack rate!)
-          h.attackAnim = 0.16;
+          h.attackAnim = 0.22;
+          h.attackAnimMax = 0.22;
+          h.attackKind = 'throw';
+          h.attackSwingCount += 1;
           h.facing = primary.x >= h.x ? 1 : -1;
           const isBlueStar = h.level >= NINJA_BLUE_STAR_LEVEL;
           const starVariant = isBlueStar ? 'blue_star' : 'knife';
@@ -4114,6 +4237,11 @@ function stepHero(state: GameState, dt: number): void {
           const speed = isBlueStar ? 780 : 700;
           const aimY = primary.y - (primary.flying ? 26 : 8);
           const dist = Math.hypot(primary.x - h.x, aimY - (h.y - 22));
+          const throwAngle = Math.atan2(aimY - (h.y - 22), primary.x - h.x);
+          h.attackAngle = throwAngle;
+          const handParity: 1 | -1 = h.attackSwingCount % 2 === 0 ? 1 : -1;
+          const handX = h.x + Math.cos(throwAngle) * 16;
+          const handY = h.y - 23 + Math.sin(throwAngle) * 8 + handParity * 4;
 
           state.projectiles.push({
             id: state.nextEntityId++,
@@ -4137,13 +4265,22 @@ function stepHero(state: GameState, dt: number): void {
             flightDuration: Math.max(0.1, dist / speed),
             elapsed: 0,
             arcHeight: 0,
-            angle: Math.atan2(aimY - (h.y - 22), primary.x - h.x),
+            angle: throwAngle,
+            curveOffset: handParity * (isBlueStar ? 13 : 10),
+            spinDir: handParity,
+            launchOffsetX: handX - h.x,
+            launchOffsetY: handY - (h.y - 22),
           });
 
           // Lv.6–10 Shadow Partner simultaneously throws a violet shadow star!
           const shadowMult = getShadowPartnerMult(h.level);
           if (shadowMult > 0) {
-            h.shadowAttackAnim = 0.18;
+            h.shadowAttackAnim = 0.22;
+            h.shadowAttackAnimMax = 0.22;
+            const sAngle = Math.atan2(aimY - (h.shadowY - 22), primary.x - h.shadowX);
+            h.shadowAttackAngle = sAngle;
+            const sHandX = h.shadowX + Math.cos(sAngle) * 14;
+            const sHandY = h.shadowY - 23 + Math.sin(sAngle) * 7 - handParity * 4;
             const sDist = Math.hypot(primary.x - h.shadowX, aimY - (h.shadowY - 22));
             state.projectiles.push({
               id: state.nextEntityId++,
@@ -4167,7 +4304,24 @@ function stepHero(state: GameState, dt: number): void {
               flightDuration: Math.max(0.11, sDist / (speed * 0.94)),
               elapsed: 0,
               arcHeight: 0,
-              angle: Math.atan2(aimY - (h.shadowY - 22), primary.x - h.shadowX),
+              angle: sAngle,
+              curveOffset: -handParity * 15,
+              spinDir: handParity === 1 ? -1 : 1,
+              launchOffsetX: sHandX - h.shadowX,
+              launchOffsetY: sHandY - (h.shadowY - 22),
+            });
+            state.events.push({
+              type: 'hero_attack_fx',
+              heroId: 'ninja',
+              weaponSpec: 'claw',
+              kind: 'throw',
+              x: sHandX,
+              y: sHandY,
+              angle: sAngle,
+              facing: h.facing,
+              swingIndex: h.attackSwingCount + 1,
+              isShadow: true,
+              isBlueStar,
             });
           }
 
@@ -4175,9 +4329,21 @@ function stepHero(state: GameState, dt: number): void {
           state.events.push({
             type: 'projectile_fired',
             kind: 'shuriken',
-            x: h.x,
-            y: h.y - 22,
+            x: handX,
+            y: handY,
             variant: starVariant,
+          });
+          state.events.push({
+            type: 'hero_attack_fx',
+            heroId: 'ninja',
+            weaponSpec: 'claw',
+            kind: 'throw',
+            x: handX,
+            y: handY,
+            angle: throwAngle,
+            facing: h.facing,
+            swingIndex: h.attackSwingCount,
+            isBlueStar,
           });
         }
       }
@@ -4208,17 +4374,34 @@ function stepHero(state: GameState, dt: number): void {
         h.savageBlowRemaining = 0;
         break;
       }
-      h.attackAnim = 0.14;
+      h.attackAnim = 0.15;
+      h.attackAnimMax = 0.15;
+      h.attackKind = 'melee';
+      h.attackSwingCount += 1;
       h.facing = target.x >= h.x ? 1 : -1;
+      h.attackAngle = Math.atan2(target.y - h.y, target.x - h.x);
       const hitIdx = h.savageBlowHitIndex;
       const hitDmg = h.damage * SAVAGE_BLOW_DAMAGE_MULT;
       const wasAlive = target.hp > 0;
       damageEnemy(state, target, hitDmg, 'physical', true, hitIdx, h.critChance, 'hero', 0.18);
       state.events.push({ type: 'hero_savage_slash', x: target.x, y: target.y - 6, hitIndex: hitIdx });
+      state.events.push({
+        type: 'hero_attack_fx',
+        heroId: 'ninja',
+        weaponSpec: 'dual_katana',
+        kind: 'melee',
+        x: h.x + h.facing * 12,
+        y: h.y - 20,
+        angle: h.attackAngle,
+        facing: h.facing,
+        swingIndex: hitIdx,
+      });
 
       // Lv.6–10 Shadow Partner strikes together on every Savage Blow hit!
       if (shadowMult > 0 && target.hp > 0) {
         h.shadowAttackAnim = 0.16;
+        h.shadowAttackAnimMax = 0.16;
+        h.shadowAttackAngle = h.attackAngle;
         damageEnemy(state, target, hitDmg * shadowMult, 'physical', true, hitIdx + 1, h.critChance, 'hero', 0.18);
         state.events.push({ type: 'hero_savage_slash', x: target.x + 8, y: target.y - 10, hitIndex: hitIdx, isShadow: true });
       }
@@ -4352,6 +4535,9 @@ function stepHero(state: GameState, dt: number): void {
         } else if (h.weaponSpec === 'polearm') {
           // Warrior Polearm 5s Ultimate: EARTHSHATTER (slams polearm, hits & stuns mobs in a row!)
           const angle = Math.atan2(enemy.y - h.y, enemy.x - h.x);
+          h.attackAngle = angle;
+          h.attackKind = 'slam';
+          h.attackSwingCount += 1;
           const shatterDmg = h.cleaveDamage * 1.48;
           const hits = hitEnemiesInLine(
             state,
@@ -4409,7 +4595,11 @@ function stepHero(state: GameState, dt: number): void {
         } else if (h.heroId === 'gerald' && h.weaponSpec === 'greatsword') {
           // Warrior Giant Two-Handed Sword: Massive single-target strike + brief stun + builds Sword Storm charge!
           h.attackCooldown = 1 / h.attackRate;
-          h.attackAnim = 0.24;
+          h.attackAnim = 0.28;
+          h.attackAnimMax = 0.28;
+          h.attackKind = 'melee';
+          h.attackSwingCount += 1;
+          h.attackAngle = Math.atan2(enemy.y - h.y, enemy.x - h.x);
           h.swordChargeStacks = Math.min(GREATSWORD_MAX_CHARGES, h.swordChargeStacks + 1);
           const wasAlive = enemy.hp > 0;
           damageEnemy(state, enemy, h.damage * GREATSWORD_DAMAGE_MULT, 'physical', true, undefined, h.critChance, 'hero', 0.25);
@@ -4418,17 +4608,43 @@ function stepHero(state: GameState, dt: number): void {
           }
           awardHeroXp(state, wasAlive && enemy.hp <= 0 ? enemy.bounty * 2 + 6 : 5);
           state.events.push({ type: 'melee_clash', x: (h.x + enemy.x) * 0.5, y: (h.y + enemy.y) * 0.5, heavy: true, isHero: true });
+          state.events.push({
+            type: 'hero_attack_fx',
+            heroId: 'gerald',
+            weaponSpec: 'greatsword',
+            kind: 'melee',
+            x: h.x + h.facing * 14,
+            y: h.y - 20,
+            angle: h.attackAngle,
+            facing: h.facing,
+            swingIndex: h.attackSwingCount,
+          });
         } else if (h.heroId === 'gerald' && h.weaponSpec === 'polearm') {
           // Warrior Polearm Halberd: 30% slower than Greatsword, higher per-hit damage, sweeps up to 4 foes (clips air!)
           h.attackCooldown = 1 / h.attackRate;
-          h.attackAnim = 0.26;
-          h.sweepAnim = 0.3;
+          h.attackAnim = 0.3;
+          h.attackAnimMax = 0.3;
+          h.attackKind = 'melee';
+          h.attackSwingCount += 1;
+          h.attackAngle = Math.atan2(enemy.y - h.y, enemy.x - h.x);
+          h.sweepAnim = 0.32;
           state.events.push({
             type: 'hero_polearm_sweep',
             x: h.x,
             y: h.y,
             facing: h.facing,
             radius: POLEARM_SWEEP_RADIUS,
+          });
+          state.events.push({
+            type: 'hero_attack_fx',
+            heroId: 'gerald',
+            weaponSpec: 'polearm',
+            kind: 'melee',
+            x: h.x + h.facing * 16,
+            y: h.y - 18,
+            angle: h.attackAngle,
+            facing: h.facing,
+            swingIndex: h.attackSwingCount,
           });
           const sweepTargets: EnemyEntity[] = [enemy];
           const others = state.enemies
@@ -4456,16 +4672,34 @@ function stepHero(state: GameState, dt: number): void {
         } else {
           // Base Lv.1–2 Paladin or Base Lv.1–2 Ninja rapid melee strike
           h.attackCooldown = 1 / h.attackRate;
-          h.attackAnim = h.heroId === 'ninja' ? 0.14 : 0.22;
+          const dur = h.heroId === 'ninja' ? 0.18 : 0.24;
+          h.attackAnim = dur;
+          h.attackAnimMax = dur;
+          h.attackKind = 'melee';
+          h.attackSwingCount += 1;
+          h.attackAngle = Math.atan2(enemy.y - h.y, enemy.x - h.x);
           const wasAlive = enemy.hp > 0;
           damageEnemy(state, enemy, h.damage, 'physical', true, undefined, h.critChance, 'hero');
           const shadowMult = h.heroId === 'ninja' ? getShadowPartnerMult(h.level) : 0;
           if (shadowMult > 0 && enemy.hp > 0) {
-            h.shadowAttackAnim = 0.15;
+            h.shadowAttackAnim = 0.18;
+            h.shadowAttackAnimMax = 0.18;
+            h.shadowAttackAngle = h.attackAngle;
             damageEnemy(state, enemy, h.damage * shadowMult, 'physical', true, 1, h.critChance, 'hero');
           }
           awardHeroXp(state, wasAlive && enemy.hp <= 0 ? enemy.bounty * 2 + 6 : 4);
           state.events.push({ type: 'melee_clash', x: (h.x + enemy.x) * 0.5, y: (h.y + enemy.y) * 0.5, isHero: true });
+          state.events.push({
+            type: 'hero_attack_fx',
+            heroId: h.heroId,
+            weaponSpec: h.weaponSpec,
+            kind: 'melee',
+            x: h.x + h.facing * 12,
+            y: h.y - 20,
+            angle: h.attackAngle,
+            facing: h.facing,
+            swingIndex: h.attackSwingCount,
+          });
         }
       }
     }
@@ -4486,21 +4720,31 @@ function stepHero(state: GameState, dt: number): void {
       if (flyer) {
         const isNinja = h.heroId === 'ninja';
         h.airAttackCooldown = isNinja ? 0.42 : 0.9;
-        h.attackAnim = 0.18;
+        h.attackAnim = 0.22;
+        h.attackAnimMax = 0.22;
+        h.attackKind = 'throw';
+        h.attackSwingCount += 1;
         h.facing = flyer.x >= h.x ? 1 : -1;
         const speed = isNinja ? 720 : 580;
-        const d = Math.hypot(flyer.x - h.x, flyer.y - 26 - (h.y - 22));
+        const aimY = flyer.y - 26;
+        const d = Math.hypot(flyer.x - h.x, aimY - (h.y - 22));
+        const throwAng = Math.atan2(aimY - (h.y - 22), flyer.x - h.x);
+        h.attackAngle = throwAng;
+        const handParity: 1 | -1 = h.attackSwingCount % 2 === 0 ? 1 : -1;
+        const handX = h.x + Math.cos(throwAng) * 15;
+        const handY = h.y - 24 + Math.sin(throwAng) * 8;
+        const isBlueStar = isNinja && h.level >= NINJA_BLUE_STAR_LEVEL;
         state.projectiles.push({
           id: state.nextEntityId++,
           kind: isNinja ? 'shuriken' : 'javelin',
-          variant: isNinja ? (h.level >= NINJA_BLUE_STAR_LEVEL ? 'blue_star' : 'knife') : 'lv4',
+          variant: isNinja ? (isBlueStar ? 'blue_star' : 'knife') : 'lv4',
           source: 'hero',
           fromX: h.x,
           fromY: h.y - 22,
           x: h.x,
           y: h.y - 22,
           targetX: flyer.x,
-          targetY: flyer.y - 26,
+          targetY: aimY,
           targetEnemyId: flyer.id,
           damage: isNinja ? Math.round(h.damage * 1.15) : Math.round(h.damage * 1.2),
           damageType: 'physical',
@@ -4511,10 +4755,26 @@ function stepHero(state: GameState, dt: number): void {
           flightDuration: Math.max(0.11, d / speed),
           elapsed: 0,
           arcHeight: 0,
-          angle: Math.atan2(flyer.y - 26 - (h.y - 22), flyer.x - h.x),
+          angle: throwAng,
+          curveOffset: isNinja ? handParity * 10 : undefined,
+          spinDir: isNinja ? handParity : undefined,
+          launchOffsetX: handX - h.x,
+          launchOffsetY: handY - (h.y - 22),
         });
         awardHeroXp(state, 5);
-        state.events.push({ type: 'projectile_fired', kind: isNinja ? 'shuriken' : 'javelin', x: h.x, y: h.y - 22 });
+        state.events.push({ type: 'projectile_fired', kind: isNinja ? 'shuriken' : 'javelin', x: handX, y: handY });
+        state.events.push({
+          type: 'hero_attack_fx',
+          heroId: h.heroId,
+          weaponSpec: h.weaponSpec,
+          kind: 'throw',
+          x: handX,
+          y: handY,
+          angle: throwAng,
+          facing: h.facing,
+          swingIndex: h.attackSwingCount,
+          isBlueStar,
+        });
       }
     }
     h.regenDelay = Math.max(0, h.regenDelay - dt);

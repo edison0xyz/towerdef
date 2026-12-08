@@ -494,9 +494,9 @@ const CAMPAIGN_ENEMY_DIFFICULTY: Record<MapId, Record<DifficultyId, EnemyDifficu
     heroic: { hpMult: 2.20985, speedMult: 1.14425 },
   },
   caldera: {
-    normal: { hpMult: 1.6758, speedMult: 1.06746075, lateHpMult: 1.11, bossHpMult: 1.1 },
+    normal: { hpMult: 1.6758, speedMult: 1.06746075, lateHpMult: 1.06, bossHpMult: 1.1 },
     veteran: { hpMult: 1.94, speedMult: 1.1 },
-    heroic: { hpMult: 2.277, speedMult: 1.18 },
+    heroic: { hpMult: 2.38, speedMult: 1.18 },
   },
   shadowmire: {
     normal: {

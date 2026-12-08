@@ -8,6 +8,8 @@ interface ProjectileMeta {
   originX: number;
   originY: number;
   spinRate?: number;
+  trailFrame?: string;
+  hasGhostStars?: boolean;
   hasGroundShadow?: boolean;
   shadowScaleX?: number;
   shadowScaleY?: number;
@@ -45,12 +47,33 @@ function getProjectileMeta(p: ProjectileEntity): ProjectileMeta {
       };
     case 'shuriken':
       if (p.variant === 'blue_star') {
-        return { frame: VFX_FRAME.SHURIKEN_BLUE, originX: 0.5, originY: 0.5, spinRate: 26 };
+        return {
+          frame: VFX_FRAME.SHURIKEN_BLUE,
+          originX: 0.5,
+          originY: 0.5,
+          spinRate: 44,
+          trailFrame: VFX_FRAME.SHURIKEN_TRAIL_BLUE,
+          hasGhostStars: true,
+        };
       }
       if (p.variant === 'shadow_star') {
-        return { frame: VFX_FRAME.SHURIKEN_SHADOW, originX: 0.5, originY: 0.5, spinRate: 26 };
+        return {
+          frame: VFX_FRAME.SHURIKEN_SHADOW,
+          originX: 0.5,
+          originY: 0.5,
+          spinRate: 42,
+          trailFrame: VFX_FRAME.SHURIKEN_TRAIL_SHADOW,
+          hasGhostStars: true,
+        };
       }
-      return { frame: VFX_FRAME.SHURIKEN_KNIFE, originX: 38 / 64, originY: 0.5 };
+      return {
+        frame: VFX_FRAME.SHURIKEN_KNIFE,
+        originX: 0.5,
+        originY: 0.5,
+        spinRate: 36,
+        trailFrame: VFX_FRAME.SHURIKEN_TRAIL_STEEL,
+        hasGhostStars: true,
+      };
     case 'magic':
       return { frame: VFX_FRAME.MAGIC_ORB, originX: 42 / 64, originY: 0.5 };
     case 'fireball':
@@ -116,6 +139,7 @@ function getProjectileMeta(p: ProjectileEntity): ProjectileMeta {
 export class ProjectileRenderer {
   private scene: Phaser.Scene;
   private bodyPool: Phaser.GameObjects.Image[] = [];
+  private trailPool: Phaser.GameObjects.Image[] = [];
   private shadowPool: Phaser.GameObjects.Image[] = [];
   private baseScale: number;
 
@@ -127,11 +151,54 @@ export class ProjectileRenderer {
 
   public sync(projectiles: ProjectileEntity[]): void {
     let bodyIdx = 0;
+    let trailIdx = 0;
     let shadowIdx = 0;
+
+    const acquireTrail = (frame: string, depth: number): Phaser.GameObjects.Image => {
+      let spr = this.trailPool[trailIdx];
+      if (!spr) {
+        spr = this.scene.add.image(0, 0, VFX_ATLAS_KEY, frame).setDepth(depth);
+        this.trailPool.push(spr);
+      } else {
+        if (spr.frame.name !== frame) spr.setFrame(frame);
+        if (spr.depth !== depth) spr.setDepth(depth);
+      }
+      trailIdx++;
+      return spr;
+    };
 
     for (let i = 0; i < projectiles.length; i++) {
       const p = projectiles[i];
       const meta = getProjectileMeta(p);
+      const prog = Math.max(0, Math.min(1, p.progress || p.elapsed / Math.max(0.05, p.flightDuration)));
+
+      // Compute graceful visual flight position & tangent angle (preserves exact simulation hit timing!)
+      const loX = p.launchOffsetX ? (1 - prog) * p.launchOffsetX : 0;
+      const loY = p.launchOffsetY ? (1 - prog) * p.launchOffsetY : 0;
+      let drawX = p.x + loX;
+      let drawY = p.y + loY;
+      let travelAngle = p.angle;
+
+      if (p.kind === 'shuriken' && p.curveOffset) {
+        const chordX = p.targetX - p.fromX;
+        const chordY = p.targetY - p.fromY;
+        const chordLen = Math.max(1, Math.hypot(chordX, chordY));
+        const perpX = -chordY / chordLen;
+        const perpY = chordX / chordLen;
+        const curveShift = Math.sin(prog * Math.PI) * p.curveOffset;
+        drawX += perpX * curveShift;
+        drawY += perpY * curveShift;
+        // True instantaneous tangent along the curved whip-arc!
+        const dCurve = Math.cos(prog * Math.PI) * Math.PI * p.curveOffset;
+        travelAngle = Math.atan2(chordY + perpY * dCurve, chordX + perpX * dCurve);
+      } else if ((p.kind === 'arrow' || p.kind === 'javelin') && p.arcHeight > 0) {
+        const lift = 4 * p.arcHeight * prog * (1 - prog);
+        drawY -= lift;
+        const chordX = p.targetX - p.fromX;
+        const chordY = p.targetY - p.fromY;
+        const dLift = 4 * p.arcHeight * (1 - 2 * prog);
+        travelAngle = Math.atan2(chordY - dLift, chordX);
+      }
 
       // Optional ground shadow beneath arcing artillery shells
       if (meta.hasGroundShadow) {
@@ -151,6 +218,38 @@ export class ProjectileRenderer {
         shadowIdx++;
       }
 
+      const spinDir = p.spinDir ?? 1;
+      const spinAngle = meta.spinRate ? p.elapsed * meta.spinRate * spinDir + p.id * 1.7 : travelAngle;
+
+      // High-speed ninja throwing-star slipstream ribbon + spinning ghost afterimages!
+      if (meta.trailFrame) {
+        const ribbon = acquireTrail(meta.trailFrame, 25.6);
+        const speedStretch = Math.min(1.15, 0.45 + prog * 1.6);
+        ribbon
+          .setOrigin(86 / 96, 0.5)
+          .setPosition(drawX, drawY)
+          .setRotation(travelAngle)
+          .setScale(this.baseScale * speedStretch, this.baseScale * 0.92)
+          .setAlpha(0.86)
+          .setVisible(true);
+      }
+
+      if (meta.hasGhostStars && p.elapsed > 0.012) {
+        const cos = Math.cos(travelAngle);
+        const sin = Math.sin(travelAngle);
+        for (let gIdx = 1; gIdx <= 2; gIdx++) {
+          const backDist = gIdx * 12;
+          const ghost = acquireTrail(meta.frame, 25.75 - gIdx * 0.05);
+          ghost
+            .setOrigin(0.5, 0.5)
+            .setPosition(drawX - cos * backDist, drawY - sin * backDist)
+            .setRotation(spinAngle - gIdx * 0.55 * spinDir)
+            .setScale(this.baseScale * (1 - gIdx * 0.14))
+            .setAlpha(gIdx === 1 ? 0.46 : 0.22)
+            .setVisible(true);
+        }
+      }
+
       let spr = this.bodyPool[bodyIdx];
       if (!spr) {
         spr = this.scene.add.image(0, 0, VFX_ATLAS_KEY, meta.frame).setDepth(26);
@@ -159,12 +258,12 @@ export class ProjectileRenderer {
         spr.setFrame(meta.frame);
       }
 
-      const rot = meta.spinRate ? p.elapsed * meta.spinRate + p.id : p.angle;
       spr
         .setOrigin(meta.originX, meta.originY)
-        .setPosition(p.x, p.y)
-        .setRotation(rot)
+        .setPosition(drawX, drawY)
+        .setRotation(spinAngle)
         .setScale(this.baseScale)
+        .setAlpha(1)
         .setVisible(true);
       bodyIdx++;
     }
@@ -173,6 +272,9 @@ export class ProjectileRenderer {
     for (let i = bodyIdx; i < this.bodyPool.length; i++) {
       if (this.bodyPool[i].visible) this.bodyPool[i].setVisible(false);
     }
+    for (let i = trailIdx; i < this.trailPool.length; i++) {
+      if (this.trailPool[i].visible) this.trailPool[i].setVisible(false);
+    }
     for (let i = shadowIdx; i < this.shadowPool.length; i++) {
       if (this.shadowPool[i].visible) this.shadowPool[i].setVisible(false);
     }
@@ -180,8 +282,10 @@ export class ProjectileRenderer {
 
   public destroy(): void {
     for (const s of this.bodyPool) s.destroy();
+    for (const s of this.trailPool) s.destroy();
     for (const s of this.shadowPool) s.destroy();
     this.bodyPool.length = 0;
+    this.trailPool.length = 0;
     this.shadowPool.length = 0;
   }
 }

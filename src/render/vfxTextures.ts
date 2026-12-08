@@ -27,6 +27,13 @@ export const VFX_FRAME = {
   SHURIKEN_KNIFE: 'shuriken_knife',
   SHURIKEN_BLUE: 'shuriken_blue',
   SHURIKEN_SHADOW: 'shuriken_shadow',
+  SHURIKEN_TRAIL_STEEL: 'shuriken_trail_steel',
+  SHURIKEN_TRAIL_BLUE: 'shuriken_trail_blue',
+  SHURIKEN_TRAIL_SHADOW: 'shuriken_trail_shadow',
+  TURRET_ARTILLERY_1: 'turret_artillery_1',
+  TURRET_ARTILLERY_2: 'turret_artillery_2',
+  TURRET_ARTILLERY_MACHINE: 'turret_artillery_machine',
+  TURRET_ARTILLERY_TANK: 'turret_artillery_tank',
   MAGIC_ORB: 'magic_orb',
   FIREBALL_NORMAL: 'fireball_normal',
   FIREBALL_BLAST: 'fireball_blast',
@@ -358,63 +365,52 @@ function ensureBatchedVfxAtlas(scene: Phaser.Scene): void {
   drawIcicleFrame(VFX_FRAME.ICICLE_NORMAL, 4, 36, false);
   drawIcicleFrame(VFX_FRAME.ICICLE_LV4, 84, 36, true);
 
-  // Throwing Knife
-  {
-    const x = 164;
-    const y = 36;
-    const w = 64;
-    const h = 28;
-    const cx = x + 38;
-    const cy = y + h / 2;
-    ctx.strokeStyle = 'rgba(226,232,240,0.48)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(cx - 24, cy);
-    ctx.lineTo(cx - 7, cy);
-    ctx.stroke();
-
-    ctx.fillStyle = '#e2e8f0';
-    ctx.beginPath();
-    ctx.moveTo(cx + 13, cy);
-    ctx.lineTo(cx - 3, cy - 3.5);
-    ctx.lineTo(cx - 3, cy + 3.5);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.strokeStyle = '#dc2626';
-    ctx.lineWidth = 2.6;
-    ctx.beginPath();
-    ctx.moveTo(cx - 3, cy);
-    ctx.lineTo(cx - 9, cy);
-    ctx.stroke();
-    addFrame(VFX_FRAME.SHURIKEN_KNIFE, x, y, w, h);
-  }
-
-  // Spinning 4-point Shurikens (Blue Star & Shadow Star)
-  const drawStarFrame = (name: string, x: number, y: number, outerR: number, glowCol: string, bladeCol: string, blade2Col: string, edgeCol: string) => {
-    const size = 36;
+  // Spinning 4-point Ninja Throwing Stars (Razor Steel Lv.3-5, Blue Ilbi Star Lv.6+, Violet Shadow Star)
+  const drawStarFrame = (
+    name: string,
+    x: number,
+    y: number,
+    size: number,
+    outerR: number,
+    glowCol: string,
+    blurRingCol: string,
+    bladeCol: string,
+    blade2Col: string,
+    edgeCol: string,
+    coreRingCol: string,
+  ) => {
     const cx = x + size / 2;
     const cy = y + size / 2;
     const innerR = outerR * 0.34;
 
-    const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, outerR * 1.45);
+    // Soft radial aura
+    const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, outerR * 1.48);
     g.addColorStop(0, glowCol);
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(cx, cy, outerR * 1.45, 0, Math.PI * 2);
+    ctx.arc(cx, cy, outerR * 1.48, 0, Math.PI * 2);
     ctx.fill();
 
+    // High-speed motion-blur ring arc giving authentic spinning star feel
+    ctx.strokeStyle = blurRingCol;
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR * 0.86, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 4 sharp beveled shuriken blades with dark metallic edge contrast
     for (let i = 0; i < 4; i++) {
       const a0 = (i * Math.PI) / 2;
-      const aL = a0 - 0.38;
-      const aR = a0 + 0.38;
+      const aL = a0 - 0.36;
+      const aR = a0 + 0.36;
       const tx = cx + Math.cos(a0) * outerR;
       const ty = cy + Math.sin(a0) * outerR;
       const lx = cx + Math.cos(aL) * innerR;
       const ly = cy + Math.sin(aL) * innerR;
       const rx = cx + Math.cos(aR) * innerR;
       const ry = cy + Math.sin(aR) * innerR;
+
       ctx.fillStyle = i % 2 === 0 ? bladeCol : blade2Col;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
@@ -430,16 +426,70 @@ function ensureBatchedVfxAtlas(scene: Phaser.Scene): void {
       ctx.lineTo(rx, ry);
       ctx.closePath();
       ctx.fill();
+
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      ctx.lineTo(tx, ty);
+      ctx.lineTo(rx, ry);
+      ctx.stroke();
     }
-    ctx.fillStyle = '#ffffff';
+
+    // Center hub ring + hollow ninja throwing-star hole
+    ctx.fillStyle = coreRingCol;
     ctx.beginPath();
-    ctx.arc(cx, cy, 2.4, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 3.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 1.35, 0, Math.PI * 2);
     ctx.fill();
     addFrame(name, x, y, size, size);
   };
 
-  drawStarFrame(VFX_FRAME.SHURIKEN_BLUE, 236, 36, 11, 'rgba(56,189,248,0.5)', '#2563eb', '#38bdf8', '#bae6fd');
-  drawStarFrame(VFX_FRAME.SHURIKEN_SHADOW, 276, 36, 9, 'rgba(168,85,247,0.52)', '#c084fc', '#a855f7', '#f5d0fe');
+  // Lv.1-5 Steel/Ice-Cyan Shuriken Star (replaces static knife so Ninja throws real spinning stars!)
+  drawStarFrame(
+    VFX_FRAME.SHURIKEN_KNIFE,
+    166,
+    36,
+    36,
+    10.5,
+    'rgba(148, 224, 255, 0.42)',
+    'rgba(226, 232, 240, 0.36)',
+    '#94a3b8',
+    '#cbd5e1',
+    '#f8fafc',
+    '#38bdf8',
+  );
+  // Lv.6+ Iconic Blue Ilbi Throwing Star
+  drawStarFrame(
+    VFX_FRAME.SHURIKEN_BLUE,
+    210,
+    36,
+    40,
+    12.5,
+    'rgba(56, 189, 248, 0.62)',
+    'rgba(125, 211, 252, 0.55)',
+    '#1d4ed8',
+    '#38bdf8',
+    '#e0f2fe',
+    '#ffffff',
+  );
+  // Lv.6+ Shadow Partner Violet Star
+  drawStarFrame(
+    VFX_FRAME.SHURIKEN_SHADOW,
+    256,
+    36,
+    38,
+    11.0,
+    'rgba(168, 85, 247, 0.62)',
+    'rgba(216, 180, 254, 0.52)',
+    '#7c3aed',
+    '#a855f7',
+    '#f5d0fe',
+    '#ffffff',
+  );
 
   // Magic Arcane Orb
   {
@@ -757,6 +807,344 @@ function ensureBatchedVfxAtlas(scene: Phaser.Scene): void {
     ctx.restore();
     addFrame(VFX_FRAME.DECAL_SCORCH, x, y, w, h);
   }
+
+  // --- Row 5 (y=312..392): Rotatable Artillery Gun Turrets (pointing +X, pivot at x+36, y+32) ---
+  // 1. Lv.1 Swivel Catapult / Sling Launcher
+  {
+    const x = 6;
+    const y = 312;
+    const w = 116;
+    const h = 64;
+    const px = x + 36;
+    const py = y + 32;
+
+    // Swivel oak timber chassis
+    ctx.fillStyle = '#5c361c';
+    ctx.strokeStyle = '#181416';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(px - 18, py - 12, 34, 24, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Side oak rail beams
+    ctx.fillStyle = '#8b542c';
+    ctx.beginPath();
+    ctx.roundRect(px - 16, py - 11, 30, 5, 2);
+    ctx.roundRect(px - 16, py + 6, 30, 5, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Throwing arm extending toward +X
+    ctx.fillStyle = '#c48344';
+    ctx.beginPath();
+    ctx.roundRect(px - 4, py - 3.6, 36, 7.2, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // Iron-banded boulder cup & loaded stone at +X tip
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.arc(px + 31, py, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    const sg = ctx.createRadialGradient(px + 29, py - 2, 1, px + 31, py, 8);
+    sg.addColorStop(0, '#e2e8f0');
+    sg.addColorStop(0.6, '#94a3b8');
+    sg.addColorStop(1, '#475569');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.arc(px + 31, py, 7.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Central brass axle bolt
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.arc(px, py, 6.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.arc(px, py, 3.0, 0, Math.PI * 2);
+    ctx.fill();
+
+    addFrame(VFX_FRAME.TURRET_ARTILLERY_1, x, y, w, h);
+  }
+
+  // 2. Lv.2 Classic Cast-Iron & Gold-Banded Siege Cannon
+  {
+    const x = 130;
+    const y = 312;
+    const w = 116;
+    const h = 64;
+    const px = x + 36;
+    const py = y + 32;
+
+    // Oak carriage cheek behind pivot
+    ctx.fillStyle = '#7c4622';
+    ctx.strokeStyle = '#181416';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(px - 22, py - 10, 32, 20, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Heavy tapered cast-iron barrel pointing +X
+    const bg = ctx.createLinearGradient(px, py - 11, px, py + 11);
+    bg.addColorStop(0, '#64748b');
+    bg.addColorStop(0.32, '#94a3b8');
+    bg.addColorStop(0.68, '#334155');
+    bg.addColorStop(1, '#1e293b');
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.moveTo(px - 10, py - 10.5);
+    ctx.lineTo(px + 42, py - 8.2);
+    ctx.lineTo(px + 42, py + 8.2);
+    ctx.lineTo(px - 10, py + 10.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Rear cascabel pommel knob
+    ctx.fillStyle = '#334155';
+    ctx.beginPath();
+    ctx.arc(px - 13, py, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Burnished gold reinforcing barrel bands
+    ctx.fillStyle = '#eab308';
+    for (const bx of [px - 4, px + 14, px + 34]) {
+      ctx.beginPath();
+      ctx.roundRect(bx, py - 10, 5, 20, 1.5);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Flared brass muzzle mouth with warm inner glow
+    ctx.fillStyle = '#d97706';
+    ctx.beginPath();
+    ctx.ellipse(px + 43, py, 4.2, 9.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#451a03';
+    ctx.beginPath();
+    ctx.ellipse(px + 44, py, 2.2, 5.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Side carriage wheel & brass hub
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.arc(px - 6, py + 9, 6.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.arc(px - 6, py + 9, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    addFrame(VFX_FRAME.TURRET_ARTILLERY_2, x, y, w, h);
+  }
+
+  // 3. Lv.3–5 Triple-Barrel Brass Gatling Machine Cannon
+  {
+    const x = 254;
+    const y = 312;
+    const w = 116;
+    const h = 64;
+    const px = x + 36;
+    const py = y + 32;
+
+    // Armored steel rotary breech housing
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = '#14171f';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(px - 20, py - 13, 30, 26, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    // 3 stacked steel gatling barrels pointing +X
+    const offsets = [-8.5, 0, 8.5];
+    for (const oy of offsets) {
+      const g = ctx.createLinearGradient(px, py + oy - 4, px, py + oy + 4);
+      g.addColorStop(0, '#94a3b8');
+      g.addColorStop(0.4, '#cbd5e1');
+      g.addColorStop(0.75, '#475569');
+      g.addColorStop(1, '#1e293b');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.roundRect(px - 4, py + oy - 3.6, 52, 7.2, 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing brass muzzle tips
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.roundRect(px + 44, py + oy - 3.8, 5, 7.6, 1.5);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Wide golden rotary clamp band tying all 3 barrels
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.roundRect(px + 20, py - 12.5, 8.5, 25, 2.5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#eab308';
+    ctx.beginPath();
+    ctx.roundRect(px + 6, py - 12, 4.5, 24, 1.5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Brass rotary drum gear cap at pivot
+    ctx.fillStyle = '#d97706';
+    ctx.beginPath();
+    ctx.arc(px - 6, py, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.arc(px - 6, py, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    addFrame(VFX_FRAME.TURRET_ARTILLERY_MACHINE, x, y, w, h);
+  }
+
+  // 4. Lv.3–5 Heavy Obsidian & Gold Siege Tank Cannon
+  {
+    const x = 378;
+    const y = 312;
+    const w = 116;
+    const h = 64;
+    const px = x + 36;
+    const py = y + 32;
+
+    // Armored faceted obsidian tank turret cupola
+    ctx.fillStyle = '#1f2937';
+    ctx.strokeStyle = '#0f1218';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.roundRect(px - 24, py - 15, 38, 30, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Gold trim rivets & molten pressure gauge on cupola
+    ctx.fillStyle = '#f97316';
+    ctx.fillRect(px - 16, py - 3, 12, 6);
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(px - 16, py - 3, 12, 6);
+
+    // Massive siege cannon barrel pointing +X
+    ctx.strokeStyle = '#0f1218';
+    ctx.lineWidth = 2.6;
+    const tg = ctx.createLinearGradient(px, py - 13, px, py + 13);
+    tg.addColorStop(0, '#475569');
+    tg.addColorStop(0.28, '#94a3b8');
+    tg.addColorStop(0.65, '#334155');
+    tg.addColorStop(1, '#111827');
+    ctx.fillStyle = tg;
+    ctx.beginPath();
+    ctx.moveTo(px - 6, py - 12.2);
+    ctx.lineTo(px + 50, py - 10.2);
+    ctx.lineTo(px + 50, py + 10.2);
+    ctx.lineTo(px - 6, py + 12.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Heavy burnished-gold siege bands
+    ctx.fillStyle = '#f59e0b';
+    for (const bx of [px - 2, px + 18, px + 38]) {
+      ctx.beginPath();
+      ctx.roundRect(bx, py - 12.4, 5.5, 24.8, 1.8);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Glowing molten siege barrel mouth
+    const mg = ctx.createRadialGradient(px + 52, py, 1, px + 52, py, 11);
+    mg.addColorStop(0, 'rgba(255, 243, 176, 0.98)');
+    mg.addColorStop(0.45, 'rgba(249, 115, 22, 0.85)');
+    mg.addColorStop(1, 'rgba(249, 115, 22, 0)');
+    ctx.fillStyle = mg;
+    ctx.beginPath();
+    ctx.arc(px + 52, py, 11, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ea580c';
+    ctx.beginPath();
+    ctx.ellipse(px + 51, py, 4.8, 10.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.ellipse(px + 52, py, 2.5, 6.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    addFrame(VFX_FRAME.TURRET_ARTILLERY_TANK, x, y, w, h);
+  }
+
+  // --- Row 6 (y=396..464): Tapered Ninja Throwing Star Slipstream Trails (pointing +X, head at x+86) ---
+  const drawShurikenTrail = (name: string, x: number, y: number, headCol: string, midCol: string, tailCol: string) => {
+    const w = 96;
+    const h = 22;
+    const cy = y + h / 2;
+    const headX = x + 86;
+    const tailX = x + 6;
+    const grad = ctx.createLinearGradient(tailX, cy, headX, cy);
+    grad.addColorStop(0, tailCol);
+    grad.addColorStop(0.55, midCol);
+    grad.addColorStop(1, headCol);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(tailX, cy);
+    ctx.quadraticCurveTo(x + 56, cy - 8.5, headX, cy - 3.2);
+    ctx.lineTo(headX + 4, cy);
+    ctx.lineTo(headX, cy + 3.2);
+    ctx.quadraticCurveTo(x + 56, cy + 8.5, tailX, cy);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp bright center wind filament
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x + 28, cy);
+    ctx.lineTo(headX, cy);
+    ctx.stroke();
+
+    addFrame(name, x, y, w, h);
+  };
+
+  drawShurikenTrail(
+    VFX_FRAME.SHURIKEN_TRAIL_STEEL,
+    8,
+    396,
+    'rgba(241, 245, 249, 0.85)',
+    'rgba(125, 211, 252, 0.45)',
+    'rgba(125, 211, 252, 0)',
+  );
+  drawShurikenTrail(
+    VFX_FRAME.SHURIKEN_TRAIL_BLUE,
+    112,
+    396,
+    'rgba(224, 242, 254, 0.95)',
+    'rgba(56, 189, 248, 0.65)',
+    'rgba(37, 99, 235, 0)',
+  );
+  drawShurikenTrail(
+    VFX_FRAME.SHURIKEN_TRAIL_SHADOW,
+    216,
+    396,
+    'rgba(245, 208, 254, 0.92)',
+    'rgba(168, 85, 247, 0.62)',
+    'rgba(109, 40, 217, 0)',
+  );
 
   ctx.restore();
   tex.refresh();
