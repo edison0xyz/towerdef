@@ -487,7 +487,7 @@ function applyEnemyStun(state: GameState, enemy: EnemyEntity, rawDuration: numbe
 function getSoldierFormationOffset(slotIndex: number, count: number): Vec2 {
   if (count <= 1) return { x: 0, y: 0 };
   if (count === 2) {
-    return slotIndex === 0 ? { x: -13, y: -7 } : { x: 13, y: 7 };
+    return slotIndex === 0 ? { x: -13, y: -6 } : { x: 13, y: 6 };
   }
   if (count === 3) {
     const pts = [
@@ -499,22 +499,22 @@ function getSoldierFormationOffset(slotIndex: number, count: number): Vec2 {
   }
   if (count === 4) {
     const pts = [
-      { x: -15, y: -11 },
-      { x: 15, y: -11 },
-      { x: -15, y: 11 },
-      { x: 15, y: 11 },
+      { x: -15, y: -10 },
+      { x: 15, y: -10 },
+      { x: -15, y: 10 },
+      { x: 15, y: 10 },
     ];
     return pts[slotIndex % 4];
   }
-  // 5-soldier Royal Citadel shield wall across the wide lane
-  const pts = [
-    { x: 0, y: -16 },
-    { x: -20, y: -4 },
-    { x: 20, y: -4 },
-    { x: -13, y: 13 },
-    { x: 13, y: 13 },
-  ];
-  return pts[slotIndex % 5];
+  // 2-rank phalanx shield wall for 5..10 soldiers across the road
+  const perRow = Math.ceil(count / 2);
+  const row = Math.floor(slotIndex / perRow);
+  const col = slotIndex % perRow;
+  const rowCount = row === 0 ? perRow : count - perRow;
+  const spacingX = rowCount >= 5 ? 14 : 16;
+  const x = (col - (rowCount - 1) / 2) * spacingX + (row === 1 ? 5 : -5);
+  const y = row === 0 ? -12 : 12;
+  return { x, y };
 }
 
 function spawnBarracksSoldier(
@@ -524,7 +524,7 @@ function spawnBarracksSoldier(
   spawnAtGate: boolean,
 ): SoldierEntity {
   const stats = getTowerStats(tower);
-  const count = stats.soldierCount ?? tower.level;
+  const count = stats.soldierCount ?? tower.level * 2;
   const offset = getSoldierFormationOffset(slotIndex, count);
   const rx = (tower.rallyX ?? tower.x) + offset.x;
   const ry = (tower.rallyY ?? tower.y + 32) + offset.y;
@@ -583,7 +583,7 @@ export function setBarracksRally(state: GameState, towerId: number, clickX: numb
 
   tower.rallyX = tx;
   tower.rallyY = ty;
-  const count = stats.soldierCount ?? tower.level;
+  const count = stats.soldierCount ?? tower.level * 2;
   for (const s of state.soldiers) {
     if (s.towerId !== tower.id) continue;
     releaseSoldierEngagement(state, s);
@@ -668,7 +668,7 @@ export function upgradeTower(state: GameState, towerId: number): boolean {
   }
 
   if (tower.type === 'barracks') {
-    const newCount = nextStats.soldierCount ?? Math.min(5, tower.level);
+    const newCount = nextStats.soldierCount ?? Math.min(10, tower.level * 2);
     const timers = tower.respawnTimers ?? [];
     while (timers.length < newCount) timers.push(0);
     tower.respawnTimers = timers;
@@ -1339,7 +1339,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
 
     // 4-0. Barracks — respawns fallen infantry up to Lv.1 (1) .. Lv.5 (5)
     if (tower.type === 'barracks') {
-      const maxTroops = stats.soldierCount ?? tower.level;
+      const maxTroops = stats.soldierCount ?? tower.level * 2;
       if (!tower.respawnTimers) {
         tower.respawnTimers = Array.from({ length: maxTroops }, () => 0);
       }
