@@ -6,8 +6,9 @@ export interface Vec2 {
 export type TowerType = 'archer' | 'barracks' | 'ice' | 'mage' | 'artillery' | 'hydra';
 export type DamageSourceKey = TowerType | 'hero' | 'spells';
 export type ArcherSpecialization = 'multishot' | 'rapid';
+export type ArtillerySpecialization = 'machine_cannon' | 'tank_cannon';
 export type HydraSpecialization = 'fireblast' | 'tri_hydra';
-export type TowerSpecialization = ArcherSpecialization | HydraSpecialization;
+export type TowerSpecialization = ArcherSpecialization | ArtillerySpecialization | HydraSpecialization;
 export type HeroId = 'gerald' | 'lyra' | 'ninja';
 export type HeroWeaponSpec = 'greatsword' | 'polearm' | 'twin_bow' | 'greatbow' | 'dual_katana' | 'claw';
 
@@ -104,7 +105,8 @@ export interface TowerLevelStats {
   knockbackCooldown?: number;
   knockbackMaxTargets?: number;
   knockbackDistance?: number;
-  // Unified Lv.4+ signature active spell stats (5-8s CD)
+  secondaryRange?: number;
+  // Standardized Lv.1–5 Secondary Skill (7s -> 6s -> 5s CD; Artillery Catapult 5s)
   spellName?: string;
   spellCooldown?: number;
   spellDamage?: number;
@@ -113,6 +115,15 @@ export interface TowerLevelStats {
   spellStunDuration?: number;
   spellHealFraction?: number;
   spellBuffDuration?: number;
+  // Standardized Lv.5 Ultimate Skill (10s CD, grand animation + SFX)
+  ultimateName?: string;
+  ultimateDescription?: string;
+  ultimateCooldown?: number;
+  ultimateDamage?: number;
+  ultimateRadius?: number;
+  ultimateDuration?: number;
+  ultimateCount?: number;
+  ultimateChainCount?: number;
   soldierCount?: number;
   soldierHp?: number;
   soldierDamage?: number;
@@ -127,10 +138,15 @@ export interface TowerSpecializationDef<T extends TowerSpecialization = TowerSpe
   shortName: string;
   description: string;
   accentColor: number;
-  stats: TowerLevelStats;
+  lv3Stats: TowerLevelStats;
+  lv4Name: string;
+  lv4Description: string;
+  lv4Stats: TowerLevelStats;
   lv5Name: string;
   lv5Description: string;
   lv5Stats: TowerLevelStats;
+  /** Alias for lv3Stats (initial specialization tier at Lv.3) */
+  stats: TowerLevelStats;
 }
 
 export interface TowerDefinition {
@@ -138,12 +154,12 @@ export interface TowerDefinition {
   name: string;
   shortName: string;
   description: string;
+  lv3Name?: string;
+  lv3Description?: string;
   lv4Name?: string;
   lv4Description?: string;
   lv5Name?: string;
   lv5Description?: string;
-  lv6Name?: string;
-  lv6Description?: string;
   damageType: DamageType;
   accentColor: number;
   canHitFlying: boolean;
@@ -228,7 +244,7 @@ export interface TowerEntity {
   id: number;
   plotId: string;
   type: TowerType;
-  level: 1 | 2 | 3 | 4 | 5 | 6;
+  level: 1 | 2 | 3 | 4 | 5;
   specialization?: TowerSpecialization;
   targeting: TargetingMode;
   x: number;
@@ -237,6 +253,7 @@ export interface TowerEntity {
   cooldown: number;
   maxCooldown: number;
   secondaryCooldown: number;
+  ultimateCooldown: number;
   fireAnim: number;
   aimAngle: number;
   burstRemaining?: number;
@@ -297,7 +314,12 @@ export interface HeroEntity {
   rallyCooldown: number;
   rallyActiveTimer: number;
   rallyDamageBonus: number;
-  // Ninja Shadow Partner trailing coordinates & animation mirror
+  // Shinobi Lv.5+ Map-Wide Shadow Tempo Aura (Crit Rate + Attack Speed for ALL towers incl. Mages!)
+  shadowAuraCooldown: number;
+  shadowAuraActiveTimer: number;
+  shadowAuraCritBonus: number;
+  shadowAuraSpeedBonus: number;
+  // Shinobi Shadow Partner trailing coordinates & animation mirror
   shadowX: number;
   shadowY: number;
   shadowAttackAnim: number;
@@ -325,7 +347,7 @@ export interface SoldierEntity {
   hurtFlash: number;
   attackAnim: number;
   regenDelay: number;
-  level: 1 | 2 | 3 | 4 | 5 | 6;
+  level: 1 | 2 | 3 | 4 | 5;
   critChance: number;
   buffTimer?: number;
 }
@@ -364,6 +386,9 @@ export interface EnemyEntity {
   freezeTimer: number;
   stunTimer: number;
   burnTimer: number;
+  burnDps: number;
+  burnTickTimer: number;
+  burnSource?: DamageSourceKey;
   shockTimer: number;
   facing: number;
   hurtFlash: number;
@@ -375,7 +400,21 @@ export interface EnemyEntity {
 export interface ProjectileEntity {
   id: number;
   kind: 'arrow' | 'magic' | 'shell' | 'icicle' | 'javelin' | 'fireball' | 'shuriken';
-  variant?: 'normal' | 'volley' | 'rapid' | 'lv4' | 'fireblast' | 'tri_hydra' | 'knife' | 'blue_star' | 'shadow_star';
+  variant?:
+    | 'normal'
+    | 'volley'
+    | 'rapid'
+    | 'lv4'
+    | 'fireblast'
+    | 'tri_hydra'
+    | 'knife'
+    | 'blue_star'
+    | 'shadow_star'
+    | 'stone'
+    | 'catapult'
+    | 'machine'
+    | 'tank'
+    | 'inferno_bolt';
   source?: DamageSourceKey;
   armorPierce?: number;
   fromX: number;
@@ -394,6 +433,9 @@ export interface ProjectileEntity {
   burnDps?: number;
   burnDuration?: number;
   stunDuration?: number;
+  chainCount?: number;
+  chainRadius?: number;
+  chainFalloff?: number;
   bouncesRemaining?: number;
   bounceRadius?: number;
   bounceDamageMult?: number;
@@ -420,6 +462,37 @@ export interface BurnZone {
   maxDuration: number;
 }
 
+export interface StormZone {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  damagePerStrike: number;
+  remaining: number;
+  maxDuration: number;
+  strikeTimer: number;
+  critChance: number;
+}
+
+export interface AvalancheEntity {
+  id: number;
+  fromX: number;
+  fromY: number;
+  x: number;
+  y: number;
+  angle: number;
+  speed: number;
+  distanceTraveled: number;
+  maxDistance: number;
+  radius: number;
+  damage: number;
+  freezeDuration: number;
+  slowFactor: number;
+  slowDuration: number;
+  critChance: number;
+  hitEnemyIds: number[];
+}
+
 export interface PendingMeteor {
   id: number;
   targetX: number;
@@ -440,6 +513,24 @@ export interface SpellState {
   type: SpellType;
   cooldownRemaining: number;
   maxCooldown: number;
+}
+
+export type LootboxRewardType = 'gold' | 'attack_speed' | 'damage';
+
+export interface LootboxEntity {
+  id: number;
+  x: number;
+  y: number;
+  reward: LootboxRewardType;
+  age: number;
+  ttl: number;
+}
+
+export interface ActiveLootBuffs {
+  attackSpeedTimer: number;
+  attackSpeedBonus: number;
+  damageTimer: number;
+  damageBonus: number;
 }
 
 export type GameEvent =
@@ -476,6 +567,71 @@ export type GameEvent =
       strikes: Vec2[];
     }
   | {
+      type: 'mage_thunder_spear';
+      fromX: number;
+      fromY: number;
+      toX: number;
+      toY: number;
+    }
+  | {
+      type: 'ult_mage_storm';
+      x: number;
+      y: number;
+      radius: number;
+      duration: number;
+    }
+  | {
+      type: 'ult_mage_storm_bolt';
+      x: number;
+      y: number;
+      targetX: number;
+      targetY: number;
+    }
+  | {
+      type: 'ult_ice_avalanche';
+      id: number;
+      x: number;
+      y: number;
+      angle: number;
+      maxDistance: number;
+      radius: number;
+    }
+  | {
+      type: 'ult_archer_rain';
+      x: number;
+      y: number;
+      radius: number;
+      arrowCount: number;
+    }
+  | {
+      type: 'ult_fire_inferno';
+      x: number;
+      y: number;
+      mapRadius: number;
+      boltCount: number;
+    }
+  | {
+      type: 'ult_artillery_bombardment';
+      x: number;
+      y: number;
+      targets: Vec2[];
+      radius: number;
+    }
+  | {
+      type: 'ult_barracks_charge';
+      x: number;
+      y: number;
+      radius: number;
+    }
+  | {
+      type: 'hero_shinobi_aura';
+      x: number;
+      y: number;
+      critPct: number;
+      speedPct: number;
+      duration: number;
+    }
+  | {
       type: 'hydra_inferno_nova';
       x: number;
       y: number;
@@ -498,6 +654,7 @@ export type GameEvent =
   | { type: 'enemy_healed'; x: number; y: number; radius: number; amount: number }
   | {
       type: 'damage_dealt';
+      enemyId?: number;
       x: number;
       y: number;
       amount: number;
@@ -531,6 +688,17 @@ export type GameEvent =
   | { type: 'wave_started'; wave: number; earlyBonusGold: number }
   | { type: 'wave_cleared'; wave: number; bonusGold: number }
   | { type: 'spell_cast'; spell: SpellType; x: number; y: number }
+  | { type: 'lootbox_spawned'; id: number; x: number; y: number; reward: LootboxRewardType }
+  | {
+      type: 'lootbox_opened';
+      id: number;
+      x: number;
+      y: number;
+      reward: LootboxRewardType;
+      goldAmount?: number;
+      bonusPct?: number;
+      duration?: number;
+    }
   | { type: 'game_ended'; status: 'victory' | 'defeat'; score: number; stars: number };
 
 export interface GameState {
@@ -561,6 +729,13 @@ export interface GameState {
   projectiles: ProjectileEntity[];
   pendingMeteors: PendingMeteor[];
   burnZones: BurnZone[];
+  stormZones: StormZone[];
+  avalanches: AvalancheEntity[];
+  lootboxes: LootboxEntity[];
+  lootboxSpawnTimer: number;
+  lootBuffs: ActiveLootBuffs;
+  lastLeakTime: number;
+  lootboxesOpened: number;
   spells: Record<SpellType, SpellState>;
   damageStats: Record<DamageSourceKey, number>;
   rampageMode: boolean;

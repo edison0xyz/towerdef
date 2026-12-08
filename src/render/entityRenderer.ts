@@ -188,17 +188,18 @@ export function drawProjectile(g: Phaser.GameObjects.Graphics, p: ProjectileEnti
     g.fillStyle(0xe9d5ff, 0.65);
     g.fillCircle(p.x - cos * 10, p.y - sin * 10, 4.2);
   } else if (p.kind === 'fireball') {
-    // Fluid teardrop blazing Fireball comet with licking flame envelope & incandescent core!
+    // Fluid teardrop blazing Fireball comet (plus blazing Inferno Ultimate firebolts!)
     const isBlast = p.variant === 'fireblast';
-    const r = isBlast ? 13 : p.variant === 'tri_hydra' ? 7.5 : 9.2;
+    const isInferno = p.variant === 'inferno_bolt';
+    const r = isBlast ? 13 : isInferno ? 10.5 : p.variant === 'tri_hydra' ? 7.5 : 9.2;
     const perpX = -sin;
     const perpY = cos;
     const flicker = Math.sin(p.elapsed * 42 + p.id) * (r * 0.22);
 
     // Tapered outer crimson-orange teardrop flame wake
-    const tailTipX = p.x - cos * (r * 3.8);
-    const tailTipY = p.y - sin * (r * 3.8) + flicker;
-    g.fillStyle(0xb91c1c, 0.36);
+    const tailTipX = p.x - cos * (r * (isInferno ? 4.4 : 3.8));
+    const tailTipY = p.y - sin * (r * (isInferno ? 4.4 : 3.8)) + flicker;
+    g.fillStyle(isInferno ? 0xdc2626 : 0xb91c1c, isInferno ? 0.48 : 0.36);
     g.fillTriangle(
       tailTipX,
       tailTipY,
@@ -207,7 +208,7 @@ export function drawProjectile(g: Phaser.GameObjects.Graphics, p: ProjectileEnti
       p.x - perpX * (r * 1.45),
       p.y - perpY * (r * 1.45),
     );
-    g.fillStyle(0xff5a1f, 0.62);
+    g.fillStyle(0xff5a1f, 0.66);
     g.fillTriangle(
       p.x - cos * (r * 2.7),
       p.y - sin * (r * 2.7) - flicker * 0.6,
@@ -216,7 +217,7 @@ export function drawProjectile(g: Phaser.GameObjects.Graphics, p: ProjectileEnti
       p.x - perpX * (r * 1.08),
       p.y - perpY * (r * 1.08),
     );
-    g.fillStyle(0xffb703, 0.85);
+    g.fillStyle(0xffb703, 0.88);
     g.fillTriangle(
       p.x - cos * (r * 1.75),
       p.y - sin * (r * 1.75),
@@ -227,40 +228,76 @@ export function drawProjectile(g: Phaser.GameObjects.Graphics, p: ProjectileEnti
     );
 
     // Outer blazing corona & white-hot leading core
-    g.fillStyle(0xff4500, 0.42);
-    g.fillCircle(p.x, p.y, r * 1.55);
-    g.fillStyle(0xff7b1f, 0.95);
+    g.fillStyle(0xff4500, isInferno ? 0.56 : 0.42);
+    g.fillCircle(p.x, p.y, r * 1.65);
+    g.fillStyle(0xff7b1f, 0.96);
     g.fillCircle(p.x, p.y, r);
     g.fillStyle(0xffe478, 1);
     g.fillCircle(p.x + cos * (r * 0.22), p.y + sin * (r * 0.22), r * 0.68);
     g.fillStyle(0xffffff, 0.98);
     g.fillCircle(p.x + cos * (r * 0.28), p.y + sin * (r * 0.28), r * 0.36);
   } else {
-    // Artillery shell (Lv.4 Siege Cannon fires a fast, heavy forged-iron cannonball with molten smoke trail!)
-    const isCannon = p.variant === 'lv4';
+    // Artillery projectiles: Stone (Lv.1-2 basic), Catapult Boulder (5s secondary), Machine Cannon, or Siege Tank shell!
+    const isStone = p.variant === 'stone';
+    const isCatapult = p.variant === 'catapult';
+    const isMachine = p.variant === 'machine';
+    const isTank = p.variant === 'tank' || p.variant === 'lv4';
     const linearX = p.fromX + (p.targetX - p.fromX) * p.progress;
     const linearY = p.fromY + (p.targetY - p.fromY) * p.progress;
-    g.fillStyle(0x141a12, 0.38);
-    g.fillEllipse(linearX, linearY + 4, isCannon ? 24 : 18, isCannon ? 12 : 9);
+    g.fillStyle(0x141a12, 0.36);
+    g.fillEllipse(linearX, linearY + 4, isCatapult ? 28 : isTank ? 24 : isMachine ? 14 : 18, isCatapult ? 14 : 10);
 
-    // Trailing dark gunpowder smoke & fire sparks
-    g.fillStyle(isCannon ? 0x3b3532 : 0x524c48, 0.55);
-    g.fillCircle(p.x - cos * 22, p.y - sin * 22, isCannon ? 10 : 7.5);
-    g.fillStyle(isCannon ? 0xff6b24 : 0x7c746e, 0.68);
-    g.fillCircle(p.x - cos * 12, p.y - sin * 12, isCannon ? 8.5 : 6);
-    // Heavy black-iron cannonball (Lv4) or mortar shell
-    g.fillStyle(isCannon ? 0xff4f1a : 0xff6f1f, isCannon ? 0.55 : 0.45);
-    g.fillCircle(p.x, p.y, isCannon ? 15 : 11);
-    g.fillStyle(isCannon ? 0x1d2026 : 0x23262d, 1);
-    g.fillCircle(p.x, p.y, isCannon ? 10.5 : 8);
-    g.lineStyle(1.8, isCannon ? 0xffa83c : 0x5c6270, 1);
-    g.strokeCircle(p.x, p.y, isCannon ? 10.5 : 8);
-    // Metallic iron cannonball highlight glint
-    g.fillStyle(isCannon ? 0x94a3b8 : 0xffaa2b, 0.9);
-    g.fillCircle(p.x - 3, p.y - 3, isCannon ? 3.2 : 2.6);
-    if (!isCannon) {
-      g.fillStyle(0xfff6a6, 1);
-      g.fillCircle(p.x - cos * 4 + 2, p.y - sin * 4 - 4, 2);
+    if (isStone) {
+      // Craggy hurled stone boulder
+      g.fillStyle(0x6b7280, 0.45);
+      g.fillCircle(p.x - cos * 12, p.y - sin * 12, 5.5);
+      g.fillStyle(0x78716c, 1);
+      g.fillCircle(p.x, p.y, 7.8);
+      g.lineStyle(1.6, 0x44403c, 1);
+      g.strokeCircle(p.x, p.y, 7.8);
+      g.fillStyle(0xd6d3d1, 0.85);
+      g.fillCircle(p.x - 2.4, p.y - 2.4, 2.5);
+    } else if (isCatapult) {
+      // Giant flaming long-range catapult boulder
+      g.fillStyle(0x3b3532, 0.55);
+      g.fillCircle(p.x - cos * 26, p.y - sin * 26, 11.5);
+      g.fillStyle(0xff6b24, 0.72);
+      g.fillCircle(p.x - cos * 14, p.y - sin * 14, 10);
+      g.fillStyle(0xff4500, 0.55);
+      g.fillCircle(p.x, p.y, 17);
+      g.fillStyle(0x44403c, 1);
+      g.fillCircle(p.x, p.y, 11.5);
+      g.lineStyle(2.2, 0xffa83c, 0.95);
+      g.strokeCircle(p.x, p.y, 11.5);
+      g.fillStyle(0xffe066, 0.95);
+      g.fillCircle(p.x - 3, p.y - 3, 3.8);
+    } else if (isMachine) {
+      // Fast gleaming brass autocannon round
+      g.lineStyle(3.2, 0xfbbf24, 0.6);
+      g.beginPath();
+      g.moveTo(p.x - cos * 24, p.y - sin * 24);
+      g.lineTo(p.x - cos * 4, p.y - sin * 4);
+      g.strokePath();
+      g.fillStyle(0xf59e0b, 0.45);
+      g.fillCircle(p.x, p.y, 9.5);
+      g.fillStyle(0x27272a, 1);
+      g.fillCircle(p.x, p.y, 6.2);
+      g.fillStyle(0xfef08a, 1);
+      g.fillCircle(p.x + cos * 2.5, p.y + sin * 2.5, 2.8);
+    } else {
+      // Siege Tank heavy glowing iron cannonball
+      g.fillStyle(0x3b3532, 0.58);
+      g.fillCircle(p.x - cos * 22, p.y - sin * 22, isTank ? 10 : 7.5);
+      g.fillStyle(isTank ? 0xff6b24 : 0x7c746e, 0.72);
+      g.fillCircle(p.x - cos * 12, p.y - sin * 12, isTank ? 8.5 : 6);
+      g.fillStyle(isTank ? 0xff4f1a : 0xff6f1f, 0.55);
+      g.fillCircle(p.x, p.y, isTank ? 15 : 11);
+      g.fillStyle(0x1d2026, 1);
+      g.fillCircle(p.x, p.y, isTank ? 10.5 : 8);
+      g.lineStyle(1.8, isTank ? 0xffa83c : 0x5c6270, 1);
+      g.strokeCircle(p.x, p.y, isTank ? 10.5 : 8);
+      g.fillStyle(isTank ? 0xfde047 : 0xffaa2b, 0.9);
+      g.fillCircle(p.x - 3, p.y - 3, isTank ? 3.2 : 2.6);
     }
   }
 }

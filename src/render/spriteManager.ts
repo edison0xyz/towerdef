@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import type { EnemyEntity, GameState, HeroEntity, MapId, SoldierEntity, TowerEntity } from '../rules/types.ts';
 import { getMapDef } from '../rules/maps.ts';
-import { getTowerByPlot, isSoldierInspiredByHero, isTowerRalliedByWarrior } from '../rules/simulation.ts';
+import { isSoldierInspiredByHero, isTowerEmpoweredByShinobi, isTowerRalliedByWarrior } from '../rules/simulation.ts';
 
 export const SPRITE_KEYS = [
   'tower-archer-1',
@@ -109,6 +109,14 @@ export class SpriteManager {
   private enemySprites = new Map<number, Phaser.GameObjects.Image>();
   private soldierSprites = new Map<number, Phaser.GameObjects.Image>();
   private meteorSprites = new Map<number, Phaser.GameObjects.Image>();
+  private enemySpritePool: Phaser.GameObjects.Image[] = [];
+  private soldierSpritePool: Phaser.GameObjects.Image[] = [];
+  private meteorSpritePool: Phaser.GameObjects.Image[] = [];
+  private activeTowerIds = new Set<number>();
+  private activeSoldierIds = new Set<number>();
+  private activeEnemyIds = new Set<number>();
+  private activeMeteorIds = new Set<number>();
+  private occupiedPlotIds = new Set<string>();
   private caveSprites: Phaser.GameObjects.Image[] = [];
   private heroSprite: Phaser.GameObjects.Image;
   private shadowPartnerSprite: Phaser.GameObjects.Image;
@@ -186,12 +194,16 @@ export class SpriteManager {
       this.castleSprite.clearTint();
     }
 
-    // 0. Empty carved stone build plots
+    // 0. Empty carved stone build plots (O(T + P) via reusable Set instead of O(P * T))
     const mapDef = getMapDef(this.mapId);
+    this.occupiedPlotIds.clear();
+    for (let i = 0; i < state.towers.length; i++) {
+      this.occupiedPlotIds.add(state.towers[i].plotId);
+    }
     for (const plot of mapDef.plots) {
       const spr = this.plotSprites.get(plot.id);
       if (!spr) continue;
-      const occupied = Boolean(getTowerByPlot(state, plot.id));
+      const occupied = this.occupiedPlotIds.has(plot.id);
       spr.setVisible(!occupied);
       if (!occupied) {
         const isSelected = selectedPlotId === plot.id;
@@ -205,53 +217,56 @@ export class SpriteManager {
     }
 
     // 1. Towers
-    const activeTowerIds = new Set<number>();
+    this.activeTowerIds.clear();
+    const shinobiAuraActive = isTowerEmpoweredByShinobi(state);
     for (const tower of state.towers) {
-      activeTowerIds.add(tower.id);
+      this.activeTowerIds.add(tower.id);
       const rallied = isTowerRalliedByWarrior(state, tower.type);
-      this.syncTower(tower, timeSec, tower.id === selectedTowerId, getTowerPopScale(tower.id), rallied);
+      this.syncTower(tower, timeSec, tower.id === selectedTowerId, getTowerPopScale(tower.id), rallied, shinobiAuraActive);
     }
     for (const [id, spr] of this.towerSprites.entries()) {
-      if (!activeTowerIds.has(id)) {
+      if (!this.activeTowerIds.has(id)) {
         spr.destroy();
         this.towerSprites.delete(id);
       }
     }
 
-    // 2. Soldiers (from Reinforcements spell)
-    const activeSoldierIds = new Set<number>();
+    // 2. Soldiers (pooled sprites)
+    this.activeSoldierIds.clear();
     for (const soldier of state.soldiers) {
-      activeSoldierIds.add(soldier.id);
+      this.activeSoldierIds.add(soldier.id);
       const inspired = isSoldierInspiredByHero(state, soldier);
       this.syncSoldier(soldier, inspired);
     }
     for (const [id, spr] of this.soldierSprites.entries()) {
-      if (!activeSoldierIds.has(id)) {
-        spr.destroy();
+      if (!this.activeSoldierIds.has(id)) {
+        spr.setVisible(false).clearTint();
+        this.soldierSpritePool.push(spr);
         this.soldierSprites.delete(id);
       }
     }
 
-    // 3. Hero (Sir Gerald with sword-fighting animations!)
+    // 3. Hero
     this.syncHero(state.hero, timeSec, heroSelected);
 
-    // 4. Monsters (multi-pose walking + chilled frost visuals!)
-    const activeEnemyIds = new Set<number>();
+    // 4. Monsters (pooled sprites)
+    this.activeEnemyIds.clear();
     for (const enemy of state.enemies) {
-      activeEnemyIds.add(enemy.id);
+      this.activeEnemyIds.add(enemy.id);
       this.syncEnemy(enemy, timeSec);
     }
     for (const [id, spr] of this.enemySprites.entries()) {
-      if (!activeEnemyIds.has(id)) {
-        spr.destroy();
+      if (!this.activeEnemyIds.has(id)) {
+        spr.setVisible(false).clearTint();
+        this.enemySpritePool.push(spr);
         this.enemySprites.delete(id);
       }
     }
 
-    // 5. Hand-painted Falling Meteors
-    const activeMeteorIds = new Set<number>();
+    // 5. Hand-painted Falling Meteors (pooled sprites)
+    this.activeMeteorIds.clear();
     for (const m of state.pendingMeteors) {
-      activeMeteorIds.add(m.id);
+      this.activeMeteorIds.add(m.id);
       const t = Math.min(1, m.elapsed / m.duration);
       const startX = m.targetX - 210;
       const startY = m.targetY - 410;
@@ -260,7 +275,12 @@ export class SpriteManager {
 
       let spr = this.meteorSprites.get(m.id);
       if (!spr) {
-        spr = this.scene.add.image(curX, curY, 'fx-meteor').setDepth(34);
+        const pooled = this.meteorSpritePool.pop();
+        if (pooled) {
+          spr = pooled.setPosition(curX, curY).setVisible(true).setDepth(34);
+        } else {
+          spr = this.scene.add.image(curX, curY, 'fx-meteor').setDepth(34);
+        }
         this.meteorSprites.set(m.id, spr);
       }
       spr.setPosition(curX, curY);
@@ -276,8 +296,9 @@ export class SpriteManager {
       this.groundFxGraphics.fillEllipse(m.targetX, m.targetY + 4, 24 + t * 44, 12 + t * 22);
     }
     for (const [id, spr] of this.meteorSprites.entries()) {
-      if (!activeMeteorIds.has(id)) {
-        spr.destroy();
+      if (!this.activeMeteorIds.has(id)) {
+        spr.setVisible(false);
+        this.meteorSpritePool.push(spr);
         this.meteorSprites.delete(id);
       }
     }
@@ -330,15 +351,176 @@ export class SpriteManager {
       this.groundFxGraphics.lineStyle(2.0, 0xff7b29, 0.58 * fade * pulse);
       this.groundFxGraphics.strokeEllipse(bz.x, bz.y + 4, rx * 1.92, ry * 1.92);
     }
+
+    // 5c. Random Battlefield Lootboxes (clickable treasure chests with pulsing aura & sparkles)
+    for (const lb of state.lootboxes) {
+      const rem = lb.ttl - lb.age;
+      // Blink rapidly in final 4.5s to signal imminent despawn
+      const blink = rem < 4.5 ? (Math.sin(timeSec * 18) > -0.25 ? 1 : 0.32) : 1;
+      const popIn = Math.min(1, lb.age / 0.24);
+      const bob = Math.sin(timeSec * 5.2 + lb.id * 1.7) * 3.5;
+      const pulse = 0.8 + Math.sin(timeSec * 6.5 + lb.id) * 0.2;
+      const glowColor =
+        lb.reward === 'attack_speed' ? 0x38bdf8 : lb.reward === 'damage' ? 0xff6b35 : 0xffd24c;
+
+      // Ground halo beacon
+      this.groundFxGraphics.fillStyle(glowColor, 0.2 * pulse * blink);
+      this.groundFxGraphics.fillEllipse(lb.x, lb.y + 8, 56 * popIn, 32 * popIn);
+      this.groundFxGraphics.lineStyle(2.2, glowColor, 0.85 * pulse * blink);
+      this.groundFxGraphics.strokeEllipse(lb.x, lb.y + 8, (46 + pulse * 10) * popIn, (26 + pulse * 6) * popIn);
+
+      // Soft ground shadow
+      const ug = this.unitHudGraphics;
+      ug.fillStyle(0x100b08, 0.48 * blink);
+      ug.fillEllipse(lb.x, lb.y + 10, 34 * popIn, 14 * popIn);
+
+      // Hand-drawn wooden & gold-banded treasure chest
+      const cx = lb.x;
+      const cy = lb.y - 2 + bob;
+      const w = 30 * popIn;
+      const h = 22 * popIn;
+
+      // Subtle rising light beam
+      ug.fillStyle(glowColor, 0.14 * pulse * blink);
+      ug.fillTriangle(cx - w * 0.45, cy - 2, cx + w * 0.45, cy - 2, cx, cy - 36 * popIn);
+
+      // Chest body (rich mahogany)
+      ug.fillStyle(0x6b3a1e, blink);
+      ug.fillRoundedRect(cx - w * 0.5, cy - h * 0.25, w, h * 0.72, 4);
+      // Chest arched lid (warmer chestnut)
+      ug.fillStyle(0x8c4f28, blink);
+      ug.fillRoundedRect(cx - w * 0.53, cy - h * 0.68, w * 1.06, h * 0.5, 5);
+      // Gold trim bands & border
+      ug.lineStyle(2.2, 0xffd24c, blink);
+      ug.strokeRoundedRect(cx - w * 0.5, cy - h * 0.25, w, h * 0.72, 4);
+      ug.strokeRoundedRect(cx - w * 0.53, cy - h * 0.68, w * 1.06, h * 0.5, 5);
+      // Vertical gold straps
+      ug.fillStyle(0xf5c443, blink);
+      ug.fillRect(cx - w * 0.28, cy - h * 0.68, 3.2 * popIn, h * 1.14);
+      ug.fillRect(cx + w * 0.28 - 3.2 * popIn, cy - h * 0.68, 3.2 * popIn, h * 1.14);
+      // Center lock clasp tinted by subtle aura
+      ug.fillStyle(0x1b140d, blink);
+      ug.fillRoundedRect(cx - 4.5 * popIn, cy - h * 0.28, 9 * popIn, 8.5 * popIn, 2);
+      ug.fillStyle(glowColor, blink);
+      ug.fillCircle(cx, cy - h * 0.08, 3.0 * popIn);
+
+      // Orbiting shimmer sparkles
+      for (let sp = 0; sp < 3; sp++) {
+        const a = timeSec * 3.1 + lb.id + (sp * Math.PI * 2) / 3;
+        const sx = cx + Math.cos(a) * 20 * popIn;
+        const sy = cy - 4 + Math.sin(a) * 11 * popIn;
+        ug.fillStyle(0xfff6c2, 0.9 * blink);
+        ug.fillCircle(sx, sy, 2.2);
+      }
+    }
+
+    // 5d. Mage Lv.5 Ultimate: Active Lightning Storm Zones (3s rolling thundercloud & ionized ground field)
+    for (const sz of state.stormZones) {
+      const fade = Math.min(1, sz.remaining / 0.45);
+      const pulse = 0.8 + Math.sin(timeSec * 14 + sz.id) * 0.2;
+      const gg = this.groundFxGraphics;
+      const ug = this.unitHudGraphics;
+
+      // Ionized storm ground zone
+      gg.fillStyle(0x3b82f6, 0.14 * fade * pulse);
+      gg.fillCircle(sz.x, sz.y, sz.radius);
+      gg.lineStyle(2.8, 0x7dd3fc, 0.72 * fade * pulse);
+      gg.strokeCircle(sz.x, sz.y, sz.radius);
+      gg.lineStyle(1.6, 0xc084fc, 0.55 * fade);
+      gg.strokeCircle(sz.x, sz.y, sz.radius * (0.62 + 0.12 * Math.sin(timeSec * 8 + sz.id)));
+
+      // Roiling dark stormcloud canopy overhead
+      const cloudY = sz.y - 88;
+      const puffCount = 5;
+      for (let c = 0; c < puffCount; c++) {
+        const ang = timeSec * 0.8 + (c * Math.PI * 2) / puffCount + sz.id;
+        const px = sz.x + Math.cos(ang) * (sz.radius * 0.34);
+        const py = cloudY + Math.sin(ang) * 14;
+        ug.fillStyle(0x1e1b4b, 0.68 * fade);
+        ug.fillEllipse(px, py, 94, 48);
+        ug.fillStyle(0x312e81, 0.52 * fade);
+        ug.fillEllipse(px - 6, py - 6, 68, 34);
+      }
+      // Electric violet-cyan core flash inside cloud
+      ug.fillStyle(0x93c5fd, 0.38 * fade * pulse);
+      ug.fillEllipse(sz.x, cloudY + 4, 92, 32);
+    }
+
+    // 5e. Ice Lv.5 Ultimate: Giant Rolling Avalanche Snowball!
+    for (const av of state.avalanches) {
+      const progress = Math.min(1, av.distanceTraveled / Math.max(1, av.maxDistance));
+      const fade = progress > 0.84 ? Math.max(0, 1 - (progress - 0.84) / 0.16) : 1;
+      const grow = 0.72 + Math.min(1, progress * 1.4) * 0.42;
+      const r = 30 * grow;
+      const spin = av.distanceTraveled * 0.085;
+      const gg = this.groundFxGraphics;
+      const ug = this.unitHudGraphics;
+
+      // Frozen ground wake trail behind the snowball
+      const trailLen = Math.min(av.distanceTraveled, 140);
+      const backX = av.x - Math.cos(av.angle) * trailLen;
+      const backY = av.y - Math.sin(av.angle) * trailLen;
+      gg.lineStyle(r * 1.5, 0x7dd3fc, 0.24 * fade);
+      gg.beginPath();
+      gg.moveTo(backX, backY + 8);
+      gg.lineTo(av.x, av.y + 8);
+      gg.strokePath();
+      gg.lineStyle(r * 0.85, 0xe0f2fe, 0.32 * fade);
+      gg.beginPath();
+      gg.moveTo(backX, backY + 8);
+      gg.lineTo(av.x, av.y + 8);
+      gg.strokePath();
+
+      // Ground shadow under giant snowball
+      ug.fillStyle(0x0f172a, 0.44 * fade);
+      ug.fillEllipse(av.x, av.y + r * 0.65, r * 2.1, r * 0.9);
+
+      // Outer frosty blizzard halo
+      ug.fillStyle(0x38bdf8, 0.24 * fade);
+      ug.fillCircle(av.x, av.y - r * 0.25, r * 1.38);
+      // Giant snow boulder body
+      ug.fillStyle(0xbae6fd, 0.96 * fade);
+      ug.fillCircle(av.x, av.y - r * 0.25, r);
+      ug.fillStyle(0xf0f9ff, 0.98 * fade);
+      ug.fillCircle(av.x - r * 0.18, av.y - r * 0.42, r * 0.78);
+      ug.lineStyle(2.4, 0x38bdf8, 0.9 * fade);
+      ug.strokeCircle(av.x, av.y - r * 0.25, r);
+
+      // Rotating embedded glacial ice chunks & snow ridges showing rolling motion
+      for (let k = 0; k < 5; k++) {
+        const a = spin + (k * Math.PI * 2) / 5;
+        const cx = av.x + Math.cos(a) * (r * 0.56);
+        const cy = av.y - r * 0.25 + Math.sin(a) * (r * 0.56);
+        ug.fillStyle(k % 2 === 0 ? 0x38bdf8 : 0x7dd3fc, 0.85 * fade);
+        ug.fillCircle(cx, cy, r * 0.2);
+      }
+      // Flying snow spray flakes around the snowball
+      for (let f = 0; f < 4; f++) {
+        const fa = -av.angle + (f - 1.5) * 0.55 + Math.sin(timeSec * 20 + f) * 0.2;
+        const fx = av.x + Math.cos(fa) * (r * 1.35);
+        const fy = av.y - r * 0.2 + Math.sin(fa) * (r * 1.1);
+        ug.fillStyle(0xffffff, 0.85 * fade);
+        ug.fillCircle(fx, fy, 3.2);
+      }
+    }
   }
 
-  private syncTower(tower: TowerEntity, timeSec: number, selected: boolean, popScale: number, rallied = false): void {
+  private syncTower(
+    tower: TowerEntity,
+    timeSec: number,
+    selected: boolean,
+    popScale: number,
+    rallied = false,
+    shinobiEmpowered = false,
+  ): void {
     const maxSpriteTier = tower.type === 'barracks' ? 5 : 4;
     const spriteTier = Math.min(maxSpriteTier, tower.level);
     const texKey =
-      (tower.type === 'archer' || tower.type === 'hydra') && tower.level >= 4 && tower.specialization
+      (tower.type === 'archer' || tower.type === 'hydra') && tower.level >= 3 && tower.specialization
         ? `tower-${tower.type}-4-${tower.specialization}`
-        : `tower-${tower.type}-${spriteTier}`;
+        : tower.type === 'artillery' && tower.level >= 3 && tower.specialization
+          ? 'tower-artillery-4'
+          : `tower-${tower.type}-${spriteTier}`;
     let spr = this.towerSprites.get(tower.id);
     if (!spr) {
       spr = this.scene.add.image(tower.x, tower.y + 12, texKey).setOrigin(0.5, 0.9);
@@ -377,8 +559,18 @@ export class SpriteManager {
       gg.lineStyle(1.3, 0xfca5a5, 0.5 * rPulse);
       gg.strokeEllipse(tower.x, tower.y + 8, 72 * popScale, 42 * popScale);
     }
-    const isMaxAura = tower.type === 'barracks' ? tower.level >= 5 : tower.level >= 4;
-    const isUltimateTier = tower.type === 'barracks' ? tower.level >= 6 : tower.level >= 5;
+    // Shimmering cyan-violet aura below ALL towers (including Mages!) boosted by Shinobi Lv.5+ Shadow Tempo Aura!
+    if (shinobiEmpowered) {
+      const sPulse = 0.6 + Math.sin(timeSec * 6.4 + tower.id * 1.3) * 0.22;
+      gg.fillStyle(0x38bdf8, 0.13 * sPulse);
+      gg.fillEllipse(tower.x, tower.y + 8, 88 * popScale, 52 * popScale);
+      gg.lineStyle(2.2, 0x38bdf8, 0.78 * sPulse);
+      gg.strokeEllipse(tower.x, tower.y + 8, 88 * popScale, 52 * popScale);
+      gg.lineStyle(1.4, 0xc084fc, 0.65 * sPulse);
+      gg.strokeEllipse(tower.x, tower.y + 8, 76 * popScale, 44 * popScale);
+    }
+    const isMaxAura = tower.level >= 4;
+    const isUltimateTier = tower.level >= 5;
     if (isMaxAura) {
       // High-tier towers get a rich rotating geometric rune aura; ultimate Lv.5/Lv.6 adds a golden sovereign outer ring!
       const flare = tower.fireAnim;
@@ -672,7 +864,12 @@ export class SpriteManager {
   private syncSoldier(s: SoldierEntity, inspired: boolean): void {
     let spr = this.soldierSprites.get(s.id);
     if (!spr) {
-      spr = this.scene.add.image(s.x, s.y + 6, 'ally-soldier').setOrigin(0.5, 0.92);
+      const pooled = this.soldierSpritePool.pop();
+      if (pooled) {
+        spr = pooled.setPosition(s.x, s.y + 6).setOrigin(0.5, 0.92).setAlpha(1).setRotation(0).clearTint().setVisible(true);
+      } else {
+        spr = this.scene.add.image(s.x, s.y + 6, 'ally-soldier').setOrigin(0.5, 0.92);
+      }
       this.soldierSprites.set(s.id, spr);
     }
 
@@ -981,7 +1178,19 @@ export class SpriteManager {
 
     let spr = this.enemySprites.get(e.id);
     if (!spr) {
-      spr = this.scene.add.image(e.x, e.y + 6, texKey).setOrigin(0.5, e.flying ? 0.55 : 0.92);
+      const pooled = this.enemySpritePool.pop();
+      if (pooled) {
+        if (pooled.texture.key !== texKey) pooled.setTexture(texKey);
+        spr = pooled
+          .setPosition(e.x, e.y + 6)
+          .setOrigin(0.5, e.flying ? 0.55 : 0.92)
+          .setAlpha(1)
+          .setRotation(0)
+          .clearTint()
+          .setVisible(true);
+      } else {
+        spr = this.scene.add.image(e.x, e.y + 6, texKey).setOrigin(0.5, e.flying ? 0.55 : 0.92);
+      }
       this.enemySprites.set(e.id, spr);
     } else if (spr.texture.key !== texKey) {
       spr.setTexture(texKey);
@@ -1364,6 +1573,12 @@ export class SpriteManager {
     for (const s of this.enemySprites.values()) s.destroy();
     for (const s of this.soldierSprites.values()) s.destroy();
     for (const s of this.meteorSprites.values()) s.destroy();
+    for (const s of this.enemySpritePool) s.destroy();
+    for (const s of this.soldierSpritePool) s.destroy();
+    for (const s of this.meteorSpritePool) s.destroy();
+    this.enemySpritePool.length = 0;
+    this.soldierSpritePool.length = 0;
+    this.meteorSpritePool.length = 0;
     this.plotSprites.clear();
     this.towerSprites.clear();
     this.enemySprites.clear();

@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import {
   ARCHER_SPEC_ORDER,
+  ARTILLERY_SPEC_ORDER,
   DIFFICULTIES,
   DIFFICULTY_ORDER,
   ENEMY_DEFS,
@@ -8,6 +9,8 @@ import {
   GAME_WIDTH,
   getMapWaves,
   getShadowPartnerMult,
+  getShinobiCritBonus,
+  getShinobiSpeedBonus,
   getWarriorRallyBonus,
   HERO_ORDER,
   HERO_ROSTER,
@@ -59,6 +62,7 @@ export class HudScene extends Phaser.Scene {
   private bossBarGraphics!: Phaser.GameObjects.Graphics;
   private bossTitleText!: Phaser.GameObjects.Text;
   private bossHpText!: Phaser.GameObjects.Text;
+  private lootBuffText!: Phaser.GameObjects.Text;
 
   // Global spell buttons & Hero portrait (bottom-left)
   private spellGraphics!: Phaser.GameObjects.Graphics;
@@ -109,6 +113,7 @@ export class HudScene extends Phaser.Scene {
 
     this.createTopHud();
     this.createBossBar();
+    this.createLootBuffBanner();
     this.createSpellButtons();
     this.createHeroWeaponPicker();
     this.createNextWaveSkull();
@@ -137,6 +142,7 @@ export class HudScene extends Phaser.Scene {
       this.heroWeaponPicker.setVisible(state.status === 'playing' && canChooseHeroWeapon(state.hero));
       this.renderSkull(state);
       this.renderBossBar(state);
+      this.renderLootBuffBanner(state);
       this.startTipBanner.setVisible(state.currentWave === 0 && this.battle.interactionMode.kind === 'idle');
     };
     const onMuteSync = (muted: boolean) => {
@@ -390,7 +396,50 @@ export class HudScene extends Phaser.Scene {
     this.bossBarGraphics.fillRoundedRect(-w / 2, 0, w, h, 4);
     this.bossBarGraphics.fillStyle(barFill, 1);
     this.bossBarGraphics.fillRoundedRect(-w / 2, 0, w * ratio, h, 4);
-    this.bossHpText.setText(`${Math.ceil(boss.hp).toLocaleString()} / ${boss.maxHp.toLocaleString()}`);
+    const hpStr = `${Math.ceil(boss.hp).toLocaleString()} / ${boss.maxHp.toLocaleString()}`;
+    if (this.bossHpText.text !== hpStr) {
+      this.bossHpText.setText(hpStr);
+    }
+  }
+
+  private createLootBuffBanner(): void {
+    this.lootBuffText = this.add
+      .text(GAME_WIDTH / 2, 72, '', {
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
+        fontSize: '13px',
+        fontStyle: 'bold',
+        color: '#ffe478',
+        backgroundColor: 'rgba(18, 22, 28, 0.9)',
+        padding: { x: 12, y: 5 },
+      })
+      .setOrigin(0.5)
+      .setDepth(96)
+      .setVisible(false);
+  }
+
+  private renderLootBuffBanner(state: GameState): void {
+    const parts: string[] = [];
+    if (state.lootBuffs.attackSpeedTimer > 0) {
+      parts.push(`⚡ +${Math.round(state.lootBuffs.attackSpeedBonus * 100)}% ATK SPEED (${Math.ceil(state.lootBuffs.attackSpeedTimer)}s)`);
+    }
+    if (state.lootBuffs.damageTimer > 0) {
+      parts.push(`⚔ +${Math.round(state.lootBuffs.damageBonus * 100)}% DAMAGE (${Math.ceil(state.lootBuffs.damageTimer)}s)`);
+    }
+    if (parts.length === 0) {
+      this.lootBuffText.setVisible(false);
+      return;
+    }
+    const label = parts.join('   |   ');
+    if (this.lootBuffText.text !== label) {
+      this.lootBuffText.setText(label);
+    }
+    // Shift below Boss bar when a boss is active so they never overlap
+    const yPos = this.bossBarContainer.visible ? 108 : 72;
+    if (this.lootBuffText.y !== yPos) {
+      this.lootBuffText.setY(yPos);
+    }
+    this.lootBuffText.setVisible(true);
   }
 
   private createSpellButtons(): void {
@@ -506,8 +555,15 @@ export class HudScene extends Phaser.Scene {
       const critPct = Math.round(h.critChance * 100);
       let extra = '';
       if (h.heroId === 'ninja') {
+        const critAura = Math.round(getShinobiCritBonus(h.level) * 100);
+        const spdAura = Math.round(getShinobiSpeedBonus(h.level) * 100);
+        const auraTxt =
+          critAura > 0
+            ? `, Shadow Aura +${critAura}% Crit/+${spdAura}% Spd${h.shadowAuraActiveTimer > 0 ? ` (${Math.ceil(h.shadowAuraActiveTimer)}s)` : ''}`
+            : ', Shadow Aura unlocks at Lv. 5';
         const sp = Math.round(getShadowPartnerMult(h.level) * 100);
-        extra = sp > 0 ? `, Shadow Partner ${sp}%` : ', Shadow Partner unlocks at Lv. 6';
+        const spTxt = sp > 0 ? `, Shadow Partner ${sp}%` : '';
+        extra = `${auraTxt}${spTxt}`;
       } else if (h.heroId === 'gerald') {
         const rb = Math.round(getWarriorRallyBonus(h.level) * 100);
         extra = rb > 0 ? `, Map Rally +${rb}%${h.rallyActiveTimer > 0 ? ` (${Math.ceil(h.rallyActiveTimer)}s)` : ''}` : ', Map Rally unlocks at Lv. 5';
@@ -591,7 +647,9 @@ export class HudScene extends Phaser.Scene {
         const h = 64 * frac;
         this.spellGraphics.fillStyle(0x0b0d10, 0.72);
         this.spellGraphics.fillRoundedRect(x - 32, y + 32 - h, 64, h, 8);
-        cdText.setText(`${Math.ceil(sp.cooldownRemaining)}s`).setVisible(true);
+        const cdStr = `${Math.ceil(sp.cooldownRemaining)}s`;
+        if (cdText.text !== cdStr) cdText.setText(cdStr);
+        cdText.setVisible(true);
       } else {
         cdText.setVisible(false);
       }
@@ -646,7 +704,10 @@ export class HudScene extends Phaser.Scene {
     this.spellGraphics.fillStyle(0xffd24c, 0.9);
     this.spellGraphics.fillRect(hx - 24, hy + 25, 48 * xpRatio, 2.5);
 
-    this.heroLevelText.setText(`Lv${h.level}`);
+    const lvStr = `Lv${h.level}`;
+    if (this.heroLevelText.text !== lvStr) {
+      this.heroLevelText.setText(lvStr);
+    }
     if (h.weaponSpec) {
       const badgeMap: Record<HeroWeaponSpec, { txt: string; bg: string }> = {
         greatsword: { txt: '2H SWD', bg: '#b45309' },
@@ -657,10 +718,10 @@ export class HudScene extends Phaser.Scene {
         claw: { txt: h.level >= 6 ? 'BLUE★' : 'CLAW', bg: '#0284c7' },
       };
       const b = badgeMap[h.weaponSpec];
-      this.heroWeaponBadge
-        .setText(b.txt)
-        .setBackgroundColor(b.bg)
-        .setVisible(true);
+      if (this.heroWeaponBadge.text !== b.txt) {
+        this.heroWeaponBadge.setText(b.txt).setBackgroundColor(b.bg);
+      }
+      this.heroWeaponBadge.setVisible(true);
     } else {
       this.heroWeaponBadge.setVisible(false);
     }
@@ -670,7 +731,9 @@ export class HudScene extends Phaser.Scene {
       const curH = 64 * frac;
       this.spellGraphics.fillStyle(0x0b0d10, 0.75);
       this.spellGraphics.fillRoundedRect(hx - 32, hy + 32 - curH, 64, curH, 8);
-      this.heroCdText.setText(`${Math.ceil(h.respawnTimer)}s`).setVisible(true);
+      const hCdStr = `${Math.ceil(h.respawnTimer)}s`;
+      if (this.heroCdText.text !== hCdStr) this.heroCdText.setText(hCdStr);
+      this.heroCdText.setVisible(true);
     } else {
       this.heroCdText.setVisible(false);
     }
@@ -680,15 +743,17 @@ export class HudScene extends Phaser.Scene {
 
     if (mode.kind === 'spell_target') {
       const name = mode.spell === 'reinforcements' ? 'Reinforcements (2 Soldiers)' : 'Meteor Strike (AoE Blast)';
-      this.modeHintText.setText(`Click the road to cast ${name} (Right-click or Esc to cancel)`).setVisible(true);
+      const hint = `Click the road to cast ${name} (Right-click or Esc to cancel)`;
+      if (this.modeHintText.text !== hint) this.modeHintText.setText(hint);
+      this.modeHintText.setVisible(true);
     } else if (mode.kind === 'barracks_rally') {
-      this.modeHintText
-        .setText('Click inside the blue circle to move Barracks soldiers (Right-click or Esc to cancel)')
-        .setVisible(true);
+      const hint = 'Click inside the blue circle to move Barracks soldiers (Right-click or Esc to cancel)';
+      if (this.modeHintText.text !== hint) this.modeHintText.setText(hint);
+      this.modeHintText.setVisible(true);
     } else if (mode.kind === 'hero_move') {
-      this.modeHintText
-        .setText(`Click anywhere on the map to move ${h.name} (Right-click or Esc to cancel)`)
-        .setVisible(true);
+      const hint = `Click anywhere on the map to move ${h.name} (Right-click or Esc to cancel)`;
+      if (this.modeHintText.text !== hint) this.modeHintText.setText(hint);
+      this.modeHintText.setVisible(true);
     } else {
       this.modeHintText.setVisible(false);
     }
@@ -1082,15 +1147,11 @@ export class HudScene extends Phaser.Scene {
 
   private getTowerDisplayName(tower: TowerEntity): string {
     const def = TOWER_DEFS[tower.type];
-    if (tower.type === 'barracks') {
-      if (tower.level >= 6) return `${def.lv6Name ?? 'Imperial Vanguard'} Lv.6`;
-      if (tower.level === 5) return 'Royal Citadel Lv.5';
-      return `${def.name} Lv.${tower.level}`;
-    }
     if (tower.specialization) {
       const spec = TOWER_SPECIALIZATIONS[tower.specialization];
       if (tower.level >= 5) return `${spec.lv5Name} Lv.5`;
-      if (tower.level === 4) return `${spec.name} Lv.4`;
+      if (tower.level === 4) return `${spec.lv4Name} Lv.4`;
+      return `${spec.name} Lv.3`;
     }
     if (tower.level >= 5 && def.lv5Name) return `${def.lv5Name} Lv.5`;
     if (tower.level === 4 && def.lv4Name) return `${def.lv4Name} Lv.4`;
@@ -1100,9 +1161,13 @@ export class HudScene extends Phaser.Scene {
   private getTowerTexKey(tower: TowerEntity): string {
     const maxSpriteTier = tower.type === 'barracks' ? 5 : 4;
     const spriteTier = Math.min(maxSpriteTier, tower.level);
-    return (tower.type === 'archer' || tower.type === 'hydra') && tower.level >= 4 && tower.specialization
-      ? `tower-${tower.type}-4-${tower.specialization}`
-      : `tower-${tower.type}-${spriteTier}`;
+    if ((tower.type === 'archer' || tower.type === 'hydra') && tower.level >= 3 && tower.specialization) {
+      return `tower-${tower.type}-4-${tower.specialization}`;
+    }
+    if (tower.type === 'artillery' && tower.specialization === 'tank_cannon') {
+      return 'tower-artillery-4';
+    }
+    return `tower-${tower.type}-${spriteTier}`;
   }
 
   private buildTowerManageRing(tower: TowerEntity, gold: number): void {
@@ -1115,7 +1180,7 @@ export class HudScene extends Phaser.Scene {
     const sellRefund = getSellRefund(tower);
     const canSpec = canSpecializeTower(tower);
     const accent =
-      tower.level >= 4 && tower.specialization
+      tower.level >= 3 && tower.specialization
         ? TOWER_SPECIALIZATIONS[tower.specialization].accentColor
         : def.accentColor;
 
@@ -1140,13 +1205,18 @@ export class HudScene extends Phaser.Scene {
       .setOrigin(0.5);
     this.radialContainer.add(header);
 
-    // 1. UPGRADE or LV.4 BRANCHING SPECIALIZATION buttons (top)
+    // 1. UPGRADE or LV.3 BRANCHING SPECIALIZATION buttons (top)
     if (canSpec) {
       const specAngles = [(-3 * Math.PI) / 4, -Math.PI / 4];
-      const specList: TowerSpecialization[] = tower.type === 'hydra' ? HYDRA_SPEC_ORDER : ARCHER_SPEC_ORDER;
+      const specList: TowerSpecialization[] =
+        tower.type === 'hydra'
+          ? HYDRA_SPEC_ORDER
+          : tower.type === 'artillery'
+            ? ARTILLERY_SPEC_ORDER
+            : ARCHER_SPEC_ORDER;
       specList.forEach((specId, idx) => {
         const specDef = TOWER_SPECIALIZATIONS[specId];
-        const cost = specDef.stats.cost;
+        const cost = specDef.lv3Stats.cost;
         const affordable = gold >= cost;
         const angle = specAngles[idx];
         const bx = cx + Math.cos(angle) * (ringRadius + 8);
@@ -1169,8 +1239,14 @@ export class HudScene extends Phaser.Scene {
         };
         drawBtn(false);
 
+        const iconKey =
+          tower.type === 'artillery'
+            ? specId === 'tank_cannon'
+              ? 'tower-artillery-4'
+              : 'tower-artillery-3'
+            : `tower-${tower.type}-4-${specId}`;
         const iconImg = this.add
-          .image(bx, by - 4, `tower-${tower.type}-4-${specId}`)
+          .image(bx, by - 4, iconKey)
           .setScale(0.27)
           .setAlpha(affordable ? 1 : 0.45);
 
@@ -1200,8 +1276,8 @@ export class HudScene extends Phaser.Scene {
         zone.on('pointerover', () => {
           drawBtn(true);
           iconImg.setScale(0.3);
-          this.battle.setPreviewRange(tower.x, tower.y, specDef.stats.range, specDef.accentColor);
-          this.showRadialTooltip(cx, cy + 108, `${specDef.name} (${cost}g): ${specDef.description}`);
+          this.battle.setPreviewRange(tower.x, tower.y, specDef.lv3Stats.range, specDef.accentColor);
+          this.showRadialTooltip(cx, cy + 108, `Lv.3 ${specDef.name} (${cost}g): ${specDef.description}`);
         });
         zone.on('pointerout', () => {
           drawBtn(false);
@@ -1270,6 +1346,9 @@ export class HudScene extends Phaser.Scene {
           this.battle.setPreviewRange(tower.x, tower.y, nextStats.range, 0x7ef28d);
           const critPct = Math.round((nextStats.critChance ?? 0.1) * 100);
           const spdStr = `${nextStats.fireRate.toFixed(2)}/s`;
+          const ultNote = nextStats.ultimateName
+            ? ` Unlocks 10s Ultimate: ${nextStats.ultimateName} — ${nextStats.ultimateDescription}`
+            : '';
           let statDesc = `DMG ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, Crit ${critPct}%, Range ${nextStats.range}`;
           if (tower.type === 'barracks') {
             const sSpd = (nextStats.soldierAttackRate ?? 1.25).toFixed(2);
@@ -1277,47 +1356,44 @@ export class HudScene extends Phaser.Scene {
               ? `, ${nextStats.spellName} (${nextStats.spellCooldown}s)`
               : '';
             statDesc = `${nextStats.soldierCount ?? Math.min(10, nextLevel * 2)} Soldiers, ${(nextStats.soldierHp ?? 8500).toLocaleString()} HP, ${(nextStats.soldierDamage ?? 380).toLocaleString()} DMG, Speed ${sSpd}/s${spellNote}`;
-          } else if (tower.type === 'archer' && nextLevel >= 4 && tower.specialization) {
-            const kbTargets = nextStats.knockbackMaxTargets ?? 5;
-            const kbCd = nextStats.knockbackCooldown ?? 8;
-            statDesc = `DMG ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, Crit ${critPct}%, Range ${nextStats.range}, Windblast pushes ${kbTargets} foes (${kbCd}s)`;
+          } else if (tower.type === 'archer') {
+            const extraShot =
+              (nextStats.multiTargetCount ?? 1) > 1 ? `${nextStats.multiTargetCount}-arrow volley, ` : '';
+            const kbCd = nextStats.knockbackCooldown ?? nextStats.spellCooldown ?? 5;
+            statDesc = `${extraShot}DMG ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, Crit ${critPct}%, Range ${nextStats.range}, Windblast (${kbCd}s)`;
           } else if (tower.type === 'ice') {
             const bounces = nextStats.bounceCount ?? 0;
-            const boltNote = bounces > 0
-              ? `Bouncing Bolt ${(nextStats.icicleDamage ?? 0).toLocaleString()} (up to ${bounces + 1} foes), `
-              : `Frost Bolt ${(nextStats.icicleDamage ?? 0).toLocaleString()}, `;
-            const frz = (nextStats.freezeDuration ?? 1.6).toFixed(1);
-            statDesc = `${boltNote}Frost Nova ${nextStats.damage.toLocaleString()} (${frz}s freeze, ${Math.round((nextStats.slowFactor ?? 0.42) * 100)}% slow)`;
+            const boltNote =
+              bounces > 0
+                ? `Frost Bolt ${(nextStats.icicleDamage ?? 0).toLocaleString()} bounces up to ${bounces + 1} enemies, `
+                : `Frost Bolt ${(nextStats.icicleDamage ?? 0).toLocaleString()}, `;
+            const frz = (nextStats.freezeDuration ?? 1.5).toFixed(1);
+            statDesc = `${boltNote}Frost Nova ${nextStats.damage.toLocaleString()} (${nextStats.spellCooldown ?? 5}s, ${frz}s freeze)`;
           } else if (tower.type === 'mage') {
-            const spellNote = nextStats.spellName
-              ? `, ${nextStats.spellName} (${nextStats.spellCooldown}s)`
-              : '';
-            statDesc = `DMG ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, Crit ${critPct}%, chains ${nextStats.chainCount ?? 1} foes${spellNote}`;
+            const chains = nextStats.chainCount ?? 1;
+            const chainStr = chains > 1 ? `chains ${chains} enemies` : 'single target';
+            const spellNote = nextStats.spellName ? `, ${nextStats.spellName} (${nextStats.spellCooldown}s)` : '';
+            statDesc = `DMG ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, ${chainStr}${spellNote}`;
           } else if (tower.type === 'artillery') {
-            statDesc = nextStats.burstCount
-              ? `${nextStats.burstCount}-shot salvo ${nextStats.damage.toLocaleString()}, bounces ${nextStats.bounceCount ?? 2}x + Stun, Range ${nextStats.range}`
-              : `DMG ${nextStats.damage.toLocaleString()}, Splash ${nextStats.splashRadius ?? 90}, Speed ${spdStr}, Range ${nextStats.range}`;
+            const burstStr = (nextStats.burstCount ?? 1) > 1 ? `${nextStats.burstCount}-shot rapid fire, ` : '';
+            const bounceStr = (nextStats.bounceCount ?? 0) > 0 ? `, bounces ${nextStats.bounceCount}x + burn` : '';
+            statDesc = `${burstStr}DMG ${nextStats.damage.toLocaleString()}, Splash ${nextStats.splashRadius ?? 72}, Speed ${spdStr}, Range ${nextStats.range}${bounceStr}`;
           } else if (tower.type === 'hydra') {
-            const spellNote = nextStats.spellName
-              ? `, ${nextStats.spellName} (${nextStats.spellCooldown}s)`
-              : '';
-            statDesc = nextStats.independentHeads && nextStats.independentHeads > 1
-              ? `${nextStats.independentHeads}x Fireballs ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, Crit ${critPct}%${spellNote}`
-              : `Fireblast ${nextStats.damage.toLocaleString()}, Splash ${nextStats.splashRadius ?? 56}, Burn ${(nextStats.burnDps ?? 0).toLocaleString()}/s${spellNote}`;
+            const burnDur = nextStats.burnDuration ?? 3;
+            const spellNote = nextStats.spellName ? `, ${nextStats.spellName} (${nextStats.spellCooldown}s)` : '';
+            statDesc =
+              nextStats.independentHeads && nextStats.independentHeads > 1
+                ? `${nextStats.independentHeads}x Fireballs ${nextStats.damage.toLocaleString()}, Burn ${(nextStats.burnDps ?? 0).toLocaleString()}/s (${burnDur}s)${spellNote}`
+                : `Fireblast ${nextStats.damage.toLocaleString()}, Splash ${nextStats.splashRadius ?? 62}, Burn ${(nextStats.burnDps ?? 0).toLocaleString()}/s (${burnDur}s)${spellNote}`;
           }
+          const spec = tower.specialization ? TOWER_SPECIALIZATIONS[tower.specialization] : null;
           let upgradeTitle = `Upgrade to Lv.${nextLevel} (${upgradeCost}g)`;
-          if (tower.type === 'barracks' && nextLevel === 6) {
-            upgradeTitle = `MAX: ${def.lv6Name ?? 'Imperial Vanguard'} Lv.6 (${upgradeCost}g)`;
-          } else if (tower.type === 'barracks' && nextLevel === 5) {
-            upgradeTitle = `Upgrade to Royal Citadel Lv.5 (${upgradeCost}g)`;
-          } else if (nextLevel === 5 && tower.specialization) {
-            upgradeTitle = `MAX: ${TOWER_SPECIALIZATIONS[tower.specialization].lv5Name} Lv.5 (${upgradeCost}g)`;
-          } else if (nextLevel === 5 && def.lv5Name) {
-            upgradeTitle = `MAX: ${def.lv5Name} Lv.5 (${upgradeCost}g)`;
-          } else if (nextLevel === 4 && def.lv4Name) {
-            upgradeTitle = `Upgrade to ${def.lv4Name} Lv.4 (${upgradeCost}g)`;
+          if (nextLevel === 5) {
+            upgradeTitle = `ULTIMATE Lv.5: ${spec ? spec.lv5Name : def.lv5Name ?? def.name} (${upgradeCost}g)`;
+          } else if (nextLevel === 4) {
+            upgradeTitle = `Upgrade to ${spec ? spec.lv4Name : def.lv4Name ?? def.name} Lv.4 (${upgradeCost}g)`;
           }
-          this.showRadialTooltip(cx, cy + 104, `${upgradeTitle}: ${statDesc}`);
+          this.showRadialTooltip(cx, cy + 104, `${upgradeTitle}: ${statDesc}.${ultNote}`);
         }
       });
       zone.on('pointerout', () => {
@@ -2315,8 +2391,11 @@ export class HudScene extends Phaser.Scene {
       const secs = Math.floor(state.rampageElapsed);
       const mins = Math.floor(secs / 60);
       const rem = String(secs % 60).padStart(2, '0');
-      this.waveText.setText(`🔥 RAMP T${state.rampageTier} ${mins}:${rem}`);
-      this.waveText.setColor('#ff9f43');
+      const rampTxt = `🔥 RAMP T${state.rampageTier} ${mins}:${rem}`;
+      if (this.waveText.text !== rampTxt) {
+        this.waveText.setText(rampTxt);
+        this.waveText.setColor('#ff9f43');
+      }
       this.lastWave = -999;
     } else if (state.currentWave !== this.lastWave) {
       this.lastWave = state.currentWave;

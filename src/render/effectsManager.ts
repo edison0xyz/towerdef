@@ -271,8 +271,20 @@ interface DamageBadgeSlot {
   active: boolean;
 }
 
+interface DamageStackColumn {
+  anchorX: number;
+  lastY: number;
+  count: number;
+  colShift: number;
+  lastHitTime: number;
+}
+
 const MAX_POOLED_LABELS = 48;
-const MAX_POOLED_DAMAGE_BADGES = 56;
+const MAX_POOLED_DAMAGE_BADGES = 96;
+const MAX_DAMAGE_STACK_LAYERS = 8;
+const DAMAGE_STACK_ROW_STEP_Y = 20;
+const DAMAGE_STACK_WINDOW_SEC = 0.85;
+const DAMAGE_STACK_RISE_SPEED = 16;
 const MAX_CORPSES = 48;
 const MAX_BLOOD_POOLS = 68;
 const MAX_ADDITIVE_SPRITES = 150;
@@ -309,9 +321,16 @@ export class EffectsManager {
   // Pooled floating text labels & MapleStory HiDPI damage badges (zero GC churn!)
   private labelPool: FloatingLabel[] = [];
   private damagePool: DamageBadgeSlot[] = [];
+  private damageStacks = new Map<string, DamageStackColumn>();
+  private damageDepthSeq = 0;
+  private damageStackPruneTimer = 0;
   // Pooled additive glow/flame/plasma & normal smoke/mist volumetric sprites!
   private additivePool: VolumetricSprite[] = [];
   private vaporPool: VolumetricSprite[] = [];
+  private additiveCursor = 0;
+  private vaporCursor = 0;
+  private corpseSpritePool: Phaser.GameObjects.Image[] = [];
+  private blastSpritePool: Phaser.GameObjects.Image[] = [];
   private fxTimeSec = 0;
   private ambientTimer = 0;
   private trailTimer = 0;
@@ -333,9 +352,22 @@ export class EffectsManager {
   private acquireVolumetric(additive: boolean, texKey: string, depth: number): VolumetricSprite {
     const pool = additive ? this.additivePool : this.vaporPool;
     const cap = additive ? MAX_ADDITIVE_SPRITES : MAX_VAPOR_SPRITES;
-    let slot = pool.find((s) => !s.active);
+    const len = pool.length;
+    let slot: VolumetricSprite | undefined;
+    if (len > 0) {
+      const start = (additive ? this.additiveCursor : this.vaporCursor) % len;
+      for (let i = 0; i < len; i++) {
+        const idx = (start + i) % len;
+        if (!pool[idx].active) {
+          slot = pool[idx];
+          if (additive) this.additiveCursor = (idx + 1) % len;
+          else this.vaporCursor = (idx + 1) % len;
+          break;
+        }
+      }
+    }
     if (!slot) {
-      if (pool.length < cap) {
+      if (len < cap) {
         const sprite = this.scene.add
           .image(-999, -999, texKey)
           .setVisible(false)
@@ -366,7 +398,11 @@ export class EffectsManager {
         };
         pool.push(slot);
       } else {
-        slot = pool.reduce((oldest, cur) => (cur.life < oldest.life ? cur : oldest), pool[0]);
+        let oldest = pool[0];
+        for (let i = 1; i < len; i++) {
+          if (pool[i].life < oldest.life) oldest = pool[i];
+        }
+        slot = oldest;
       }
     }
     if (slot.sprite.texture.key !== texKey) {
@@ -769,7 +805,7 @@ export class EffectsManager {
     }
 
     const chars = valueText.split('');
-    const charWidths = chars.map((c) => Math.max(12, ctx.measureText(c).width * 0.88));
+    const charWidths = chars.map((c) => Math.max(11, ctx.measureText(c).width * 0.85));
     const totalW = charWidths.reduce((a, b) => a + b, 0);
 
     ctx.lineJoin = 'round';
@@ -846,24 +882,71 @@ export class EffectsManager {
     _resisted: boolean,
     isCrit = false,
     stackIndex?: number,
+    enemyId?: number,
   ): void {
-    const isStacked = stackIndex !== undefined;
-    const jitterX = isStacked ? (stackIndex % 2 === 0 ? -3 : 3) : (Math.random() - 0.5) * 16;
-    const stackOffsetY = isStacked ? stackIndex * 23 : 0;
+    const stackKey = enemyId !== undefined ? `e:${enemyId}` : `p:${Math.round(x / 46)}:${Math.round(y / 46)}`;
+    const now = this.fxTimeSec;
+    let stack = this.damageStacks.get(stackKey);
+    let row = 0;
+    let spawnX = x;
+    let spawnY = y - 8;
 
+    if (stack && now - stack.lastHitTime <= DAMAGE_STACK_WINDOW_SEC) {
+      const dtSincePrev = Math.max(0, now - stack.lastHitTime);
+      const prevCurrentY = stack.lastY - dtSincePrev * DAMAGE_STACK_RISE_SPEED;
+      if (stack.count < MAX_DAMAGE_STACK_LAYERS) {
+        row = stack.count;
+        spawnX = stack.anchorX;
+        spawnY = prevCurrentY - DAMAGE_STACK_ROW_STEP_Y;
+        stack.count += 1;
+        stack.lastY = spawnY;
+        stack.lastHitTime = now;
+      } else {
+        // After 8 stacked layers, open a neat neighboring column just like MapleStory boss stacks!
+        const nextShift = stack.colShift === 0 ? 1 : stack.colShift === 1 ? -1 : 0;
+        row = 0;
+        spawnX = x + nextShift * 54;
+        spawnY = y - 8;
+        stack.anchorX = spawnX;
+        stack.colShift = nextShift;
+        stack.count = 1;
+        stack.lastY = spawnY;
+        stack.lastHitTime = now;
+      }
+    } else {
+      row = stackIndex !== undefined ? stackIndex % MAX_DAMAGE_STACK_LAYERS : 0;
+      spawnX = x;
+      spawnY = y - 8 - row * DAMAGE_STACK_ROW_STEP_Y;
+      stack = {
+        anchorX: spawnX,
+        lastY: spawnY,
+        count: row + 1,
+        colShift: 0,
+        lastHitTime: now,
+      };
+      this.damageStacks.set(stackKey, stack);
+    }
+
+    const jitterX = row % 2 === 0 ? -2.5 : 2.5;
     const slot = this.acquireDamageSlot();
     this.paintMapleStoryDamage(slot, `${amount}`, isCrit);
     slot.active = true;
     slot.isCrit = isCrit;
-    slot.vy = isStacked ? -30 : isCrit ? -44 : -34;
-    slot.life = isCrit ? 1.0 : isStacked ? 0.92 : 0.82;
+    slot.vy = -DAMAGE_STACK_RISE_SPEED;
+    // Slower fade (~1.45-1.58s) so up to 8 layers remain stacked visibly with older bottom hits softly fading out!
+    slot.life = isCrit ? 1.58 : 1.45;
     slot.maxLife = slot.life;
+
+    // Strictly monotonic z-depth within [46, 50) so newer higher layers ALWAYS overlap cleanly on top of older layers below!
+    this.damageDepthSeq = (this.damageDepthSeq + 1) % 390;
+    const depth = 46 + this.damageDepthSeq * 0.01;
+
     slot.image
-      .setPosition(Math.round(x + jitterX), Math.round(y - 6 - stackOffsetY))
-      .setDepth(isCrit ? 49 : 46 + (isStacked ? Math.min(2, stackIndex * 0.1) : 0))
+      .setPosition(Math.round(spawnX + jitterX), Math.round(spawnY))
+      .setDepth(depth)
       .setAlpha(1)
-      .setAngle(isStacked ? 0 : (Math.random() - 0.5) * (isCrit ? 6 : 4))
-      .setScale(slot.baseScale * (isCrit ? 1.48 : 1.24))
+      .setAngle(0)
+      .setScale(slot.baseScale * (isCrit ? 1.34 : 1.2))
       .setVisible(true);
 
     if (isCrit) {
@@ -1713,10 +1796,19 @@ export class EffectsManager {
     }
 
     if (this.scene.textures.exists('fx-explosion')) {
-      const blast = this.scene.add
-        .image(x, y - 6, 'fx-explosion')
-        .setDepth(36)
-        .setAngle((Math.random() - 0.5) * 40);
+      const pooledBlast = this.blastSpritePool.pop();
+      const blast = pooledBlast
+        ? pooledBlast
+            .setPosition(x, y - 6)
+            .setDepth(36)
+            .setAngle((Math.random() - 0.5) * 40)
+            .setAlpha(1)
+            .clearTint()
+            .setVisible(true)
+        : this.scene.add
+            .image(x, y - 6, 'fx-explosion')
+            .setDepth(36)
+            .setAngle((Math.random() - 0.5) * 40);
       if (isFireblast) {
         blast.setTint(0xff9c42);
       }
@@ -2005,7 +2097,10 @@ export class EffectsManager {
     if (this.scene.textures.exists(texKey)) {
       if (this.corpses.length >= MAX_CORPSES) {
         const old = this.corpses.shift();
-        old?.sprite.destroy();
+        if (old) {
+          old.sprite.setVisible(false).clearTint();
+          this.corpseSpritePool.push(old.sprite);
+        }
       }
       const scale =
         enemyType === 'goblin'
@@ -2035,13 +2130,29 @@ export class EffectsManager {
                                 : enemyType === 'elderdragon' || enemyType === 'voiddragon'
                                   ? 0.74
                                   : 0.66;
-      const spr = this.scene.add
-        .image(x, y + 6, texKey)
-        .setOrigin(0.5, 0.78)
-        .setScale(scale, scale)
-        .setFlipX(facing < 0)
-        .setTint(enemyType === 'golem' ? 0x5c4742 : 0x705454)
-        .setDepth(5);
+      const pooledCorpse = this.corpseSpritePool.pop();
+      let spr: Phaser.GameObjects.Image;
+      if (pooledCorpse) {
+        if (pooledCorpse.texture.key !== texKey) pooledCorpse.setTexture(texKey);
+        spr = pooledCorpse
+          .setPosition(x, y + 6)
+          .setOrigin(0.5, 0.78)
+          .setAngle(0)
+          .setScale(scale, scale)
+          .setFlipX(facing < 0)
+          .setAlpha(1)
+          .setTint(enemyType === 'golem' ? 0x5c4742 : 0x705454)
+          .setDepth(5)
+          .setVisible(true);
+      } else {
+        spr = this.scene.add
+          .image(x, y + 6, texKey)
+          .setOrigin(0.5, 0.78)
+          .setScale(scale, scale)
+          .setFlipX(facing < 0)
+          .setTint(enemyType === 'golem' ? 0x5c4742 : 0x705454)
+          .setDepth(5);
+      }
       const corpseLife = isBoss ? 24 : 14;
       this.corpses.push({
         sprite: spr,
@@ -2190,6 +2301,318 @@ export class EffectsManager {
     this.addTrauma(0.12);
   }
 
+  /** Mage Lv.1–5 Secondary Skill: Blazing single-target Thunder Spear! */
+  spawnThunderSpear(fromX: number, fromY: number, toX: number, toY: number): void {
+    const angle = Math.atan2(toY - fromY, toX - fromX);
+    const len = Math.hypot(toX - fromX, toY - fromY);
+    this.lineBeams.push({
+      fromX,
+      fromY,
+      angle,
+      length: len,
+      width: 22,
+      kind: 'spear',
+      life: 0.28,
+      maxLife: 0.28,
+    });
+    this.spawnChainLightning(
+      [
+        { x: fromX, y: fromY },
+        { x: toX, y: toY },
+      ],
+      4,
+    );
+    this.shockwaves.push({
+      x: toX,
+      y: toY,
+      radius: 8,
+      maxRadius: 54,
+      life: 0.28,
+      maxLife: 0.28,
+      color: 0x93c5fd,
+      lineWidth: 4.5,
+    });
+    this.spawnSparks(toX, toY, 0xbae6fd, 12);
+    this.addTrauma(0.1);
+  }
+
+  /** Mage Lv.5 Ultimate: LIGHTNING STORM (3s thundercloud storm!) */
+  spawnUltimateLightningStorm(x: number, y: number, radius: number, _duration: number): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 20,
+      maxRadius: radius * 1.15,
+      life: 0.65,
+      maxLife: 0.65,
+      color: 0x60a5fa,
+      lineWidth: 8,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 10,
+      maxRadius: radius * 0.85,
+      life: 0.48,
+      maxLife: 0.48,
+      color: 0xc084fc,
+      lineWidth: 5,
+    });
+    this.spawnFloatingText(x, y - 62, '⚡ LIGHTNING STORM!', '#93c5fd', 20, 44);
+    this.addTrauma(0.28);
+  }
+
+  /** Individual continuous sky bolt during Mage Lv.5 Lightning Storm */
+  spawnUltimateStormBolt(cloudX: number, cloudY: number, targetX: number, targetY: number): void {
+    const startX = cloudX + (Math.random() - 0.5) * 90;
+    const startY = cloudY - 96;
+    this.spawnChainLightning(
+      [
+        { x: startX, y: startY },
+        { x: targetX, y: targetY },
+      ],
+      5,
+    );
+    this.shockwaves.push({
+      x: targetX,
+      y: targetY,
+      radius: 6,
+      maxRadius: 42,
+      life: 0.24,
+      maxLife: 0.24,
+      color: 0x7dd3fc,
+      lineWidth: 3.5,
+    });
+    this.spawnSparks(targetX, targetY, 0xe0f2fe, 8);
+    this.addTrauma(0.06);
+  }
+
+  /** Ice Lv.5 Ultimate: AVALANCHE (giant rolling snowball down a line of fire!) */
+  spawnUltimateAvalanche(x: number, y: number, angle: number, maxDistance: number, radius: number): void {
+    this.lineBeams.push({
+      fromX: x,
+      fromY: y,
+      angle,
+      length: maxDistance,
+      width: radius * 1.25,
+      kind: 'spear',
+      life: 0.55,
+      maxLife: 0.55,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 12,
+      maxRadius: radius * 1.5,
+      life: 0.48,
+      maxLife: 0.48,
+      color: 0x7dd3fc,
+      lineWidth: 6,
+    });
+    for (let i = 0; i < 24; i++) {
+      const a = angle + (Math.random() - 0.5) * 0.9;
+      const spd = 90 + Math.random() * 190;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 35,
+        life: 0.45 + Math.random() * 0.35,
+        maxLife: 0.8,
+        size: 3.8 + Math.random() * 3.5,
+        color: i % 2 === 0 ? 0xf0f9ff : 0x38bdf8,
+        gravity: 160,
+      });
+    }
+    this.spawnFloatingText(x, y - 48, '❄ AVALANCHE!', '#bae6fd', 20, 44);
+    this.addTrauma(0.28);
+  }
+
+  /** Archer Lv.5 Ultimate: RAIN OF ARROWS (wide AoE sky volley!) */
+  spawnUltimateArrowRain(x: number, y: number, radius: number, arrowCount: number): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 18,
+      maxRadius: radius * 1.08,
+      life: 0.62,
+      maxLife: 0.62,
+      color: 0x34d399,
+      lineWidth: 7.5,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 10,
+      maxRadius: radius * 0.78,
+      life: 0.46,
+      maxLife: 0.46,
+      color: 0xfde047,
+      lineWidth: 4.5,
+    });
+    const count = Math.max(16, Math.min(28, arrowCount));
+    for (let i = 0; i < count; i++) {
+      const a = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.35;
+      const r = Math.sqrt(Math.random()) * radius * 0.92;
+      const ax = x + Math.cos(a) * r;
+      const ay = y + Math.sin(a) * r * 0.72;
+      this.slashStreaks.push({
+        x: ax,
+        y: ay - 36,
+        angle: Math.PI * 0.47 + (Math.random() - 0.5) * 0.14,
+        length: 52,
+        color: i % 3 === 0 ? 0xfef08a : i % 3 === 1 ? 0x34d399 : 0xffffff,
+        life: 0.34,
+        maxLife: 0.34,
+      });
+      this.spawnSparks(ax, ay, 0xa7f3d0, 2);
+    }
+    this.spawnFloatingText(x, y - 56, '🏹 RAIN OF ARROWS!', '#6ee7b7', 20, 44);
+    this.addTrauma(0.22);
+  }
+
+  /** Fire Lv.5 Ultimate: INFERNO (map-wide circular fire shockwave + 20 chaining firebolts!) */
+  spawnUltimateFireInferno(x: number, y: number, mapRadius: number): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 26,
+      maxRadius: Math.min(1150, mapRadius),
+      life: 0.85,
+      maxLife: 0.85,
+      color: 0xff4500,
+      lineWidth: 11,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 18,
+      maxRadius: Math.min(880, mapRadius * 0.78),
+      life: 0.68,
+      maxLife: 0.68,
+      color: 0xfbbf24,
+      lineWidth: 7,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 12,
+      maxRadius: Math.min(540, mapRadius * 0.48),
+      life: 0.5,
+      maxLife: 0.5,
+      color: 0xfff3bf,
+      lineWidth: 4.5,
+    });
+    this.spawnExplosion(x, y, 145, true, true);
+    for (let i = 0; i < 36; i++) {
+      const a = (Math.PI * 2 * i) / 36;
+      const spd = 140 + Math.random() * 240;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 45,
+        life: 0.45 + Math.random() * 0.4,
+        maxLife: 0.85,
+        size: 4 + Math.random() * 3.5,
+        color: i % 3 === 0 ? 0xff4500 : i % 3 === 1 ? 0xff9f1c : 0xfff3bf,
+        gravity: 90,
+      });
+    }
+    this.spawnFloatingText(x, y - 62, '🔥 INFERNO!', '#ff7b29', 22, 48);
+    this.addTrauma(0.38);
+  }
+
+  /** Artillery Lv.5 Ultimate: CARPET BOMBARDMENT (6 heavy siege shells along the road!) */
+  spawnUltimateBombardment(x: number, y: number, targets: Vec2[], radius: number): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 12,
+      maxRadius: 92,
+      life: 0.42,
+      maxLife: 0.42,
+      color: 0xff8b2b,
+      lineWidth: 6.5,
+    });
+    for (const pt of targets) {
+      this.shockwaves.push({
+        x: pt.x,
+        y: pt.y,
+        radius: radius * 0.25,
+        maxRadius: radius * 0.9,
+        life: 0.52,
+        maxLife: 0.52,
+        color: 0xef4444,
+        lineWidth: 3.2,
+      });
+    }
+    this.spawnFloatingText(x, y - 56, '💥 BOMBARDMENT!', '#ffb74d', 20, 44);
+    this.addTrauma(0.3);
+  }
+
+  /** Barracks Lv.5 Ultimate: ROYAL CHARGE (golden shockwave stun & full squad heal!) */
+  spawnUltimateRoyalCharge(x: number, y: number, radius: number): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 16,
+      maxRadius: radius * 1.15,
+      life: 0.62,
+      maxLife: 0.62,
+      color: 0xffd24c,
+      lineWidth: 8.5,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 10,
+      maxRadius: radius * 0.8,
+      life: 0.45,
+      maxLife: 0.45,
+      color: 0x60a5fa,
+      lineWidth: 5,
+    });
+    this.upgradeBeams.push({
+      x,
+      y,
+      width: 58,
+      height: 150,
+      color: 0xffe478,
+      life: 0.55,
+      maxLife: 0.55,
+    });
+    this.spawnSparks(x, y, 0xffe478, 22);
+    this.spawnFloatingText(x, y - 54, '⚔ ROYAL CHARGE!', '#ffe478', 20, 44);
+    this.addTrauma(0.24);
+  }
+
+  /** Shinobi Lv.5+ Map-Wide Shadow Tempo Aura cast visual! */
+  spawnShinobiAura(x: number, y: number, critPct: number, speedPct: number): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 18,
+      maxRadius: 210,
+      life: 0.58,
+      maxLife: 0.58,
+      color: 0x38bdf8,
+      lineWidth: 6.5,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 10,
+      maxRadius: 150,
+      life: 0.44,
+      maxLife: 0.44,
+      color: 0xc084fc,
+      lineWidth: 4.2,
+    });
+    this.spawnSparks(x, y, 0x7dd3fc, 16);
+    this.spawnFloatingText(x, y - 50, `SHADOW AURA +${critPct}% CRIT / +${speedPct}% SPD!`, '#7dd3fc', 14, 38);
+  }
+
   spawnHeroLevelUp(x: number, y: number, level: number): void {
     this.upgradeBeams.push({
       x,
@@ -2264,7 +2687,18 @@ export class EffectsManager {
       l.text.setAlpha(Math.min(1, (l.life / l.maxLife) * 1.6));
     }
 
-    // Pooled MapleStory damage & crit popups
+    // Periodically prune expired damage stack columns so the Map stays tiny
+    this.damageStackPruneTimer += realDt;
+    if (this.damageStackPruneTimer >= 1.2) {
+      this.damageStackPruneTimer = 0;
+      for (const [k, st] of this.damageStacks) {
+        if (this.fxTimeSec - st.lastHitTime > DAMAGE_STACK_WINDOW_SEC * 2) {
+          this.damageStacks.delete(k);
+        }
+      }
+    }
+
+    // Pooled MapleStory damage & crit popups (up to 8 vertically stacked layers with slow, smooth fade)
     for (const d of this.damagePool) {
       if (!d.active) continue;
       d.life -= realDt;
@@ -2274,12 +2708,14 @@ export class EffectsManager {
         continue;
       }
       const elapsed = 1 - d.life / d.maxLife;
-      const peak = d.isCrit ? 1.48 : 1.24;
-      const settle = d.isCrit ? 1.12 : 0.96;
-      const popScale = elapsed < 0.14 ? peak - (elapsed / 0.14) * (peak - settle) : settle;
-      d.image.y += d.vy * (elapsed < 0.18 ? 0.55 : 1) * realDt;
+      const peak = d.isCrit ? 1.34 : 1.2;
+      const settle = d.isCrit ? 1.06 : 0.96;
+      const popScale = elapsed < 0.09 ? peak - (elapsed / 0.09) * (peak - settle) : settle;
+      d.image.y += d.vy * realDt;
       d.image.setScale(d.baseScale * popScale);
-      d.image.setAlpha(elapsed < 0.62 ? 1 : Math.max(0, 1 - (elapsed - 0.62) / 0.38));
+      // Hold full opacity for ~48% of life, then gently fade older bottom layers over the remaining ~52%
+      const alpha = elapsed < 0.48 ? 1 : Math.max(0, Math.pow(1 - (elapsed - 0.48) / 0.52, 1.3));
+      d.image.setAlpha(alpha);
     }
 
     this.scorchGraphics.clear();
@@ -2307,7 +2743,8 @@ export class EffectsManager {
       const c = this.corpses[i];
       c.life -= realDt;
       if (c.life <= 0) {
-        c.sprite.destroy();
+        c.sprite.setVisible(false).clearTint();
+        this.corpseSpritePool.push(c.sprite);
         this.corpses.splice(i, 1);
         continue;
       }
@@ -2451,7 +2888,8 @@ export class EffectsManager {
       const b = this.blastSprites[i];
       b.life -= realDt;
       if (b.life <= 0) {
-        b.sprite.destroy();
+        b.sprite.setVisible(false).clearTint();
+        this.blastSpritePool.push(b.sprite);
         this.blastSprites.splice(i, 1);
         continue;
       }
@@ -3057,6 +3495,10 @@ export class EffectsManager {
     stepPool(this.vaporPool);
     stepPool(this.additivePool);
 
+    // Enforce soft particle cap so Rampage hordes stay smooth
+    if (this.particles.length > 340) {
+      this.particles.splice(0, this.particles.length - 340);
+    }
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= realDt;
@@ -3119,10 +3561,15 @@ export class EffectsManager {
     }
     for (const b of this.blastSprites) b.sprite.destroy();
     for (const c of this.corpses) c.sprite.destroy();
+    for (const s of this.blastSpritePool) s.destroy();
+    for (const s of this.corpseSpritePool) s.destroy();
+    this.blastSpritePool = [];
+    this.corpseSpritePool = [];
     for (const s of this.additivePool) s.sprite.destroy();
     for (const s of this.vaporPool) s.sprite.destroy();
     this.labelPool = [];
     this.damagePool = [];
+    this.damageStacks.clear();
     this.additivePool = [];
     this.vaporPool = [];
     this.blastSprites = [];
