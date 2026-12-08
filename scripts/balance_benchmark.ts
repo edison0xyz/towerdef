@@ -9,22 +9,25 @@
  *      - Waves 2-9: 0.55 - 0.92 (challenging with breathers, never > 1.0 wall)
  *      - Wave 10 Boss: 0.75 - 0.98 (climactic final test)
  *
- * 2. Real Headless Simulation across 3 player skill archetypes:
- *    - Casual: mixed towers, minimal hero micro, reactive global spells (no early call)
- *    - Skilled: intersection-prioritized counter-build, active hero micro, proactive spells
- *    - Mono-Spam (Archer / Mage / Artillery): verifies no single tower trivializes the map
+ * 2. Real headless simulations across fixed seeds, three mixed-defense profiles,
+ *    and late-game checks for mono-tower and low-level spam.
  *
  * Run: node --experimental-strip-types scripts/balance_benchmark.ts
  * Or:  npm run benchmark
  */
 
+import { pathToFileURL } from 'node:url';
 import {
   ARCHER_SPECIALIZATIONS,
   ARTILLERY_SPECIALIZATIONS,
   DIFFICULTIES,
+  DIFFICULTY_ORDER,
   ENEMY_DEFS,
+  getCampaignEnemyDifficulty,
+  getCampaignEnemyHpMultiplier,
   getMapWaves,
-  getWaveHpMultiplier,
+  HERO_ORDER,
+  HERO_ROSTER,
   HYDRA_SPECIALIZATIONS,
   TOWER_DEFS,
   TOWER_ORDER,
@@ -42,6 +45,7 @@ import {
   collectLootbox,
   commandHeroMove,
   createGameState,
+  drainEvents,
   setSimulationRng,
   specializeArcherTower,
   specializeArtilleryTower,
@@ -49,7 +53,13 @@ import {
   stepSimulation,
   upgradeTower,
 } from '../src/rules/simulation.ts';
-import type { DifficultyId, HeroId, MapId, TowerType } from '../src/rules/types.ts';
+import type { DamageSourceKey, DifficultyId, GameStatus, HeroId, MapId, TowerSpecialization, TowerType } from '../src/rules/types.ts';
+
+const MIXED_PROFILES = ['casual', 'balanced', 'skilled_tall'] as const;
+const MONO_PROFILES = ['mono_archer', 'mono_mage', 'mono_artillery'] as const;
+const SEEDS = [133742, 740521, 930167, 243823, 612713, 829631, 391217, 518093, 102871, 674119];
+
+type Archetype = (typeof MIXED_PROFILES)[number] | (typeof MONO_PROFILES)[number] | 'lv2_spam';
 
 interface WaveCurveRow {
   wave: number;
@@ -64,21 +74,14 @@ interface WaveCurveRow {
 }
 
 interface SimOutcome {
-  mapId: MapId;
-  archetype: string;
-  heroId: HeroId;
-  difficulty: DifficultyId;
-  status: string;
+  status: GameStatus;
   waveReached: number;
   livesLeft: number;
   maxLives: number;
   leaksByWave: number[];
-  goldLeft: number;
-  heroLevel: number;
-  heroDeaths: number;
-  towersBuilt: number;
-  avgTowerLevel: number;
-  totalDamageDealt: number;
+  damageStats: Record<DamageSourceKey, number>;
+  towerUsage: Record<TowerType, number>;
+  specializationUsage: Partial<Record<TowerSpecialization, number>>;
 }
 
 // Compute analytical wave-curve pressure for a map using a mixed-defense reference DPS-per-gold
@@ -86,6 +89,7 @@ function analyseMapCurve(mapId: MapId, difficulty: DifficultyId = 'normal'): Wav
   const mapDef = getMapDef(mapId);
   const lanes = getMapLanes(mapId);
   const waves = getMapWaves(mapId);
+  const enemyDifficulty = getCampaignEnemyDifficulty(mapId, difficulty);
   const avgLaneLen = lanes.reduce((s, l) => s + l.totalLength, 0) / lanes.length;
   // Kill zone coverage: players typically cover ~68% of the lane with overlapping towers
   const killZone = avgLaneLen * 0.68;
@@ -101,7 +105,6 @@ function analyseMapCurve(mapId: MapId, difficulty: DifficultyId = 'normal'): Wav
   for (let wIdx = 0; wIdx < waves.length; wIdx++) {
     const wave = waves[wIdx];
     const waveNum = wIdx + 1;
-    const hpScale = getWaveHpMultiplier(waveNum) * (mapDef.enemyHpMult ?? 1.0) * DIFFICULTIES[difficulty].hpMult;
 
     let totalEhp = 0;
     let maxGroupEnd = 0;
@@ -112,12 +115,12 @@ function analyseMapCurve(mapId: MapId, difficulty: DifficultyId = 'normal'): Wav
     for (const g of wave.groups) {
       cursor += g.delayBefore ?? 0;
       const def = ENEMY_DEFS[g.type];
-      const rawHp = def.maxHp * hpScale;
+      const rawHp = def.maxHp * mapDef.enemyHpMult * getCampaignEnemyHpMultiplier(mapId, difficulty, waveNum, Boolean(def.isBoss));
       // Effective HP accounts for armor & resists (mixed defense faces ~half of physical armor / magic resist)
       const avgMitigation = Math.min(0.65, def.armor * 0.45 + (def.magicResist ?? 0) * 0.35 + (def.fireResist ?? 0) * 0.2);
       const ehp = rawHp / (1 - avgMitigation);
       totalEhp += ehp * g.count;
-      const crossing = killZone / def.speed;
+      const crossing = killZone / (def.speed * enemyDifficulty.speedMult);
       burstDps = Math.max(burstDps, ehp / crossing);
       const groupEnd = cursor + Math.max(0, g.count - 1) * g.spacing + crossing;
       maxGroupEnd = Math.max(maxGroupEnd, groupEnd);
@@ -155,7 +158,7 @@ function analyseMapCurve(mapId: MapId, difficulty: DifficultyId = 'normal'): Wav
 }
 
 // Rank plots by strategic coverage (number of lane sample points within 220px)
-function rankPlotsByCoverage(mapId: MapId): string[] {
+function rankPlotsByCoverage(mapId: MapId, random: () => number): string[] {
   const mapDef = getMapDef(mapId);
   const lanes = getMapLanes(mapId);
   const samples: { x: number; y: number; progressRatio: number }[] = [];
@@ -176,24 +179,28 @@ function rankPlotsByCoverage(mapId: MapId): string[] {
           score += posWeight * (1 - dist / 260);
         }
       }
-      return { id: p.id, score };
+      return { id: p.id, score: score * (0.92 + random() * 0.16) };
     })
     .sort((a, b) => b.score - a.score)
     .map((x) => x.id);
 }
 
-function runHeadlessSim(
-  mapId: MapId,
-  archetype: 'lv2_spam' | 'casual' | 'balanced' | 'skilled_tall' | 'mono_archer' | 'mono_mage' | 'mono_artillery',
-  heroId: HeroId = 'gerald',
-  difficulty: DifficultyId = 'normal',
-): SimOutcome {
-  // Deterministic PRNG (LCG) so simulations are repeatable yet have realistic crit/variance distributions
-  let seed = 133742;
-  setSimulationRng(() => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
+function makeRandom(seed: number): () => number {
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;
-  });
+  };
+}
+
+export function runHeadlessSim(
+  mapId: MapId,
+  archetype: Archetype,
+  heroId: HeroId,
+  difficulty: DifficultyId,
+  seed: number,
+): SimOutcome {
+  const random = makeRandom(seed ^ 0x9e3779b9);
+  setSimulationRng(makeRandom(seed));
 
   try {
     const state = createGameState(mapId, difficulty, heroId);
@@ -206,10 +213,10 @@ function runHeadlessSim(
     const orderedPlotIds =
       archetype === 'casual' || archetype === 'lv2_spam'
         ? mapDef.plots
-            .slice()
-            .sort((a, b) => Math.abs(a.x - worldW * 0.55) - Math.abs(b.x - worldW * 0.55))
+            .map((p) => ({ id: p.id, score: Math.abs(p.x - worldW * 0.55) + random() * 40 }))
+            .sort((a, b) => a.score - b.score)
             .map((p) => p.id)
-        : rankPlotsByCoverage(mapId);
+        : rankPlotsByCoverage(mapId, random);
 
     const buildPattern: TowerType[] =
       archetype === 'mono_archer'
@@ -224,8 +231,6 @@ function runHeadlessSim(
 
     const leaksByWave: number[] = Array(10).fill(0);
     let prevLives = state.lives;
-    let heroDeaths = 0;
-    let heroWasAlive = state.hero.alive;
     let buildIdx = 0;
     let nextDecisionTime = 0;
 
@@ -332,13 +337,9 @@ function runHeadlessSim(
         leaksByWave[wIdx] += prevLives - state.lives;
         prevLives = state.lives;
       }
-      if (heroWasAlive && !state.hero.alive) heroDeaths++;
-      heroWasAlive = state.hero.alive;
-
       // Pick Hero Lv.3 weapon as soon as unlocked
-      if (canChooseHeroWeapon(state)) {
-        if (heroId === 'gerald') chooseHeroWeapon(state, 'polearm');
-        else if (heroId === 'ninja') chooseHeroWeapon(state, 'claw');
+      if (canChooseHeroWeapon(state.hero)) {
+        chooseHeroWeapon(state, HERO_ROSTER[heroId].weaponOptions[seed % 2]);
       }
 
       if (state.elapsedTime >= nextDecisionTime) {
@@ -409,30 +410,28 @@ function runHeadlessSim(
         spendGold();
         callNextWave(state);
       }
+
+      drainEvents(state);
     }
 
-    const avgLv =
-      state.towers.length > 0
-        ? state.towers.reduce((s, t) => s + t.level, 0) / state.towers.length
-        : 0;
-    const totalDmg = Object.values(state.damageStats).reduce((a, b) => a + b, 0);
+    const towerUsage = Object.fromEntries(TOWER_ORDER.map((type) => [type, 0])) as Record<TowerType, number>;
+    const specializationUsage: SimOutcome['specializationUsage'] = {};
+    for (const tower of state.towers) {
+      towerUsage[tower.type]++;
+      if (tower.specialization) {
+        specializationUsage[tower.specialization] = (specializationUsage[tower.specialization] ?? 0) + 1;
+      }
+    }
 
     return {
-      mapId,
-      archetype,
-      heroId,
-      difficulty,
       status: state.status,
       waveReached: state.currentWave,
       livesLeft: state.lives,
       maxLives,
       leaksByWave,
-      goldLeft: Math.round(state.gold),
-      heroLevel: state.hero.level,
-      heroDeaths,
-      towersBuilt: state.towers.length,
-      avgTowerLevel: Number(avgLv.toFixed(1)),
-      totalDamageDealt: Math.round(totalDmg),
+      damageStats: state.damageStats,
+      towerUsage,
+      specializationUsage,
     };
   } finally {
     setSimulationRng(() => Math.random());
@@ -443,129 +442,172 @@ function runHeadlessSim(
 // REPORT OUTPUT
 // =========================================================================
 
-console.log('==================================================================================');
-console.log('  CASTLE RUSH — EMPIRICAL BALANCE BENCHMARK (All 7 Maps)');
-console.log('==================================================================================\n');
+function main(): void {
+  console.log('==================================================================================');
+  console.log('  CASTLE RUSH — EMPIRICAL BALANCE BENCHMARK (All 7 Maps)');
+  console.log('==================================================================================\n');
 
-console.log('1) TOWER EFFICIENCY REFERENCE (Raw DPS per Gold — Lv.1 to Lv.5)');
-console.log('----------------------------------------------------------------------------------');
-for (const type of TOWER_ORDER) {
-  const def = TOWER_DEFS[type];
-  let cumCost = 0;
-  const parts = def.levels.map((lv, idx) => {
-    cumCost += lv.cost;
-    let dps = 0;
-    if (type === 'barracks') {
-      dps = (lv.soldierCount ?? 2) * (lv.soldierDamage ?? 0) * (lv.soldierAttackRate ?? 1);
-    } else if (type === 'ice') {
-      dps = (lv.icicleDamage ?? 0) * (lv.icicleFireRate ?? 0) * (1 + (lv.bounceCount ?? 0) * 0.65) + lv.damage * lv.fireRate * 2.5;
-    } else if (type === 'artillery') {
-      dps = lv.damage * (lv.burstCount ?? 1) * lv.fireRate * (1 + (lv.bounceCount ?? 0) * 0.55);
-    } else {
-      dps = lv.damage * lv.fireRate;
-    }
-    return `Lv${idx + 1}:${(dps / cumCost).toFixed(1)}/g`;
-  });
-  console.log(`  ${def.shortName.padEnd(10)} | ${parts.join('  ')}`);
-}
-console.log('');
-
-const gateFailures: string[] = [];
-
-console.log('2) ANALYTICAL WAVE-CURVE PRESSURE (Target early W1-W3: < 0.95, no early walls)');
-console.log('----------------------------------------------------------------------------------');
-console.log('  Map                  | HP×  | Start | W1   W2   W3   W4   W5   W6   W7   W8   W9   W10  | Early Late | EarlyWalls');
-for (const mapId of MAP_ORDER) {
-  const m = getMapDef(mapId);
-  const rows = analyseMapCurve(mapId, 'normal');
-  const pStr = rows.map((r) => `${r.pressure.toFixed(2).padStart(4)}`).join(' ');
-  const early = rows.slice(0, 5).reduce((s, r) => s + r.pressure, 0) / 5;
-  const late = rows.slice(5).reduce((s, r) => s + r.pressure, 0) / 5;
-  const earlyWalls = rows.slice(0, 3).filter((r) => r.pressure >= 0.95).map((r) => `W${r.wave}`);
-  if (earlyWalls.length > 0) {
-    gateFailures.push(`${m.name}: early wave pressure wall on ${earlyWalls.join(', ')}`);
+  console.log('1) TOWER EFFICIENCY REFERENCE (Raw DPS per Gold — Lv.1 to Lv.5)');
+  console.log('----------------------------------------------------------------------------------');
+  for (const type of TOWER_ORDER) {
+    const def = TOWER_DEFS[type];
+    let cumCost = 0;
+    const parts = def.levels.map((lv, idx) => {
+      cumCost += lv.cost;
+      let dps = 0;
+      if (type === 'barracks') {
+        dps = (lv.soldierCount ?? 2) * (lv.soldierDamage ?? 0) * (lv.soldierAttackRate ?? 1);
+      } else if (type === 'ice') {
+        dps = (lv.icicleDamage ?? 0) * (lv.icicleFireRate ?? 0) * (1 + (lv.bounceCount ?? 0) * 0.65) + lv.damage * lv.fireRate * 2.5;
+      } else if (type === 'artillery') {
+        dps = lv.damage * (lv.burstCount ?? 1) * lv.fireRate * (1 + (lv.bounceCount ?? 0) * 0.55);
+      } else {
+        dps = lv.damage * lv.fireRate;
+      }
+      return `Lv${idx + 1}:${(dps / cumCost).toFixed(1)}/g`;
+    });
+    console.log(`  ${def.shortName.padEnd(10)} | ${parts.join('  ')}`);
   }
-  console.log(
-    `  ${m.name.padEnd(20)} | ${(m.enemyHpMult ?? 1).toFixed(2)} | ${String(m.startingGold).padStart(4)}g | ${pStr} | ${early.toFixed(2)}  ${late.toFixed(2)} | ${earlyWalls.length ? earlyWalls.join(',') : 'none'}`,
-  );
-}
-console.log('');
+  console.log('');
 
-console.log('3) HEADLESS SIMULATION — CASUAL vs BALANCED vs SKILLED_TALL (Standard, Sir Gerald)');
-console.log('----------------------------------------------------------------------------------');
-console.log('  Map                  | Archetype    | Result  | Wave | Lives | HeroLv(D) | Twrs(Avg) | Leaks per Wave [W1..W10]');
-for (const mapId of MAP_ORDER) {
-  const m = getMapDef(mapId);
-  for (const arch of ['casual', 'balanced', 'skilled_tall'] as const) {
-    const res = runHeadlessSim(mapId, arch, 'gerald', 'normal');
-    const leakStr = res.leaksByWave.map((n, i) => (n > 0 ? `W${i + 1}:-${n}` : '')).filter(Boolean).join(' ') || 'clean';
-    console.log(
-      `  ${m.name.padEnd(20)} | ${arch.padEnd(12)} | ${res.status.toUpperCase().padEnd(7)} | ${String(res.waveReached).padStart(2)}/10 | ${String(res.livesLeft).padStart(2)}/${res.maxLives} | Lv.${String(res.heroLevel).padStart(2)}(${res.heroDeaths})  | ${String(res.towersBuilt).padStart(2)} (${res.avgTowerLevel.toFixed(1)})  | ${leakStr}`,
-    );
-    if ((arch === 'balanced' || arch === 'skilled_tall') && res.status !== 'victory') {
-      gateFailures.push(`${m.name} (${arch}): expected VICTORY on Standard, got ${res.status} on W${res.waveReached}`);
-    }
-    if (arch === 'casual' && m.stageNumber <= 3 && res.status !== 'victory') {
-      gateFailures.push(`${m.name} (casual early stage): expected VICTORY on Standard, got ${res.status} on W${res.waveReached}`);
-    }
+  interface ScenarioSummary {
+    wins: number;
+    clean: number;
+    leaky: number;
+    earlyCliffs: number;
   }
-  if (m.stageNumber >= 5) {
-    const spamRes = runHeadlessSim(mapId, 'lv2_spam', 'gerald', 'normal');
-    if (spamRes.status === 'victory') {
-      gateFailures.push(`${m.name} (lv2_spam Stage 5+): unupgraded Lv.1-2 spam should not trivialize Stage ${m.stageNumber}`);
-    }
-  }
-}
-console.log('');
 
-console.log('4) INTERMEDIATE & HELL DIFFICULTY CHECK + ALL 3 HEROES + MONO-TOWER CHECK');
-console.log('----------------------------------------------------------------------------------');
-for (const mapId of ['highlands', 'caldera', 'sunken_dunes', 'stormspire'] as MapId[]) {
-  const m = getMapDef(mapId);
-  for (const diff of ['veteran', 'heroic'] as DifficultyId[]) {
-    for (const arch of ['balanced', 'skilled_tall'] as const) {
-      const res = runHeadlessSim(mapId, arch, 'gerald', diff);
-      const leakStr = res.leaksByWave.map((n, i) => (n > 0 ? `W${i + 1}:-${n}` : '')).filter(Boolean).join(' ') || 'clean';
-      console.log(
-        `  ${m.name.padEnd(20)} | ${arch.padEnd(12)} | ${diff.slice(0, 3).toUpperCase()} | ${res.status.toUpperCase().padEnd(7)} | W${String(res.waveReached).padStart(2)} | ${String(res.livesLeft).padStart(2)}/${res.maxLives} | ${leakStr}`,
-      );
-      if (diff === 'veteran' && arch === 'balanced' && (mapId === 'sunken_dunes' || mapId === 'stormspire') && res.livesLeft === res.maxLives) {
-        gateFailures.push(`${m.name} (Intermediate balanced): should be hard, not 15/15 clean`);
+  const selectedMap = process.env.BENCH_MAP;
+  const selectedDifficulty = process.env.BENCH_DIFFICULTY;
+  const seedCount = Number(process.env.BENCH_SEEDS ?? 5);
+  const matrixOnly = process.env.BENCH_MATRIX_ONLY === '1';
+  const mapIds = MAP_ORDER.filter((id) => !selectedMap || id === selectedMap);
+  const difficulties = DIFFICULTY_ORDER.filter((id) => !selectedDifficulty || id === selectedDifficulty);
+  if (mapIds.length === 0 || difficulties.length === 0 || !Number.isInteger(seedCount) || seedCount < 1 || seedCount > SEEDS.length) {
+    throw new Error('Invalid BENCH_MAP, BENCH_DIFFICULTY, or BENCH_SEEDS (expected 1–10)');
+  }
+  const seeds = SEEDS.slice(0, seedCount);
+  const fullRun = mapIds.length === MAP_ORDER.length && difficulties.length === DIFFICULTY_ORDER.length && !matrixOnly && seedCount >= 5;
+  const gateFailures: string[] = [];
+  const mixedOutcomes: SimOutcome[] = [];
+
+  function printScenario(mapId: MapId, difficulty: DifficultyId, profile: Archetype, hero: HeroId, mixed = false): ScenarioSummary {
+    const outcomes = seeds.map((seed) => runHeadlessSim(mapId, profile, hero, difficulty, seed));
+    if (mixed) mixedOutcomes.push(...outcomes);
+    const wins = outcomes.filter((outcome) => outcome.status === 'victory').length;
+    const clean = outcomes.filter((outcome) => outcome.status === 'victory' && outcome.livesLeft === outcome.maxLives).length;
+    const leaky = outcomes.filter((outcome) => outcome.livesLeft < outcome.maxLives).length;
+    const earlyCliffs = outcomes.filter((outcome) =>
+      outcome.leaksByWave.slice(0, 3).reduce((sum, lives) => sum + lives, 0) >= outcome.maxLives / 2,
+    ).length;
+    const timedOut = outcomes.filter((outcome) => outcome.status === 'playing').length;
+    const meanLives = outcomes.reduce((sum, outcome) => sum + outcome.livesLeft, 0) / seedCount;
+    const meanReached = outcomes.reduce((sum, outcome) => sum + outcome.waveReached, 0) / seedCount;
+    const leaks = Array.from({ length: 10 }, (_, index) => outcomes.reduce((sum, outcome) => sum + outcome.leaksByWave[index], 0));
+    console.log([
+      mapId, difficulty, profile, hero, `${wins}/${seedCount}`, `${clean}/${seedCount}`, timedOut,
+      `${meanLives.toFixed(1)}/${DIFFICULTIES[difficulty].lives}`, meanReached.toFixed(1),
+      leaks.map((sum, index) => sum ? `W${index + 1}:${sum}` : '').filter(Boolean).join(' ') || '—',
+    ].join(' | '));
+    return { wins, clean, leaky, earlyCliffs };
+  }
+
+  console.log('2) STANDARD WAVE-CURVE PRESSURE (heuristic, W1–W3 target <0.95)');
+  for (const mapId of mapIds) {
+    const rows = analyseMapCurve(mapId);
+    const earlyWalls = rows.slice(0, 3).filter((row) => row.pressure >= 0.95);
+    console.log(`${mapId} | ${rows.map((row) => row.pressure.toFixed(2)).join(' ')}`);
+    if (earlyWalls.length) console.log(`  Model flags ${earlyWalls.map((row) => `W${row.wave}`).join(', ')}; see actual simulation below.`);
+  }
+
+  console.log(`\n3) CAMPAIGN SIMULATION (seeds: ${seeds.join(', ')})`);
+  console.log('Map | Difficulty | Profile | Hero | Wins | Flawless | Timed out | Mean lives | Mean wave | Total lives lost by wave');
+  let standardCasualMaps = 0;
+  let standardCasualLeakyRuns = 0;
+  let standardMixedLeakyWins = 0;
+  let intermediateBalancedMaps = 0;
+  let intermediateCasualLosses = 0;
+  let hellBalancedWins = 0;
+  for (const mapId of mapIds) {
+    for (const difficulty of difficulties) {
+      for (const profile of MIXED_PROFILES) {
+        const result = printScenario(mapId, difficulty, profile, 'gerald', true);
+        const label = `${mapId}/${difficulty}/${profile}`;
+        if (difficulty === 'normal') {
+          if (profile === 'casual') {
+            if (result.wins > seedCount / 2) standardCasualMaps++;
+            standardCasualLeakyRuns += result.leaky;
+          } else {
+            standardMixedLeakyWins += result.wins - result.clean;
+            if (result.wins < seedCount * 0.8) gateFailures.push(`${label}: expected at least 80% wins`);
+          }
+          if (result.earlyCliffs) gateFailures.push(`${label}: lost at least half of starting lives in W1–W3`);
+        } else if (difficulty === 'veteran') {
+          if (profile === 'casual') intermediateCasualLosses += seedCount - result.wins;
+          if (profile === 'balanced') {
+            if (result.wins > seedCount / 2) intermediateBalancedMaps++;
+            if (!result.wins) gateFailures.push(`${label}: no mixed-build victories`);
+          }
+          if (profile !== 'casual' && result.earlyCliffs > seedCount * 0.2) gateFailures.push(`${label}: too many early losses of at least half of starting lives`);
+          if (profile === 'skilled_tall' && result.wins !== seedCount) gateFailures.push(`${label}: expected every seed to win`);
+        } else {
+          if (profile === 'balanced') hellBalancedWins += result.wins;
+          if (profile === 'skilled_tall' && (result.wins < seedCount * 0.2 || result.wins > seedCount * 0.8)) {
+            gateFailures.push(`${label}: expected 20–80% wins (target 30–60%)`);
+          }
+        }
       }
     }
   }
-}
-for (const mapId of ['sunken_dunes', 'stormspire'] as MapId[]) {
-  const m = getMapDef(mapId);
-  for (const heroId of ['gerald', 'lyra', 'ninja'] as HeroId[]) {
-    const res = runHeadlessSim(mapId, 'skilled_tall', heroId, 'normal');
-    const leakStr = res.leaksByWave.map((n, i) => (n > 0 ? `W${i + 1}:-${n}` : '')).filter(Boolean).join(' ') || 'clean';
-    console.log(
-      `  ${m.name.padEnd(20)} | tall/${heroId.padEnd(6)}    | Std | ${res.status.toUpperCase().padEnd(7)} | W${String(res.waveReached).padStart(2)} | ${String(res.livesLeft).padStart(2)}/${res.maxLives} | ${leakStr}`,
-    );
-    if (res.status !== 'victory') {
-      gateFailures.push(`${m.name} (tall/${heroId}): expected VICTORY on Standard, got ${res.status} on W${res.waveReached}`);
+  if (standardCasualMaps <= MAP_ORDER.length / 2) gateFailures.push('Standard casual: expected a majority of seeds to win on most maps');
+  if (standardCasualLeakyRuns < seedCount * MAP_ORDER.length * 0.2) gateFailures.push('Standard casual: expected leaks in at least 20% of runs');
+  if (standardMixedLeakyWins < MAP_ORDER.length / 2) gateFailures.push('Standard mixed: too few victories with leaks');
+  if (intermediateBalancedMaps <= MAP_ORDER.length / 2) gateFailures.push('Intermediate balanced: expected a majority of seeds to win on most maps');
+  if (intermediateCasualLosses < seedCount * MAP_ORDER.length * 0.35) gateFailures.push('Intermediate casual: expected at least 35% losses');
+  if (hellBalancedWins > seedCount * MAP_ORDER.length * 0.25) gateFailures.push('Hell balanced: expected at most 25% wins');
+
+  if (!matrixOnly && difficulties.includes('normal')) {
+    console.log('\n4) CHEESE AND HERO CHECKS');
+    for (const mapId of mapIds) {
+      if (getMapDef(mapId).stageNumber >= 5) {
+        const result = printScenario(mapId, 'normal', 'lv2_spam', 'gerald');
+        if (result.wins) gateFailures.push(`${mapId}: level 1–2 spam won on Standard`);
+      }
+      if (getMapDef(mapId).stageNumber >= 6) {
+        for (const profile of MONO_PROFILES) {
+          const result = printScenario(mapId, 'normal', profile, 'gerald');
+          if (result.wins) gateFailures.push(`${mapId}/${profile}: mono-tower spam won on Standard`);
+        }
+        for (const hero of HERO_ORDER.filter((id) => id !== 'gerald')) {
+          const result = printScenario(mapId, 'normal', 'skilled_tall', hero);
+          if (result.wins < seedCount * 0.8) gateFailures.push(`${mapId}/${hero}: expected at least 80% wins on Standard`);
+        }
+      }
     }
   }
-  const monoDiff: DifficultyId = mapId === 'sunken_dunes' ? 'veteran' : 'normal';
-  const monoTag = monoDiff === 'veteran' ? 'Vet' : 'Std';
-  for (const mono of ['mono_archer', 'mono_mage', 'mono_artillery'] as const) {
-    const res = runHeadlessSim(mapId, mono, 'gerald', monoDiff);
-    console.log(
-      `  ${m.name.padEnd(20)} | ${mono.padEnd(14)} | ${monoTag} | ${res.status.toUpperCase().padEnd(7)} | W${String(res.waveReached).padStart(2)} | ${String(res.livesLeft).padStart(2)}/${res.maxLives}`,
-    );
-    if (res.status === 'victory') {
-      gateFailures.push(`${m.name} (${mono} ${monoTag}): mono-tower spam must not clear a Grand map`);
-    }
+
+  console.log('\n5) MIXED-PROFILE TOWER USAGE AND DAMAGE');
+  const totalDamage = mixedOutcomes.reduce((sum, outcome) => sum + Object.values(outcome.damageStats).reduce((a, b) => a + b, 0), 0);
+  for (const type of [...TOWER_ORDER, 'hero', 'spells'] as const) {
+    const built = type === 'hero' || type === 'spells' ? '—' : mixedOutcomes.reduce((sum, outcome) => sum + outcome.towerUsage[type], 0);
+    const damage = mixedOutcomes.reduce((sum, outcome) => sum + outcome.damageStats[type], 0);
+    console.log(`${type} | built: ${built} | damage: ${(100 * damage / Math.max(totalDamage, 1)).toFixed(1)}%`);
+  }
+  const specializations = [...Object.keys(ARCHER_SPECIALIZATIONS), ...Object.keys(ARTILLERY_SPECIALIZATIONS), ...Object.keys(HYDRA_SPECIALIZATIONS)] as TowerSpecialization[];
+  for (const spec of specializations) {
+    const count = mixedOutcomes.reduce((sum, outcome) => sum + (outcome.specializationUsage[spec] ?? 0), 0);
+    console.log(`${spec} | built: ${count}`);
+  }
+
+  console.log('\n6) EMPIRICAL BENCHMARK GATE');
+  if (!fullRun) {
+    console.log('  SKIP: gate requires the full matrix and at least five seeds.');
+  } else if (gateFailures.length === 0) {
+    console.log('  PASS: All campaign balance checks passed.');
+  } else {
+    for (const failure of gateFailures) console.log(`  FAIL: ${failure}`);
+    process.exitCode = 1;
   }
 }
 
-console.log('\n5) EMPIRICAL BENCHMARK GATE');
-console.log('----------------------------------------------------------------------------------');
-if (gateFailures.length === 0) {
-  console.log('  PASS: All 7 maps meet empirical difficulty targets (beatable with mixed upgrades,');
-  console.log('        not trivialized by casual wide spam or mono-tower cheese, 0 early-wave walls).');
-} else {
-  for (const f of gateFailures) console.log(`  FAIL: ${f}`);
-  process.exitCode = 1;
-}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

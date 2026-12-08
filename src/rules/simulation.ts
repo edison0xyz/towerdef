@@ -9,6 +9,8 @@ import {
   EARTHSHATTER_STUN_DURATION,
   EARTHSHATTER_WIDTH,
   ENEMY_DEFS,
+  getCampaignEnemyDifficulty,
+  getCampaignEnemyHpMultiplier,
   getHeroStatsForLevel,
   getMapWaves,
   getShadowPartnerMult,
@@ -998,17 +1000,14 @@ function startWaveInternal(state: GameState, waveNumber: number, earlyBonusGold:
 export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): EnemyEntity {
   const def = ENEMY_DEFS[type];
   const mapDef = getMapDef(state.mapId);
-  const diff = DIFFICULTIES[state.difficulty];
+  const diff = state.rampageMode ? DIFFICULTIES[state.difficulty] : getCampaignEnemyDifficulty(state.mapId, state.difficulty);
   const lanes = getMapLanes(state.mapId);
   const safeLane = laneIndex % lanes.length;
   const start = samplePath(lanes[safeLane], 0);
-  const effectiveWave = state.rampageMode ? state.totalWaves + state.rampageTier : state.currentWave;
-  const waveMult = def.isBoss
-    ? state.rampageMode
-      ? 1.0 + (state.rampageTier - 1) * 0.28
-      : 1.0
-    : getWaveHpMultiplier(effectiveWave);
-  const scaledHp = Math.round(def.maxHp * waveMult * mapDef.enemyHpMult * diff.hpMult);
+  const hpMult = state.rampageMode
+    ? diff.hpMult * (def.isBoss ? 1 + (state.rampageTier - 1) * 0.28 : getWaveHpMultiplier(state.totalWaves + state.rampageTier))
+    : getCampaignEnemyHpMultiplier(state.mapId, state.difficulty, state.currentWave, Boolean(def.isBoss));
+  const scaledHp = Math.round(def.maxHp * hpMult * mapDef.enemyHpMult);
   const scaledSpeed = def.speed * diff.speedMult * (state.rampageMode ? 1 + Math.min(0.28, state.rampageTier * 0.025) : 1);
   const spreadTable = [-14, -7, 0, 7, 14];
   const laneOffset = def.isBoss ? 0 : spreadTable[(state.nextEntityId * 3) % spreadTable.length];
@@ -1572,6 +1571,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
   const mapDef = getMapDef(state.mapId);
   const lanes = getMapLanes(state.mapId);
   const diff = DIFFICULTIES[state.difficulty];
+  const enemyHpMult = state.rampageMode ? diff.hpMult : getCampaignEnemyDifficulty(state.mapId, state.difficulty).hpMult;
   state.elapsedTime += dt;
 
   // 1. Spell cooldowns
@@ -3261,7 +3261,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         if (wounded.length > 0) {
           e.healCooldown = def.healCooldown;
           e.castAnim = 0.45;
-          const amount = Math.round(def.healAmount * mapDef.enemyHpMult * diff.hpMult);
+          const amount = Math.round(def.healAmount * mapDef.enemyHpMult * enemyHpMult);
           for (const ally of wounded) {
             ally.hp = Math.min(ally.maxHp, ally.hp + amount);
           }

@@ -444,6 +444,63 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyConfig> = {
 
 export const DIFFICULTY_ORDER: DifficultyId[] = ['normal', 'veteran', 'heroic'];
 
+interface EnemyDifficulty {
+  readonly hpMult: number;
+  readonly speedMult: number;
+  readonly lateHpMult?: number;
+  readonly bossHpMult?: number;
+}
+
+const CAMPAIGN_ENEMY_DIFFICULTY: Record<MapId, Record<DifficultyId, EnemyDifficulty>> = {
+  highlands: {
+    normal: { hpMult: 1.72, speedMult: 1.035, lateHpMult: 1.33 },
+    veteran: { hpMult: 2.35, speedMult: 1.1 },
+    heroic: { hpMult: 3.8, speedMult: 1.18 },
+  },
+  frostpeak: {
+    normal: { hpMult: 1.67, speedMult: 1.025, lateHpMult: 1.1, bossHpMult: 1.1 },
+    veteran: { hpMult: 1.85, speedMult: 1.1 },
+    heroic: { hpMult: 2.29, speedMult: 1.15 },
+  },
+  caldera: {
+    normal: { hpMult: 1.3, speedMult: 1 },
+    veteran: { hpMult: 1.94, speedMult: 1.1 },
+    heroic: { hpMult: 2.3, speedMult: 1.18 },
+  },
+  shadowmire: {
+    normal: { hpMult: 1.38, speedMult: 1, lateHpMult: 1.05 },
+    veteran: { hpMult: 1.56, speedMult: 1.1 },
+    heroic: { hpMult: 2.05, speedMult: 1.15 },
+  },
+  citadel: {
+    normal: { hpMult: 1.19, speedMult: 1.025 },
+    veteran: { hpMult: 1.23, speedMult: 1.08 },
+    heroic: { hpMult: 1.48, speedMult: 1.13 },
+  },
+  sunken_dunes: {
+    normal: { hpMult: 1.36, speedMult: 1.04, lateHpMult: 1.25, bossHpMult: 1.35 },
+    veteran: { hpMult: 1.42, speedMult: 1.08, lateHpMult: 1.22, bossHpMult: 1.33 },
+    heroic: { hpMult: 1.64, speedMult: 1.13, lateHpMult: 1.12, bossHpMult: 1.2 },
+  },
+  stormspire: {
+    normal: { hpMult: 1.21, speedMult: 1.035, lateHpMult: 1.2, bossHpMult: 1.06 },
+    veteran: { hpMult: 1.24, speedMult: 1.09, lateHpMult: 1.19, bossHpMult: 1.04 },
+    heroic: { hpMult: 1.48, speedMult: 1.13, lateHpMult: 1.08, bossHpMult: 1.02 },
+  },
+};
+
+export function getCampaignEnemyDifficulty(mapId: MapId, difficulty: DifficultyId): EnemyDifficulty {
+  return CAMPAIGN_ENEMY_DIFFICULTY[mapId][difficulty];
+}
+
+export function getCampaignEnemyHpMultiplier(mapId: MapId, difficulty: DifficultyId, wave: number, isBoss: boolean): number {
+  const tuning = getCampaignEnemyDifficulty(mapId, difficulty);
+  if (isBoss) return tuning.hpMult * (tuning.bossHpMult ?? 1);
+  const lateProgress = Math.max(0, Math.min(1, (wave - 5) / 5));
+  const lateMult = 1 + lateProgress * ((tuning.lateHpMult ?? 1) - 1);
+  return getWaveHpMultiplier(wave) * tuning.hpMult * lateMult;
+}
+
 export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
   archer: {
     type: 'archer',
@@ -2395,24 +2452,24 @@ export const WAVES_BY_MAP: Record<MapId, WaveDefinition[]> = {
     {
       index: 7,
       title: 'Obsidian Caravan',
-      preview: '7× Cinder Drake, 6× Death Knight, 6× Spellbreaker, 4× Necromancer',
+      preview: '6× Cinder Drake, 6× Death Knight, 6× Spellbreaker, 3× Necromancer',
       groups: [
-        { type: 'cinderdrake', count: 7, spacing: 0.78 },
+        { type: 'cinderdrake', count: 6, spacing: 1.15 },
         { type: 'deathknight', count: 6, spacing: 1.05, delayBefore: 0.6 },
         { type: 'spellbreaker', count: 6, spacing: 0.95, delayBefore: 0.5 },
-        { type: 'necromancer', count: 4, spacing: 1.05, delayBefore: 0.4 },
+        { type: 'necromancer', count: 3, spacing: 1.35, delayBefore: 0.7 },
       ],
       clearBonus: 240,
     },
     {
       index: 8,
       title: 'Scorched Cataclysm',
-      preview: '3× Crimson Dragon, 7× Bone Juggernaut, 7× Gargoyle, 4× Necromancer',
+      preview: '3× Crimson Dragon, 7× Bone Juggernaut, 6× Gargoyle, 3× Necromancer',
       groups: [
-        { type: 'dragon', count: 3, spacing: 2.15 },
+        { type: 'dragon', count: 3, spacing: 2.65 },
         { type: 'juggernaut', count: 7, spacing: 1.25, delayBefore: 0.6 },
-        { type: 'gargoyle', count: 7, spacing: 0.72, delayBefore: 0.5 },
-        { type: 'necromancer', count: 4, spacing: 1.0, delayBefore: 0.4 },
+        { type: 'gargoyle', count: 6, spacing: 1.05, delayBefore: 0.7 },
+        { type: 'necromancer', count: 3, spacing: 1.35, delayBefore: 0.7 },
       ],
       clearBonus: 270,
     },
@@ -2470,12 +2527,12 @@ export const WAVES_BY_MAP: Record<MapId, WaveDefinition[]> = {
     {
       index: 3,
       title: 'Gale-Wing Swarm',
-      preview: '9× Bat Rider, 6× Dread Gargoyle, 5× Cinder Drake, 6× Armored Knight',
+      preview: '8× Bat Rider, 4× Dread Gargoyle, 4× Cinder Drake, 6× Armored Knight',
       groups: [
-        { type: 'bat', count: 9, spacing: 0.72 },
-        { type: 'gargoyle', count: 6, spacing: 0.92, delayBefore: 0.6 },
-        { type: 'cinderdrake', count: 5, spacing: 0.96, delayBefore: 0.6 },
-        { type: 'knight', count: 6, spacing: 1.05, delayBefore: 0.6 },
+        { type: 'bat', count: 8, spacing: 0.9 },
+        { type: 'gargoyle', count: 4, spacing: 1.25, delayBefore: 1.0 },
+        { type: 'cinderdrake', count: 4, spacing: 1.35, delayBefore: 1.0 },
+        { type: 'knight', count: 6, spacing: 1.05, delayBefore: 1.0 },
       ],
       clearBonus: 170,
     },

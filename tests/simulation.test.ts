@@ -53,8 +53,11 @@ import {
   CRIT_DAMAGE_MULT,
   DAMAGE_VARIANCE_SPREAD,
   DIFFICULTIES,
+  DIFFICULTY_ORDER,
   ENEMY_DEFS,
   GAME_VERSION,
+  getCampaignEnemyDifficulty,
+  getCampaignEnemyHpMultiplier,
   getMapWaves,
   getShadowPartnerMult,
   getShinobiCritBonus,
@@ -304,17 +307,13 @@ test('all 7 campaign maps, multi-cave spawning (Caldera/Shadowmire/Citadel/Sunsc
     assert.ok(lane.totalLength >= 3000, `Stormspire lane should be >= 3000px long, got ${Math.round(lane.totalLength)}`);
   }
 
-  // Higher enemy HP on grand maps + full world-bounds hero movement
-  const hlSt = createGameState('highlands', 'normal');
+  // Grand map geometry scaling is separate from campaign difficulty tuning.
   const dunesSt = createGameState('sunken_dunes', 'normal');
   const stormSt = createGameState('stormspire', 'normal');
   assert.equal(dunesSt.totalWaves, 10);
   assert.equal(stormSt.totalWaves, 10);
-  const hlOrc = spawnEnemy(hlSt, 'orc', 0);
-  const dunesOrc = spawnEnemy(dunesSt, 'orc', 0);
-  const stormOrc = spawnEnemy(stormSt, 'orc', 0);
-  assert.ok(dunesOrc.maxHp > hlOrc.maxHp * 1.25, 'Sunscorch Labyrinth enemies must have substantially more HP');
-  assert.ok(stormOrc.maxHp > dunesOrc.maxHp, 'Stormspire Sanctum enemies must have even higher HP');
+  assert.ok(dunesDef.enemyHpMult > getMapDef('highlands').enemyHpMult * 1.25, 'Sunscorch Labyrinth must have a higher base map HP multiplier');
+  assert.ok(stormDef.enemyHpMult > dunesDef.enemyHpMult, 'Stormspire Sanctum must have an even higher base map HP multiplier');
 
   callNextWave(dunesSt);
   assert.deepEqual([...new Set(dunesSt.spawnQueue.map((t) => t.laneIndex))].sort(), [0, 1, 2], 'Sunscorch spawns from all 3 caves');
@@ -323,6 +322,47 @@ test('all 7 campaign maps, multi-cave spawning (Caldera/Shadowmire/Citadel/Sunsc
 
   const farMove = commandHeroMove(stormSt, 1720, 940);
   assert.ok(farMove && farMove.x > 1650 && farMove.y > 900, 'Hero should move freely across expanded grand-map coordinates');
+});
+
+test('campaign enemy health and speed climb on every map without changing Rampage scaling', () => {
+  for (const mapId of MAP_ORDER) {
+    const map = getMapDef(mapId);
+    for (let wave = 1; wave <= 10; wave++) {
+      for (const isBoss of [false, true]) {
+        const [standard, intermediate, hell] = DIFFICULTY_ORDER.map((difficulty) =>
+          getCampaignEnemyHpMultiplier(mapId, difficulty, wave, isBoss),
+        );
+        assert.ok(standard < intermediate && intermediate < hell, `${mapId} wave ${wave}: HP must increase with difficulty`);
+      }
+    }
+    let lastHp = 0;
+    let lastSpeed = 0;
+    for (const difficulty of DIFFICULTY_ORDER) {
+      const state = createGameState(mapId, difficulty);
+      state.currentWave = 3;
+      const tuning = getCampaignEnemyDifficulty(mapId, difficulty);
+      const waveHp = ENEMY_DEFS.orc.maxHp * getWaveHpMultiplier(3) * map.enemyHpMult;
+      const orc = spawnEnemy(state, 'orc');
+      assert.equal(orc.maxHp, Math.round(waveHp * tuning.hpMult));
+      assert.equal(orc.speed, ENEMY_DEFS.orc.speed * tuning.speedMult);
+      assert.ok(orc.maxHp > lastHp && orc.speed > lastSpeed, `${mapId}: ${difficulty} must increase HP and speed`);
+      lastHp = orc.maxHp;
+      lastSpeed = orc.speed;
+
+      state.currentWave = 10;
+      const finale = spawnEnemy(state, 'orc');
+      const boss = spawnEnemy(state, 'golem');
+      assert.equal(finale.maxHp, Math.round(ENEMY_DEFS.orc.maxHp * getCampaignEnemyHpMultiplier(mapId, difficulty, 10, false) * map.enemyHpMult));
+      assert.equal(boss.maxHp, Math.round(ENEMY_DEFS.golem.maxHp * getCampaignEnemyHpMultiplier(mapId, difficulty, 10, true) * map.enemyHpMult));
+
+      state.status = 'victory';
+      assert.equal(enterRampageMode(state), true);
+      const rampageOrc = spawnEnemy(state, 'orc');
+      const rampageHp = ENEMY_DEFS.orc.maxHp * getWaveHpMultiplier(state.totalWaves + 1) * map.enemyHpMult;
+      assert.equal(rampageOrc.maxHp, Math.round(rampageHp * DIFFICULTIES[difficulty].hpMult));
+      assert.equal(rampageOrc.speed, ENEMY_DEFS.orc.speed * DIFFICULTIES[difficulty].speedMult * 1.025);
+    }
+  }
 });
 
 test('reinforcements expire after 12s, meteor blasts enemies, hero levels up, and early wave reduces cooldowns', () => {

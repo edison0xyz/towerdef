@@ -33,8 +33,16 @@ A streamlined, immediately playable 2D browser tower defense game built with **T
 npm install
 npm run dev      # Start local dev server
 npm test         # Run pure simulation unit tests
+npm run benchmark # Run the seeded campaign balance matrix and regression gate
 npm run build    # Type-check and build for production (dist/)
 ```
+
+The balance benchmark runs five fixed seeds per map, difficulty, and player profile.
+It reports wins, flawless clears, remaining lives (including losses), per-wave leaks,
+and tower damage/usage. For targeted tuning, set `BENCH_MAP` (e.g. `stormspire`),
+`BENCH_DIFFICULTY` (`normal`, `veteran`, or `heroic`), or `BENCH_SEEDS` (1–10).
+Only the full matrix with at least five seeds runs the regression gate.
+See the [campaign balance report](docs/balance-tuning.md) for before/after results.
 
 ## Controls
 
