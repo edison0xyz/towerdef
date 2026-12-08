@@ -71,10 +71,22 @@ function tryParseJson(raw: string | null): Partial<PersistedProgress> | null {
   }
 }
 
+function getDefaultGraphicsQuality(): GraphicsQuality {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    const isCoarse = window.matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints || 0) > 0;
+    const shortSide = Math.min(window.innerWidth || 1280, window.innerHeight || 720);
+    if (isCoarse && shortSide <= 540) {
+      return 'balanced';
+    }
+  }
+  return 'high';
+}
+
 export function loadProgress(): PersistedProgress {
+  const defaultQuality = getDefaultGraphicsQuality();
   try {
     if (typeof window === 'undefined' || !window.localStorage) {
-      return { ...DEFAULT_PROGRESS, mapRecords: emptyMapRecords() };
+      return { ...DEFAULT_PROGRESS, graphicsQuality: defaultQuality, mapRecords: emptyMapRecords() };
     }
     const parsed =
       tryParseJson(window.localStorage.getItem(STORAGE_KEY)) ||
@@ -82,7 +94,7 @@ export function loadProgress(): PersistedProgress {
       tryParseJson(window.localStorage.getItem('bastion_rush_td_progress_v2')) ||
       tryParseJson(window.localStorage.getItem('bastion_rush_td_progress_v1'));
 
-    if (!parsed) return { ...DEFAULT_PROGRESS, mapRecords: emptyMapRecords() };
+    if (!parsed) return { ...DEFAULT_PROGRESS, graphicsQuality: defaultQuality, mapRecords: emptyMapRecords() };
 
     const records = emptyMapRecords();
     if (parsed.mapRecords) {

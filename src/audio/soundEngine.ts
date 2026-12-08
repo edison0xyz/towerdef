@@ -158,10 +158,39 @@ export class SoundEngine {
     return this.muted;
   }
 
+  private mobileGuardsInstalled = false;
+
   public unlock(): void {
     const ctx = this.ensureContext();
-    if (ctx && ctx.state === 'suspended') {
-      void ctx.resume();
+    if (ctx && ctx.state !== 'running') {
+      void ctx.resume().catch(() => undefined);
+    }
+  }
+
+  /**
+   * iOS Safari suspends WebAudio into 'suspended' or 'interrupted' on page load, app switches,
+   * and screen locks. Listen for global touch/pointer gestures and foreground transitions.
+   */
+  public installMobileAudioGuards(): void {
+    if (this.mobileGuardsInstalled || typeof window === 'undefined') return;
+    this.mobileGuardsInstalled = true;
+
+    const onGesture = () => this.unlock();
+    window.addEventListener('touchstart', onGesture, { passive: true, capture: true });
+    window.addEventListener('touchend', onGesture, { passive: true, capture: true });
+    window.addEventListener('pointerdown', onGesture, { passive: true, capture: true });
+    window.addEventListener('pageshow', onGesture, { passive: true });
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (!this.ctx) return;
+        if (document.hidden) {
+          this.music.setPaused(true);
+        } else {
+          void this.ctx.resume().catch(() => undefined);
+          this.music.setPaused(false);
+        }
+      });
     }
   }
 
