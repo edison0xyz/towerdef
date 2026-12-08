@@ -2088,7 +2088,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         // 2. Unleash 20 firebolts radially from the tower, each chaining up to 3 enemies with 5s burn!
         const boltCount = stats.ultimateCount ?? 20;
         const chainMax = stats.ultimateChainCount ?? 3;
-        const boltDmg = Math.round(ringDmg * 0.48);
+        const boltDmg = Math.round(ringDmg * 0.34);
         const muzzleY = tower.y - 44;
         const remainingAlive = state.enemies.filter((e) => e.hp > 0);
         for (let b = 0; b < boltCount; b++) {
@@ -2299,7 +2299,10 @@ export function stepSimulation(state: GameState, rawDt: number): void {
           const fromX = e.x;
           const fromY = e.y;
           releaseEnemyEngagement(state, e);
-          const pushDist = e.isBoss ? Math.round(basePush * 0.45) : basePush;
+          const armorWeightResist = 1 - e.armor * 0.55;
+          const stunKbResist = 1 - (e.stunResist ?? 0) * 0.65;
+          const rawPush = basePush * armorWeightResist * stunKbResist;
+          const pushDist = e.isBoss ? Math.round(rawPush * 0.45) : Math.round(rawPush);
           e.pathDistance = Math.max(0, e.pathDistance - pushDist);
           const lane = lanes[e.laneIndex];
           const newPos = samplePath(lane, e.pathDistance);

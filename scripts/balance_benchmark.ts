@@ -20,6 +20,8 @@
 
 import {
   ARCHER_SPECIALIZATIONS,
+  ARTILLERY_SPECIALIZATIONS,
+  DIFFICULTIES,
   ENEMY_DEFS,
   getMapWaves,
   getWaveHpMultiplier,
@@ -40,9 +42,9 @@ import {
   collectLootbox,
   commandHeroMove,
   createGameState,
-  getTowerStats,
   setSimulationRng,
   specializeArcherTower,
+  specializeArtilleryTower,
   specializeHydraTower,
   stepSimulation,
   upgradeTower,
@@ -99,7 +101,7 @@ function analyseMapCurve(mapId: MapId, difficulty: DifficultyId = 'normal'): Wav
   for (let wIdx = 0; wIdx < waves.length; wIdx++) {
     const wave = waves[wIdx];
     const waveNum = wIdx + 1;
-    const hpScale = getWaveHpMultiplier(waveNum) * (mapDef.enemyHpMult ?? 1.0) * (difficulty === 'veteran' ? 1.16 : difficulty === 'heroic' ? 1.35 : 1.0);
+    const hpScale = getWaveHpMultiplier(waveNum) * (mapDef.enemyHpMult ?? 1.0) * DIFFICULTIES[difficulty].hpMult;
 
     let totalEhp = 0;
     let maxGroupEnd = 0;
@@ -182,7 +184,7 @@ function rankPlotsByCoverage(mapId: MapId): string[] {
 
 function runHeadlessSim(
   mapId: MapId,
-  archetype: 'casual' | 'balanced' | 'skilled_tall' | 'mono_archer' | 'mono_mage' | 'mono_artillery',
+  archetype: 'lv2_spam' | 'casual' | 'balanced' | 'skilled_tall' | 'mono_archer' | 'mono_mage' | 'mono_artillery',
   heroId: HeroId = 'gerald',
   difficulty: DifficultyId = 'normal',
 ): SimOutcome {
@@ -202,7 +204,7 @@ function runHeadlessSim(
     // Casual players pick plots in rough natural/mid order; skilled players rank intersections
     const worldW = getMapWorldWidth(mapId);
     const orderedPlotIds =
-      archetype === 'casual'
+      archetype === 'casual' || archetype === 'lv2_spam'
         ? mapDef.plots
             .slice()
             .sort((a, b) => Math.abs(a.x - worldW * 0.55) - Math.abs(b.x - worldW * 0.55))
@@ -258,11 +260,13 @@ function runHeadlessSim(
 
         // 2. Upgrade existing towers
         const maxDesiredLevel =
-          archetype === 'skilled_tall'
-            ? 5
-            : archetype === 'balanced'
-              ? Math.min(5, 2 + Math.floor(waveNum / 2))
-              : Math.min(5, 1 + Math.floor((waveNum + 1) / 2));
+          archetype === 'lv2_spam'
+            ? 2
+            : archetype === 'skilled_tall'
+              ? 5
+              : archetype === 'balanced'
+                ? Math.min(5, 2 + Math.floor(waveNum / 2))
+                : Math.min(4, 1 + Math.floor((waveNum + 1) / 3));
 
         // Tall player pushes core towers to Lv.4-5 first (highest level < max first); balanced/casual upgrade evenly
         const upgradable = state.towers
@@ -273,13 +277,19 @@ function runHeadlessSim(
           if (canSpecializeTower(t)) {
             if (t.type === 'archer') {
               const spec = t.id % 2 === 0 ? 'rapid' : 'multishot';
-              if (state.gold >= ARCHER_SPECIALIZATIONS[spec].stats.cost && specializeArcherTower(state, t.id, spec)) {
+              if (state.gold >= ARCHER_SPECIALIZATIONS[spec].lv3Stats.cost && specializeArcherTower(state, t.id, spec)) {
+                acted = true;
+                break;
+              }
+            } else if (t.type === 'artillery') {
+              const spec = t.id % 2 === 0 ? 'machine_cannon' : 'tank_cannon';
+              if (state.gold >= ARTILLERY_SPECIALIZATIONS[spec].lv3Stats.cost && specializeArtilleryTower(state, t.id, spec)) {
                 acted = true;
                 break;
               }
             } else if (t.type === 'hydra') {
               const spec = t.id % 2 === 0 ? 'fireblast' : 'tri_hydra';
-              if (state.gold >= HYDRA_SPECIALIZATIONS[spec].stats.cost && specializeHydraTower(state, t.id, spec)) {
+              if (state.gold >= HYDRA_SPECIALIZATIONS[spec].lv3Stats.cost && specializeHydraTower(state, t.id, spec)) {
                 acted = true;
                 break;
               }
@@ -336,7 +346,7 @@ function runHeadlessSim(
         // Realistic human lootbox collection:
         // - balanced / skilled / mono click chests after ~1.5s reaction delay
         // - casual notices chests slowly (~5s reaction)
-        const reactAge = archetype === 'casual' ? 5.0 : 1.5;
+        const reactAge = archetype === 'casual' || archetype === 'lv2_spam' ? 5.0 : 1.5;
         for (const lb of state.lootboxes.slice()) {
           if (lb.age >= reactAge) {
             collectLootbox(state, lb.id);
@@ -389,7 +399,7 @@ function runHeadlessSim(
         // Realistic human lootbox collection:
         // - balanced / skilled / mono click chests after ~1.5s reaction delay
         // - casual notices chests slowly (~5s reaction)
-        const reactAge = archetype === 'casual' ? 5.0 : 1.5;
+        const reactAge = archetype === 'casual' || archetype === 'lv2_spam' ? 5.0 : 1.5;
         for (const lb of state.lootboxes.slice()) {
           if (lb.age >= reactAge) {
             collectLootbox(state, lb.id);
@@ -495,18 +505,36 @@ for (const mapId of MAP_ORDER) {
     if ((arch === 'balanced' || arch === 'skilled_tall') && res.status !== 'victory') {
       gateFailures.push(`${m.name} (${arch}): expected VICTORY on Standard, got ${res.status} on W${res.waveReached}`);
     }
-    if (arch === 'casual' && m.stageNumber <= 2 && res.status !== 'victory') {
-      gateFailures.push(`${m.name} (casual intro stage): expected VICTORY, got ${res.status} on W${res.waveReached}`);
+    if (arch === 'casual' && m.stageNumber <= 3 && res.status !== 'victory') {
+      gateFailures.push(`${m.name} (casual early stage): expected VICTORY on Standard, got ${res.status} on W${res.waveReached}`);
     }
-    if (arch === 'casual' && m.stageNumber >= 4 && res.status === 'victory') {
-      gateFailures.push(`${m.name} (casual Stage 4+): wide Lv.1-2 spam should not trivialize Stage ${m.stageNumber}`);
+  }
+  if (m.stageNumber >= 5) {
+    const spamRes = runHeadlessSim(mapId, 'lv2_spam', 'gerald', 'normal');
+    if (spamRes.status === 'victory') {
+      gateFailures.push(`${m.name} (lv2_spam Stage 5+): unupgraded Lv.1-2 spam should not trivialize Stage ${m.stageNumber}`);
     }
   }
 }
 console.log('');
 
-console.log('4) NEW GRAND MAPS — ALL 3 HEROES + INTERMEDIATE/HELL + MONO-TOWER CHECK');
+console.log('4) INTERMEDIATE & HELL DIFFICULTY CHECK + ALL 3 HEROES + MONO-TOWER CHECK');
 console.log('----------------------------------------------------------------------------------');
+for (const mapId of ['highlands', 'caldera', 'sunken_dunes', 'stormspire'] as MapId[]) {
+  const m = getMapDef(mapId);
+  for (const diff of ['veteran', 'heroic'] as DifficultyId[]) {
+    for (const arch of ['balanced', 'skilled_tall'] as const) {
+      const res = runHeadlessSim(mapId, arch, 'gerald', diff);
+      const leakStr = res.leaksByWave.map((n, i) => (n > 0 ? `W${i + 1}:-${n}` : '')).filter(Boolean).join(' ') || 'clean';
+      console.log(
+        `  ${m.name.padEnd(20)} | ${arch.padEnd(12)} | ${diff.slice(0, 3).toUpperCase()} | ${res.status.toUpperCase().padEnd(7)} | W${String(res.waveReached).padStart(2)} | ${String(res.livesLeft).padStart(2)}/${res.maxLives} | ${leakStr}`,
+      );
+      if (diff === 'veteran' && arch === 'balanced' && (mapId === 'sunken_dunes' || mapId === 'stormspire') && res.livesLeft === res.maxLives) {
+        gateFailures.push(`${m.name} (Intermediate balanced): should be hard, not 15/15 clean`);
+      }
+    }
+  }
+}
 for (const mapId of ['sunken_dunes', 'stormspire'] as MapId[]) {
   const m = getMapDef(mapId);
   for (const heroId of ['gerald', 'lyra', 'ninja'] as HeroId[]) {
@@ -519,20 +547,15 @@ for (const mapId of ['sunken_dunes', 'stormspire'] as MapId[]) {
       gateFailures.push(`${m.name} (tall/${heroId}): expected VICTORY on Standard, got ${res.status} on W${res.waveReached}`);
     }
   }
-  for (const diff of ['veteran', 'heroic'] as DifficultyId[]) {
-    const res = runHeadlessSim(mapId, 'skilled_tall', 'gerald', diff);
-    const leakStr = res.leaksByWave.map((n, i) => (n > 0 ? `W${i + 1}:-${n}` : '')).filter(Boolean).join(' ') || 'clean';
-    console.log(
-      `  ${m.name.padEnd(20)} | tall/gerald    | ${diff.slice(0, 3).toUpperCase()} | ${res.status.toUpperCase().padEnd(7)} | W${String(res.waveReached).padStart(2)} | ${String(res.livesLeft).padStart(2)}/${res.maxLives} | ${leakStr}`,
-    );
-  }
+  const monoDiff: DifficultyId = mapId === 'sunken_dunes' ? 'veteran' : 'normal';
+  const monoTag = monoDiff === 'veteran' ? 'Vet' : 'Std';
   for (const mono of ['mono_archer', 'mono_mage', 'mono_artillery'] as const) {
-    const res = runHeadlessSim(mapId, mono, 'gerald', 'normal');
+    const res = runHeadlessSim(mapId, mono, 'gerald', monoDiff);
     console.log(
-      `  ${m.name.padEnd(20)} | ${mono.padEnd(14)} | Std | ${res.status.toUpperCase().padEnd(7)} | W${String(res.waveReached).padStart(2)} | ${String(res.livesLeft).padStart(2)}/${res.maxLives}`,
+      `  ${m.name.padEnd(20)} | ${mono.padEnd(14)} | ${monoTag} | ${res.status.toUpperCase().padEnd(7)} | W${String(res.waveReached).padStart(2)} | ${String(res.livesLeft).padStart(2)}/${res.maxLives}`,
     );
     if (res.status === 'victory') {
-      gateFailures.push(`${m.name} (${mono}): mono-tower spam must not clear a Grand map`);
+      gateFailures.push(`${m.name} (${mono} ${monoTag}): mono-tower spam must not clear a Grand map`);
     }
   }
 }

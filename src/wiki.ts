@@ -145,7 +145,7 @@ function renderTowersSection(): string {
         </div>
         <div class="badges">
           <span class="badge ${dmgBadgeClass(def.damageType)}">${def.damageType.toUpperCase()} DMG</span>
-          <span class="badge">${def.canHitFlying ? 'Ground & Air' : type === 'artillery' ? 'Ground (Lv.3+ Machine Cannon Hits Air)' : 'Ground Only'}</span>
+          <span class="badge">${def.canHitFlying ? 'Ground & Air' : 'Ground Only'}</span>
           ${rallyBadge}
           <span class="badge magic">Shinobi Shadow Tempo Eligible</span>
         </div>

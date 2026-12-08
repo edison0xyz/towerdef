@@ -457,7 +457,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
     subtitle: 'Large desert canyon maze (3 caves, high HP)',
     biome: 'desert',
     startingGold: 620,
-    enemyHpMult: 1.2,
+    enemyHpMult: 1.25,
     worldScale: 0.72,
     controlLanes: [
       // Lane 0 (North Canyon Switchback): 1778x1000 grand battlefield
