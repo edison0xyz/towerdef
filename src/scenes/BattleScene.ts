@@ -409,6 +409,7 @@ export class BattleScene extends Phaser.Scene {
     }
 
     this.castleDamageFlash = Math.max(0, this.castleDamageFlash - realDt);
+    this.effects.emitWorldAmbientFx(this.state, realDt);
     this.effects.update(realDt);
     this.renderFrame(timeSec);
     this.events.emit('hud-tick', this.state);
@@ -460,6 +461,10 @@ export class BattleScene extends Phaser.Scene {
         break;
       case 'enemy_frozen':
         this.effects.spawnFreezeEffect(ev.x, ev.y);
+        break;
+      case 'enemy_thawed':
+        this.effects.spawnIceShatter(ev.x, ev.y, ev.radius, ev.shattered);
+        soundEngine.playIceShatter(ev.shattered);
         break;
       case 'dragon_breath':
         this.effects.spawnDragonBreath(ev.fromX, ev.fromY, ev.toX, ev.toY, ev.radius, ev.isVoid);

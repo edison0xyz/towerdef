@@ -932,6 +932,8 @@ export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): En
     slowFactor: 0,
     freezeTimer: 0,
     stunTimer: 0,
+    burnTimer: 0,
+    shockTimer: 0,
     facing: start.dx >= 0 ? 1 : -1,
     hurtFlash: 0,
     attackAnim: 0,
@@ -1038,6 +1040,11 @@ function damageEnemy(
   state.damageStats[source] += Math.max(0, Math.round(effectiveDealt));
   enemy.hp -= damage;
   enemy.hurtFlash = 0.12;
+  if (damageType === 'fire') {
+    enemy.burnTimer = Math.max(enemy.burnTimer, 2.2);
+  } else if (damageType === 'magic' && source === 'mage') {
+    enemy.shockTimer = Math.max(enemy.shockTimer, 1.15);
+  }
   state.events.push({
     type: 'damage_dealt',
     x: enemy.x,
@@ -1056,6 +1063,15 @@ function damageEnemy(
 
 function killEnemy(state: GameState, enemy: EnemyEntity): void {
   releaseEnemyEngagement(state, enemy);
+  if (enemy.freezeTimer > 0) {
+    state.events.push({
+      type: 'enemy_thawed',
+      x: enemy.x,
+      y: enemy.y,
+      radius: enemy.radius,
+      shattered: true,
+    });
+  }
   const diff = DIFFICULTIES[state.difficulty];
   state.gold += enemy.bounty;
   state.enemiesKilled += 1;
@@ -1298,6 +1314,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       for (const enemy of state.enemies) {
         if (enemy.hp <= 0 || enemy.flying) continue;
         if (Math.hypot(enemy.x - bz.x, enemy.y - bz.y) <= bz.radius + enemy.radius) {
+          enemy.burnTimer = Math.max(enemy.burnTimer, 1.8);
           damageEnemy(state, enemy, bz.dps * 0.5, 'explosive', true, undefined, CRIT_CHANCE, bz.source ?? 'artillery');
         }
       }
@@ -2172,6 +2189,15 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     e.rangedAttackCooldown = Math.max(0, e.rangedAttackCooldown - dt);
     if (e.freezeTimer > 0) {
       e.freezeTimer = Math.max(0, e.freezeTimer - dt);
+      if (e.freezeTimer <= 0) {
+        state.events.push({
+          type: 'enemy_thawed',
+          x: e.x,
+          y: e.y,
+          radius: e.radius,
+          shattered: false,
+        });
+      }
     } else if (e.slowTimer > 0) {
       // Slow kicks in AFTER the 1.5s Ice Nova freeze finishes!
       e.slowTimer = Math.max(0, e.slowTimer - dt);
@@ -2179,6 +2205,12 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
     if (e.stunTimer > 0) {
       e.stunTimer = Math.max(0, e.stunTimer - dt);
+    }
+    if (e.burnTimer > 0) {
+      e.burnTimer = Math.max(0, e.burnTimer - dt);
+    }
+    if (e.shockTimer > 0) {
+      e.shockTimer = Math.max(0, e.shockTimer - dt);
     }
 
     const isImmobilized = e.freezeTimer > 0 || e.stunTimer > 0;

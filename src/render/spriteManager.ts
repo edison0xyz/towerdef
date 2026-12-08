@@ -281,16 +281,54 @@ export class SpriteManager {
         this.meteorSprites.delete(id);
       }
     }
-    // 5b. Glowing Magma Burn Zones (from Lv4 Artillery Colossus Mortar)
+    // 5b. Cracked-Earth Molten Lava Burn Zones (from Artillery Siege Cannon & Hydra Fireblast!)
     for (const bz of state.burnZones) {
       const fade = Math.min(1, bz.remaining / 0.8);
-      const pulse = 0.85 + Math.sin(timeSec * 8 + bz.id) * 0.15;
-      this.groundFxGraphics.fillStyle(0xff4f1a, 0.24 * fade * pulse);
-      this.groundFxGraphics.fillEllipse(bz.x, bz.y + 4, bz.radius * 2, bz.radius * 1.15);
-      this.groundFxGraphics.fillStyle(0xffae34, 0.2 * fade);
-      this.groundFxGraphics.fillEllipse(bz.x, bz.y + 4, bz.radius * 1.25, bz.radius * 0.72);
-      this.groundFxGraphics.lineStyle(2.2, 0xff8b2b, 0.65 * fade * pulse);
-      this.groundFxGraphics.strokeEllipse(bz.x, bz.y + 4, bz.radius * 2, bz.radius * 1.15);
+      const pulse = 0.82 + Math.sin(timeSec * 7.5 + bz.id) * 0.18;
+      const rx = bz.radius;
+      const ry = bz.radius * 0.56;
+
+      // 1. Charred scorched volcanic crust beneath the lava pool
+      this.groundFxGraphics.fillStyle(0x1a120f, 0.58 * fade);
+      this.groundFxGraphics.fillEllipse(bz.x, bz.y + 4, rx * 2.08, ry * 2.08);
+      // 2. Deep molten magma underglow
+      this.groundFxGraphics.fillStyle(0xc92a14, 0.34 * fade * pulse);
+      this.groundFxGraphics.fillEllipse(bz.x, bz.y + 4, rx * 1.8, ry * 1.8);
+      this.groundFxGraphics.fillStyle(0xff6b1a, 0.26 * fade * pulse);
+      this.groundFxGraphics.fillEllipse(bz.x, bz.y + 4, rx * 1.18, ry * 1.18);
+
+      // 3. Jagged glowing molten lava fissure veins radiating across the charred crater!
+      const cracks = 6;
+      for (let c = 0; c < cracks; c++) {
+        const baseA = (Math.PI * 2 * c) / cracks + (bz.id % 5) * 0.37;
+        const midA = baseA + Math.sin(bz.id + c * 2.1) * 0.24;
+        const rMid = rx * 0.52;
+        const rEnd = rx * (0.86 + ((c + bz.id) % 3) * 0.06);
+        const mx = bz.x + Math.cos(midA) * rMid;
+        const my = bz.y + 4 + Math.sin(midA) * (rMid * 0.56);
+        const ex = bz.x + Math.cos(baseA) * rEnd;
+        const ey = bz.y + 4 + Math.sin(baseA) * (rEnd * 0.56);
+
+        this.groundFxGraphics.lineStyle(4.2, 0xff4500, 0.62 * fade * pulse);
+        this.groundFxGraphics.beginPath();
+        this.groundFxGraphics.moveTo(bz.x, bz.y + 4);
+        this.groundFxGraphics.lineTo(mx, my);
+        this.groundFxGraphics.lineTo(ex, ey);
+        this.groundFxGraphics.strokePath();
+
+        this.groundFxGraphics.lineStyle(1.8, 0xffe478, 0.9 * fade * pulse);
+        this.groundFxGraphics.beginPath();
+        this.groundFxGraphics.moveTo(bz.x, bz.y + 4);
+        this.groundFxGraphics.lineTo(mx, my);
+        this.groundFxGraphics.lineTo(ex, ey);
+        this.groundFxGraphics.strokePath();
+      }
+
+      // 4. White-hot magma fissure heart + glowing ember rim
+      this.groundFxGraphics.fillStyle(0xffe066, 0.42 * fade * pulse);
+      this.groundFxGraphics.fillEllipse(bz.x, bz.y + 4, rx * 0.45, ry * 0.45);
+      this.groundFxGraphics.lineStyle(2.0, 0xff7b29, 0.58 * fade * pulse);
+      this.groundFxGraphics.strokeEllipse(bz.x, bz.y + 4, rx * 1.92, ry * 1.92);
     }
   }
 
@@ -1016,6 +1054,53 @@ export class SpriteManager {
       gg.strokeEllipse(e.x, e.y + 8, e.radius * 2.8, e.radius * 1.3);
     }
 
+    if (e.burnTimer > 0) {
+      // Warm incandescent ember ring under burning monsters
+      const bp = 0.55 + Math.sin(timeSec * 14 + e.id) * 0.25;
+      gg.lineStyle(2.0, 0xff6b1a, bp);
+      gg.strokeEllipse(e.x, e.y + 7, e.radius * 2.25, e.radius * 1.0);
+    }
+
+    if (e.shockTimer > 0) {
+      // Live crackling cyan-white static arcs hugging electrocuted enemies!
+      const ug = this.unitHudGraphics;
+      const r = Math.max(12, e.radius);
+      const cy = e.y - r * 0.85 - flyLift;
+      const tick = Math.floor(timeSec * 22 + e.id * 5);
+      const shockAlpha = Math.min(1, e.shockTimer * 2.4) * (0.68 + ((tick % 3) * 0.14));
+
+      gg.lineStyle(1.7, 0x7dd3fc, shockAlpha * 0.72);
+      gg.strokeEllipse(e.x, e.y + 7, r * 2.3, r * 1.05);
+
+      for (let arc = 0; arc < 3; arc++) {
+        const seed = tick * 17 + arc * 31 + e.id * 11;
+        const a1 = ((seed % 360) * Math.PI) / 180;
+        const a2 = a1 + 1.35 + ((seed * 7) % 10) * 0.12;
+        const sx = e.x + Math.cos(a1) * r * 0.95;
+        const sy = cy + Math.sin(a1) * r * 0.95;
+        const ex = e.x + Math.cos(a2) * r * 0.95;
+        const ey = cy + Math.sin(a2) * r * 0.95;
+        const jx = (((seed * 13) % 15) - 7) * 1.4;
+        const jy = (((seed * 19) % 15) - 7) * 1.4;
+        const mx = (sx + ex) * 0.5 + jx;
+        const my = (sy + ey) * 0.5 + jy;
+
+        ug.lineStyle(3.2, 0x60a5fa, shockAlpha * 0.55);
+        ug.beginPath();
+        ug.moveTo(sx, sy);
+        ug.lineTo(mx, my);
+        ug.lineTo(ex, ey);
+        ug.strokePath();
+
+        ug.lineStyle(1.4, 0xffffff, shockAlpha * 0.95);
+        ug.beginPath();
+        ug.moveTo(sx, sy);
+        ug.lineTo(mx, my);
+        ug.lineTo(ex, ey);
+        ug.strokePath();
+      }
+    }
+
     if (e.freezeTimer > 0) {
       // Sculpted multifaceted crystalline ice-shard cluster encasing the frozen enemy!
       const ug = this.unitHudGraphics;
@@ -1086,7 +1171,27 @@ export class SpriteManager {
         ug.strokePath();
       }
 
-      // 3. Twinkling 4-point frost star glints around the crystal tips
+      // 3. Refractive diagonal specular sheen gliding smoothly across the frozen crystal block
+      const sheenCycle = (timeSec * 1.15 + e.id * 0.37) % 1.45;
+      if (sheenCycle < 0.72) {
+        const st = sheenCycle / 0.72;
+        const sx = e.x - r * 0.95 + st * r * 1.9;
+        const syBottom = baseY - r * 0.15;
+        const syTop = baseY - r * 2.15;
+        const sheenAlpha = Math.sin(st * Math.PI) * 0.78 * alphaScale;
+        ug.lineStyle(3.2, 0xffffff, sheenAlpha);
+        ug.beginPath();
+        ug.moveTo(sx - r * 0.22, syBottom);
+        ug.lineTo(sx + r * 0.28, syTop);
+        ug.strokePath();
+        ug.lineStyle(6.0, 0xb8f5ff, sheenAlpha * 0.38);
+        ug.beginPath();
+        ug.moveTo(sx - r * 0.22, syBottom);
+        ug.lineTo(sx + r * 0.28, syTop);
+        ug.strokePath();
+      }
+
+      // 4. Twinkling 4-point frost star glints around the crystal tips
       for (let g = 0; g < 3; g++) {
         const phase = timeSec * 5.2 + e.id * 1.7 + g * 2.1;
         const glintAlpha = Math.max(0, Math.sin(phase));

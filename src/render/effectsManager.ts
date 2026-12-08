@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
-import type { DamageType, EnemyType, Vec2 } from '../rules/types.ts';
+import type { DamageType, EnemyType, GameState, Vec2 } from '../rules/types.ts';
 import { getCameraBaseScroll, RENDER_DPR, uiTextStyle } from '../ui/typography.ts';
+import { ensureVfxTextures, sampleFireColor, VFX_TEX } from './vfxTextures.ts';
 
 interface Particle {
   x: number;
@@ -130,12 +131,34 @@ interface FrostNovaWave {
 }
 
 interface LightningBolt {
+  anchors: [Vec2, Vec2][];
   segments: Vec2[][];
   branches: Vec2[][];
+  skyAnchor?: [Vec2, Vec2];
   skyStrike?: Vec2[];
+  skyBranches?: Vec2[][];
+  rejitterTimer: number;
   life: number;
   maxLife: number;
   level: number;
+}
+
+interface IonizedScorch {
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  seed: number;
+}
+
+interface ThundercloudVortex {
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  seed: number;
 }
 
 interface DragonBreathBeam {
@@ -180,6 +203,54 @@ interface LineBeam {
   maxLife: number;
 }
 
+interface FrostRimePatch {
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  seed: number;
+  branches: number;
+}
+
+interface IceShardDebris {
+  x: number;
+  y: number;
+  groundY: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  vAngle: number;
+  size: number;
+  life: number;
+  maxLife: number;
+  bright: boolean;
+}
+
+interface VolumetricSprite {
+  sprite: Phaser.GameObjects.Image;
+  active: boolean;
+  additive: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  gravity: number;
+  drag: number;
+  swayAmp: number;
+  swayFreq: number;
+  swayPhase: number;
+  startScale: number;
+  endScale: number;
+  startAlpha: number;
+  angle: number;
+  vAngle: number;
+  tint: number;
+  fireRamp: boolean;
+  life: number;
+  maxLife: number;
+}
+
 interface FloatingLabel {
   text: Phaser.GameObjects.Text;
   vy: number;
@@ -204,6 +275,8 @@ const MAX_POOLED_LABELS = 48;
 const MAX_POOLED_DAMAGE_BADGES = 56;
 const MAX_CORPSES = 48;
 const MAX_BLOOD_POOLS = 68;
+const MAX_ADDITIVE_SPRITES = 150;
+const MAX_VAPOR_SPRITES = 88;
 const BADGE_CANVAS_W = 236;
 const BADGE_CANVAS_H = 74;
 
@@ -226,12 +299,22 @@ export class EffectsManager {
   private lineBeams: LineBeam[] = [];
   private blastSprites: BlastSpriteEffect[] = [];
   private scorches: ScorchMark[] = [];
+  private ionizedScorches: IonizedScorch[] = [];
+  private thunderclouds: ThundercloudVortex[] = [];
+  private frostRimes: FrostRimePatch[] = [];
+  private iceShards: IceShardDebris[] = [];
   private bloodPools: BloodPool[] = [];
   private corpses: FallenCorpse[] = [];
 
   // Pooled floating text labels & MapleStory HiDPI damage badges (zero GC churn!)
   private labelPool: FloatingLabel[] = [];
   private damagePool: DamageBadgeSlot[] = [];
+  // Pooled additive glow/flame/plasma & normal smoke/mist volumetric sprites!
+  private additivePool: VolumetricSprite[] = [];
+  private vaporPool: VolumetricSprite[] = [];
+  private fxTimeSec = 0;
+  private ambientTimer = 0;
+  private trailTimer = 0;
 
   // Trauma-based camera shake (decays in real time, smooth summed sines)
   private trauma = 0;
@@ -240,8 +323,282 @@ export class EffectsManager {
 
   constructor(scene: Phaser.Scene) {
     this.scene = scene;
+    ensureVfxTextures(scene);
     this.scorchGraphics = scene.add.graphics().setDepth(4);
     this.fxGraphics = scene.add.graphics().setDepth(35);
+  }
+
+  private acquireVolumetric(additive: boolean, texKey: string, depth: number): VolumetricSprite {
+    const pool = additive ? this.additivePool : this.vaporPool;
+    const cap = additive ? MAX_ADDITIVE_SPRITES : MAX_VAPOR_SPRITES;
+    let slot = pool.find((s) => !s.active);
+    if (!slot) {
+      if (pool.length < cap) {
+        const sprite = this.scene.add
+          .image(-999, -999, texKey)
+          .setVisible(false)
+          .setDepth(depth)
+          .setBlendMode(additive ? Phaser.BlendModes.ADD : Phaser.BlendModes.NORMAL);
+        slot = {
+          sprite,
+          active: false,
+          additive,
+          x: 0,
+          y: 0,
+          vx: 0,
+          vy: 0,
+          gravity: 0,
+          drag: 1,
+          swayAmp: 0,
+          swayFreq: 0,
+          swayPhase: 0,
+          startScale: 0.5,
+          endScale: 0.5,
+          startAlpha: 1,
+          angle: 0,
+          vAngle: 0,
+          tint: 0xffffff,
+          fireRamp: false,
+          life: 0,
+          maxLife: 0.5,
+        };
+        pool.push(slot);
+      } else {
+        slot = pool.reduce((oldest, cur) => (cur.life < oldest.life ? cur : oldest), pool[0]);
+      }
+    }
+    if (slot.sprite.texture.key !== texKey) {
+      slot.sprite.setTexture(texKey);
+    }
+    slot.sprite.setDepth(depth);
+    slot.active = true;
+    slot.sprite.setVisible(true);
+    return slot;
+  }
+
+  public spawnAdditiveGlow(
+    x: number,
+    y: number,
+    color: number,
+    startScale: number,
+    endScale: number,
+    life: number,
+    alpha = 0.72,
+    texKey: string = VFX_TEX.SOFT_GLOW,
+    depth = 36,
+  ): void {
+    const s = this.acquireVolumetric(true, texKey, depth);
+    s.x = x;
+    s.y = y;
+    s.vx = 0;
+    s.vy = 0;
+    s.gravity = 0;
+    s.drag = 1;
+    s.swayAmp = 0;
+    s.swayFreq = 0;
+    s.swayPhase = 0;
+    s.startScale = startScale;
+    s.endScale = endScale;
+    s.startAlpha = alpha;
+    s.angle = Math.random() * 360;
+    s.vAngle = 0;
+    s.tint = color;
+    s.fireRamp = false;
+    s.life = life;
+    s.maxLife = life;
+    s.sprite.setPosition(x, y).setScale(startScale).setAlpha(alpha).setTint(color).setAngle(s.angle);
+  }
+
+  public spawnFlameWisp(x: number, y: number, scale = 0.42, life = 0.45, vx = 0, vy = -46): void {
+    const s = this.acquireVolumetric(true, VFX_TEX.FLAME_WISP, 36);
+    s.x = x;
+    s.y = y;
+    s.vx = vx + (Math.random() - 0.5) * 26;
+    s.vy = vy - Math.random() * 32;
+    s.gravity = -45; // thermal upward buoyancy!
+    s.drag = 0.96;
+    s.swayAmp = 14 + Math.random() * 14;
+    s.swayFreq = 9 + Math.random() * 6;
+    s.swayPhase = Math.random() * Math.PI * 2;
+    s.startScale = scale * (0.75 + Math.random() * 0.35);
+    s.endScale = scale * 0.22;
+    s.startAlpha = 0.92;
+    s.angle = (Math.random() - 0.5) * 22;
+    s.vAngle = (Math.random() - 0.5) * 40;
+    s.tint = 0xfff8d6;
+    s.fireRamp = true;
+    s.life = life * (0.8 + Math.random() * 0.4);
+    s.maxLife = s.life;
+    s.sprite.setPosition(x, y).setScale(s.startScale).setAlpha(s.startAlpha).setTint(s.tint).setAngle(s.angle);
+  }
+
+  public spawnSmokePuff(x: number, y: number, startScale = 0.34, endScale = 0.92, life = 0.95, tint = 0x262120, alpha = 0.52): void {
+    const s = this.acquireVolumetric(false, VFX_TEX.SMOKE_PUFF, 33);
+    s.x = x;
+    s.y = y;
+    s.vx = (Math.random() - 0.5) * 24;
+    s.vy = -22 - Math.random() * 24; // warm smoke drifts upward
+    s.gravity = -14;
+    s.drag = 0.97;
+    s.swayAmp = 10 + Math.random() * 10;
+    s.swayFreq = 3.2 + Math.random() * 2;
+    s.swayPhase = Math.random() * Math.PI * 2;
+    s.startScale = startScale;
+    s.endScale = endScale;
+    s.startAlpha = alpha;
+    s.angle = Math.random() * 360;
+    s.vAngle = (Math.random() - 0.5) * 35;
+    s.tint = tint;
+    s.fireRamp = false;
+    s.life = life * (0.85 + Math.random() * 0.3);
+    s.maxLife = s.life;
+    s.sprite.setPosition(x, y).setScale(startScale).setAlpha(alpha).setTint(tint).setAngle(s.angle);
+  }
+
+  public spawnColdMist(x: number, y: number, startScale = 0.35, endScale = 1.05, life = 1.1, vx = 0, vy = 10, alpha = 0.36): void {
+    // Sub-zero heavy vapor sinks downward and billows laterally across the road!
+    const s = this.acquireVolumetric(false, VFX_TEX.SMOKE_PUFF, 21);
+    s.x = x;
+    s.y = y;
+    s.vx = vx + (Math.random() - 0.5) * 28;
+    s.vy = vy + Math.random() * 12;
+    s.gravity = 16; // cold mist sinks!
+    s.drag = 0.95;
+    s.swayAmp = 8;
+    s.swayFreq = 2.6;
+    s.swayPhase = Math.random() * Math.PI * 2;
+    s.startScale = startScale;
+    s.endScale = endScale;
+    s.startAlpha = alpha;
+    s.angle = Math.random() * 360;
+    s.vAngle = (Math.random() - 0.5) * 24;
+    s.tint = 0xcbf6ff;
+    s.fireRamp = false;
+    s.life = life * (0.8 + Math.random() * 0.35);
+    s.maxLife = s.life;
+    s.sprite.setPosition(x, y).setScale(startScale).setAlpha(alpha).setTint(s.tint).setAngle(s.angle);
+  }
+
+  public spawnFrostFlake(x: number, y: number, vx: number, vy: number, scale = 0.34, life = 0.55): void {
+    const s = this.acquireVolumetric(true, VFX_TEX.FROST_FLAKE, 36);
+    s.x = x;
+    s.y = y;
+    s.vx = vx;
+    s.vy = vy;
+    s.gravity = 24;
+    s.drag = 0.96;
+    s.swayAmp = 12;
+    s.swayFreq = 5;
+    s.swayPhase = Math.random() * Math.PI * 2;
+    s.startScale = scale;
+    s.endScale = scale * 0.35;
+    s.startAlpha = 0.9;
+    s.angle = Math.random() * 360;
+    s.vAngle = (Math.random() > 0.5 ? 1 : -1) * (140 + Math.random() * 120);
+    s.tint = 0xdbf8ff;
+    s.fireRamp = false;
+    s.life = life;
+    s.maxLife = life;
+    s.sprite.setPosition(x, y).setScale(scale).setAlpha(0.9).setTint(s.tint).setAngle(s.angle);
+  }
+
+  public emitWorldAmbientFx(state: GameState, realDt: number): void {
+    if (state.paused || state.status !== 'playing') return;
+
+    // High-frequency projectile trails (fireballs, falling meteors, icicles)
+    this.trailTimer -= realDt;
+    if (this.trailTimer <= 0) {
+      this.trailTimer = 0.042;
+      for (const p of state.projectiles) {
+        if (p.kind === 'fireball') {
+          const isBlast = p.variant === 'fireblast';
+          const backX = p.x - Math.cos(p.angle) * (isBlast ? 10 : 6);
+          const backY = p.y - Math.sin(p.angle) * (isBlast ? 10 : 6);
+          this.spawnFlameWisp(backX, backY, isBlast ? 0.44 : 0.28, isBlast ? 0.34 : 0.24, -Math.cos(p.angle) * 28, -Math.sin(p.angle) * 28 - 18);
+          if (Math.random() < (isBlast ? 0.85 : 0.45)) {
+            this.spawnSmokePuff(backX, backY - 2, isBlast ? 0.24 : 0.16, isBlast ? 0.62 : 0.42, 0.55, 0x2b2523, isBlast ? 0.44 : 0.32);
+          }
+        } else if (p.kind === 'icicle') {
+          const backX = p.x - Math.cos(p.angle) * 7;
+          const backY = p.y - Math.sin(p.angle) * 7;
+          this.spawnFrostFlake(backX, backY, -Math.cos(p.angle) * 18, -Math.sin(p.angle) * 18 + 8, 0.22, 0.32);
+          if (Math.random() < 0.55) {
+            this.spawnColdMist(backX, backY + 2, 0.14, 0.42, 0.52, -Math.cos(p.angle) * 10, 10, 0.28);
+          }
+        }
+      }
+      for (const m of state.pendingMeteors) {
+        const t = Math.min(1, m.elapsed / m.duration);
+        const curX = m.targetX - 210 + 210 * t;
+        const curY = m.targetY - 410 + 410 * t;
+        this.spawnFlameWisp(curX - 6, curY - 12, 0.68, 0.38, -28, -42);
+        this.spawnSmokePuff(curX - 10, curY - 18, 0.36, 0.96, 0.72, 0x241e1c, 0.52);
+        this.spawnAdditiveGlow(curX, curY, 0xff7b1f, 0.85, 0.2, 0.16, 0.62);
+      }
+    }
+
+    // Medium-frequency ambient world FX (cracked-lava burn zones, ignited enemies, tower braziers)
+    this.ambientTimer -= realDt;
+    if (this.ambientTimer <= 0) {
+      this.ambientTimer = 0.11;
+
+      // 1. Lava / Magma Burn Zones: flickering rising flame tongues + billowing dark smoke + additive heat glow!
+      for (const bz of state.burnZones) {
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.random() * bz.radius * 0.78;
+        const fx = bz.x + Math.cos(a) * r;
+        const fy = bz.y + Math.sin(a) * r * 0.52;
+        this.spawnFlameWisp(fx, fy, 0.34 + Math.random() * 0.16, 0.42, 0, -40);
+        if (Math.random() < 0.62) {
+          this.spawnSmokePuff(fx, fy - 12, 0.26, 0.74, 0.88, 0x241e1d, 0.4);
+        }
+        if (Math.random() < 0.45) {
+          this.spawnAdditiveGlow(bz.x, bz.y, 0xff5a1f, bz.radius / 34, bz.radius / 44, 0.28, 0.34);
+        }
+      }
+
+      // 2. Ignited Burning, Chilled/Frozen & Shocked Enemies
+      let burnCount = 0;
+      let frostCount = 0;
+      let shockCount = 0;
+      for (const e of state.enemies) {
+        if (e.hp <= 0) continue;
+        if (e.burnTimer > 0 && burnCount < 16 && Math.random() < 0.55) {
+          burnCount += 1;
+          const lift = e.flying ? 28 : 10;
+          const ox = (Math.random() - 0.5) * e.radius * 1.1;
+          this.spawnFlameWisp(e.x + ox, e.y - lift, 0.26 + Math.min(0.16, e.radius * 0.006), 0.34, 0, -34);
+          if (Math.random() < 0.45) {
+            this.spawnSmokePuff(e.x + ox, e.y - lift - 10, 0.18, 0.48, 0.62, 0x262120, 0.34);
+          }
+        }
+        if ((e.freezeTimer > 0 || e.slowTimer > 0) && frostCount < 14 && Math.random() < (e.freezeTimer > 0 ? 0.52 : 0.26)) {
+          frostCount += 1;
+          const lift = e.flying ? 24 : 4;
+          const ox = (Math.random() - 0.5) * e.radius * 1.2;
+          this.spawnColdMist(e.x + ox, e.y - lift, 0.18, 0.56, 0.82, (Math.random() - 0.5) * 14, 14, e.freezeTimer > 0 ? 0.34 : 0.22);
+        }
+        if (e.shockTimer > 0 && shockCount < 14 && Math.random() < 0.58) {
+          shockCount += 1;
+          const lift = e.flying ? 26 : 10;
+          const ox = (Math.random() - 0.5) * e.radius * 1.2;
+          const oy = (Math.random() - 0.5) * e.radius * 0.8;
+          this.spawnSparks(e.x + ox, e.y - lift + oy, Math.random() < 0.5 ? 0x7dd3fc : 0xffffff, 2);
+          if (Math.random() < 0.38) {
+            this.spawnAdditiveGlow(e.x + ox, e.y - lift + oy, 0xbae6fd, 0.16, 0.34, 0.1, 0.72, VFX_TEX.PLASMA_FLARE);
+          }
+        }
+      }
+
+      // 3. Hydra Tower crest braziers & Frost Tower cold-mist bases
+      for (const t of state.towers) {
+        if (t.type === 'hydra' && Math.random() < 0.38) {
+          this.spawnFlameWisp(t.x + (Math.random() - 0.5) * 14, t.y - 44, 0.22, 0.32, 0, -28);
+        } else if (t.type === 'ice' && Math.random() < 0.36) {
+          this.spawnColdMist(t.x + (Math.random() - 0.5) * 20, t.y + 4, 0.22, 0.68, 0.95, (Math.random() - 0.5) * 18, 10, 0.26);
+        }
+      }
+    }
   }
 
   addTrauma(amount: number): void {
@@ -727,6 +1084,17 @@ export class EffectsManager {
   }
 
   spawnNinjaExplosion(x: number, y: number, radius: number, isShadow = false): void {
+    this.spawnAdditiveGlow(x, y - 6, isShadow ? 0xa855f7 : 0xff7b29, radius / 22, radius / 14, 0.34, 0.72);
+    this.spawnAdditiveGlow(x, y - 6, 0xffffff, 0.7, 0.12, 0.12, 0.85, VFX_TEX.PLASMA_FLARE);
+    const flames = isShadow ? 4 : 9;
+    for (let i = 0; i < flames; i++) {
+      const a = (Math.PI * 2 * i) / flames + Math.random() * 0.3;
+      const dist = Math.random() * radius * 0.48;
+      if (!isShadow) {
+        this.spawnFlameWisp(x + Math.cos(a) * dist, y + Math.sin(a) * dist * 0.6, 0.48, 0.48, Math.cos(a) * 45, -55);
+      }
+      this.spawnSmokePuff(x + Math.cos(a) * dist, y + Math.sin(a) * dist * 0.6 - 6, 0.3, 0.85, 0.78, isShadow ? 0x2e1065 : 0x241e1d, 0.44);
+    }
     this.shockwaves.push({
       x,
       y,
@@ -766,56 +1134,134 @@ export class EffectsManager {
     this.spawnSparks(x + facing * 28, y - 8, 0x7dd3fc, 10);
   }
 
+  private buildFractalBolt(a: Vec2, b: Vec2, depth: number, roughness: number): Vec2[] {
+    let pts: Vec2[] = [{ x: a.x, y: a.y }, { x: b.x, y: b.y }];
+    let disp = Math.max(12, Math.hypot(b.x - a.x, b.y - a.y) * roughness);
+    for (let d = 0; d < depth; d++) {
+      const next: Vec2[] = [pts[0]];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[i];
+        const p1 = pts[i + 1];
+        const dx = p1.x - p0.x;
+        const dy = p1.y - p0.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len;
+        const ny = dx / len;
+        const offset = (Math.random() - 0.5) * disp;
+        next.push({
+          x: (p0.x + p1.x) * 0.5 + nx * offset,
+          y: (p0.y + p1.y) * 0.5 + ny * offset,
+        });
+        next.push(p1);
+      }
+      pts = next;
+      disp *= 0.54;
+    }
+    return pts;
+  }
+
+  private buildLightningBranches(boltPts: Vec2[], count: number, maxLen: number): Vec2[][] {
+    const out: Vec2[][] = [];
+    if (boltPts.length < 4) return out;
+    const baseAngle = Math.atan2(
+      boltPts[boltPts.length - 1].y - boltPts[0].y,
+      boltPts[boltPts.length - 1].x - boltPts[0].x,
+    );
+    for (let i = 0; i < count; i++) {
+      const idx = Math.max(1, Math.min(boltPts.length - 2, Math.floor(((i + 0.5) / count) * (boltPts.length - 2)) + 1));
+      const root = boltPts[idx];
+      const side = i % 2 === 0 ? 1 : -1;
+      const ang = baseAngle + side * (0.42 + Math.random() * 0.65);
+      const len = maxLen * (0.52 + Math.random() * 0.58);
+      const tip = {
+        x: root.x + Math.cos(ang) * len,
+        y: root.y + Math.sin(ang) * len,
+      };
+      const branch = this.buildFractalBolt(root, tip, 2, 0.28);
+      out.push(branch);
+      // Secondary micro-fork splitting off the primary leader tendril
+      if (maxLen >= 34 && branch.length >= 3 && Math.random() < 0.65) {
+        const forkRoot = branch[Math.floor(branch.length / 2)];
+        const forkAng = ang + side * (0.35 + Math.random() * 0.45);
+        const forkLen = len * 0.48;
+        out.push(
+          this.buildFractalBolt(
+            forkRoot,
+            { x: forkRoot.x + Math.cos(forkAng) * forkLen, y: forkRoot.y + Math.sin(forkAng) * forkLen },
+            1,
+            0.3,
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  private pushIonizedScorch(x: number, y: number, radius: number, life = 2.2): void {
+    if (this.ionizedScorches.length >= 24) {
+      this.ionizedScorches.shift();
+    }
+    this.ionizedScorches.push({
+      x,
+      y,
+      radius,
+      life,
+      maxLife: life,
+      seed: Math.random() * Math.PI * 2,
+    });
+  }
+
+  private pushThundercloud(x: number, y: number, radius: number, life: number): void {
+    if (this.thunderclouds.length >= 8) {
+      this.thunderclouds.shift();
+    }
+    this.thunderclouds.push({
+      x,
+      y,
+      radius,
+      life,
+      maxLife: life,
+      seed: Math.random() * Math.PI * 2,
+    });
+    // Internal sheet-lightning additive cloud flash
+    this.spawnAdditiveGlow(x, y, 0x93c5fd, radius / 48, radius / 30, life * 0.42, 0.64);
+    this.spawnAdditiveGlow(x + (Math.random() - 0.5) * radius * 0.4, y, 0xe0f2fe, 0.48, 1.05, 0.2, 0.78, VFX_TEX.PLASMA_FLARE);
+  }
+
   spawnChainLightning(points: Vec2[], level: number): void {
     if (points.length < 2) return;
     const isLv4 = level >= 4;
+    const anchors: [Vec2, Vec2][] = [];
     const segments: Vec2[][] = [];
     const branches: Vec2[][] = [];
+
+    // Spire discharge corona at the Mage tower origin
+    const origin = points[0];
+    this.spawnAdditiveGlow(origin.x, origin.y, isLv4 ? 0x7dd3fc : 0xc084fc, 0.36, 0.72, 0.16, 0.72, VFX_TEX.PLASMA_FLARE);
 
     for (let i = 0; i < points.length - 1; i++) {
       const a = points[i];
       const b = points[i + 1];
-      const dist = Math.hypot(b.x - a.x, b.y - a.y);
-      const steps = Math.max(4, Math.min(10, Math.round(dist / (isLv4 ? 18 : 22))));
-      const sub: Vec2[] = [a];
-      const perpX = dist > 0.001 ? -(b.y - a.y) / dist : 0;
-      const perpY = dist > 0.001 ? (b.x - a.x) / dist : 0;
-      for (let s = 1; s < steps; s++) {
-        const t = s / steps;
-        const jag = (Math.random() - 0.5) * (isLv4 ? 26 : 18);
-        const pt = {
-          x: a.x + (b.x - a.x) * t + perpX * jag,
-          y: a.y + (b.y - a.y) * t + perpY * jag,
-        };
-        sub.push(pt);
-
-        // Forked secondary lightning tendrils shooting off the bolt!
-        if ((isLv4 && s % 2 === 1) || (!isLv4 && s === Math.floor(steps / 2))) {
-          const ang = Math.atan2(b.y - a.y, b.x - a.x) + (Math.random() > 0.5 ? 1 : -1) * (0.55 + Math.random() * 0.6);
-          const bLen = (isLv4 ? 24 : 15) + Math.random() * (isLv4 ? 22 : 10);
-          const mid = {
-            x: pt.x + Math.cos(ang) * (bLen * 0.5) + (Math.random() - 0.5) * 8,
-            y: pt.y + Math.sin(ang) * (bLen * 0.5) + (Math.random() - 0.5) * 8,
-          };
-          const tip = {
-            x: pt.x + Math.cos(ang) * bLen,
-            y: pt.y + Math.sin(ang) * bLen,
-          };
-          branches.push([pt, mid, tip]);
-        }
-      }
-      sub.push(b);
+      anchors.push([{ x: a.x, y: a.y }, { x: b.x, y: b.y }]);
+      const sub = this.buildFractalBolt(a, b, isLv4 ? 4 : 3, isLv4 ? 0.25 : 0.2);
       segments.push(sub);
 
-      // Electric impact burst & ground shock ring on every chained target!
-      this.spawnSparks(b.x, b.y, isLv4 ? 0x7dd3fc : 0xc084fc, isLv4 ? 10 : 6);
+      // Forked stepped-leader lightning tendrils shooting off the bolt!
+      const hopBranches = this.buildLightningBranches(sub, isLv4 ? 3 : 2, isLv4 ? 46 : 26);
+      branches.push(...hopBranches);
+
+      // Additive plasma impact flare, high-energy sparks & ionized ground scorch on every chained target!
+      this.spawnAdditiveGlow(b.x, b.y - 4, isLv4 ? 0xe0f2fe : 0xf5d0fe, isLv4 ? 0.56 : 0.36, isLv4 ? 1.24 : 0.78, 0.18, 0.88, VFX_TEX.PLASMA_FLARE);
+      this.spawnAdditiveGlow(b.x, b.y - 2, isLv4 ? 0x60a5fa : 0xa855f7, isLv4 ? 0.65 : 0.44, isLv4 ? 1.38 : 0.9, 0.26, 0.62);
+      this.pushIonizedScorch(b.x, b.y + 5, isLv4 ? 26 : 17, isLv4 ? 2.4 : 1.7);
+      this.spawnSparks(b.x, b.y, isLv4 ? 0x7dd3fc : 0xc084fc, isLv4 ? 11 : 7);
+      this.spawnSparks(b.x, b.y, 0xffffff, isLv4 ? 6 : 3);
       if (isLv4) {
-        this.spawnSparks(b.x, b.y, 0xffffff, 5);
         this.shockwaves.push({
           x: b.x,
           y: b.y + 4,
           radius: 6,
-          maxRadius: i === 0 ? 44 : 28,
+          maxRadius: i === 0 ? 48 : 30,
           life: 0.28,
           maxLife: 0.28,
           color: 0x7dd3fc,
@@ -824,29 +1270,32 @@ export class EffectsManager {
       }
     }
 
-    // Level 4 Storm Archmage: Dramatic vertical SKY THUNDERBOLT slamming into the primary target!
+    // Level 4 Storm Archmage: Gathering thundercloud + dramatic fractal SKY THUNDERBOLT slamming into primary target!
+    let skyAnchor: [Vec2, Vec2] | undefined;
     let skyStrike: Vec2[] | undefined;
+    let skyBranches: Vec2[][] | undefined;
     if (isLv4 && points.length >= 2) {
       const target = points[1];
-      skyStrike = [];
-      const topY = Math.max(0, target.y - 260);
-      const skySteps = 8;
-      for (let k = 0; k <= skySteps; k++) {
-        const t = k / skySteps;
-        const jx = k === 0 || k === skySteps ? 0 : (Math.random() - 0.5) * 34;
-        skyStrike.push({
-          x: target.x + jx,
-          y: topY + (target.y - topY) * t,
-        });
-      }
+      const topY = Math.max(22, target.y - 265);
+      const fromPt = { x: target.x + (Math.random() - 0.5) * 26, y: topY };
+      const toPt = { x: target.x, y: target.y };
+      skyAnchor = [fromPt, toPt];
+      skyStrike = this.buildFractalBolt(fromPt, toPt, 4, 0.22);
+      skyBranches = this.buildLightningBranches(skyStrike, 4, 58);
+      this.pushThundercloud(fromPt.x, fromPt.y, 64, 0.68);
+      this.spawnAdditiveGlow(target.x, target.y, 0xffffff, 0.72, 1.55, 0.22, 0.95, VFX_TEX.PLASMA_FLARE);
     }
 
     this.lightningBolts.push({
+      anchors,
       segments,
       branches,
+      skyAnchor,
       skyStrike,
-      life: isLv4 ? 0.36 : 0.28,
-      maxLife: isLv4 ? 0.36 : 0.28,
+      skyBranches,
+      rejitterTimer: 0.048,
+      life: isLv4 ? 0.38 : 0.3,
+      maxLife: isLv4 ? 0.38 : 0.3,
       level,
     });
   }
@@ -868,7 +1317,86 @@ export class EffectsManager {
   }
 
   spawnFreezeEffect(x: number, y: number): void {
-    this.spawnSparks(x, y - 8, 0xb8f5ff, 6);
+    // Crisp additive snap-freeze flash + crystal needles + sinking cold vapor + local ground rime
+    this.spawnAdditiveGlow(x, y - 6, 0xe0fbff, 0.45, 0.95, 0.18, 0.82, VFX_TEX.PLASMA_FLARE);
+    this.spawnAdditiveGlow(x, y - 4, 0x38bdf8, 0.52, 0.98, 0.26, 0.55);
+    this.spawnSparks(x, y - 8, 0xb8f5ff, 8);
+    for (let i = 0; i < 4; i++) {
+      const a = (Math.PI * 2 * i) / 4 + Math.random() * 0.4;
+      this.spawnFrostFlake(x, y - 8, Math.cos(a) * 56, Math.sin(a) * 42 - 14, 0.28, 0.46);
+    }
+    this.spawnColdMist(x - 6, y, 0.24, 0.72, 0.92, -16, 12, 0.34);
+    this.spawnColdMist(x + 6, y, 0.24, 0.72, 0.92, 16, 12, 0.34);
+    this.pushFrostRime(x, y + 6, 28, 1.9, 6);
+  }
+
+  private pushFrostRime(x: number, y: number, radius: number, life: number, branches: number): void {
+    if (this.frostRimes.length >= 18) {
+      this.frostRimes.shift();
+    }
+    this.frostRimes.push({
+      x,
+      y,
+      radius,
+      life,
+      maxLife: life,
+      seed: Math.random() * Math.PI * 2,
+      branches,
+    });
+  }
+
+  spawnIceShatter(x: number, y: number, radius: number, shattered: boolean): void {
+    // Tumbling faceted ice shards + crisp additive flash + sinking cold mist when a frozen foe shatters or thaws!
+    if (shattered) {
+      this.spawnAdditiveGlow(x, y - 8, 0xe0fbff, 0.55, 1.32, 0.18, 0.9, VFX_TEX.PLASMA_FLARE);
+      this.spawnAdditiveGlow(x, y - 6, 0x38bdf8, 0.62, 1.45, 0.28, 0.62);
+      this.shockwaves.push({
+        x,
+        y: y - 4,
+        radius: 6,
+        maxRadius: Math.max(30, radius * 2.1),
+        life: 0.22,
+        maxLife: 0.22,
+        color: 0xb8f5ff,
+        lineWidth: 2.8,
+      });
+    } else {
+      this.spawnAdditiveGlow(x, y - 6, 0x7dd3fc, 0.38, 0.78, 0.2, 0.42);
+    }
+
+    const shardCount = shattered ? 14 : 6;
+    const baseSpread = Math.max(12, radius);
+    for (let i = 0; i < shardCount; i++) {
+      if (this.iceShards.length >= 120) this.iceShards.shift();
+      const angle = (Math.PI * 2 * i) / shardCount + (Math.random() - 0.5) * 0.4;
+      const spd = shattered ? 62 + Math.random() * 115 : 26 + Math.random() * 48;
+      this.iceShards.push({
+        x: x + (Math.random() - 0.5) * baseSpread * 0.7,
+        y: y - 6 - Math.random() * baseSpread * 0.85,
+        groundY: y + 4 + (Math.random() - 0.5) * 14,
+        vx: Math.cos(angle) * spd,
+        vy: shattered ? -(85 + Math.random() * 115) : -(32 + Math.random() * 52),
+        angle: Math.random() * Math.PI * 2,
+        vAngle: (Math.random() > 0.5 ? 1 : -1) * (5 + Math.random() * 10),
+        size: shattered ? 3.8 + Math.random() * 4.4 : 2.8 + Math.random() * 2.8,
+        life: shattered ? 0.75 + Math.random() * 0.42 : 0.52 + Math.random() * 0.28,
+        maxLife: 1.15,
+        bright: i % 2 === 0,
+      });
+    }
+
+    const flakeCount = shattered ? 5 : 2;
+    for (let i = 0; i < flakeCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = shattered ? 48 + Math.random() * 68 : 22 + Math.random() * 30;
+      this.spawnFrostFlake(x, y - 8, Math.cos(a) * spd, Math.sin(a) * spd - 24, shattered ? 0.34 : 0.24, 0.55);
+    }
+
+    const mistCount = shattered ? 3 : 2;
+    for (let i = 0; i < mistCount; i++) {
+      const ox = (Math.random() - 0.5) * baseSpread;
+      this.spawnColdMist(x + ox, y - 2, 0.26, shattered ? 0.92 : 0.68, 0.95, ox * 1.4, 14, shattered ? 0.38 : 0.28);
+    }
   }
 
   spawnDragonBreath(fromX: number, fromY: number, toX: number, toY: number, radius: number, isVoid: boolean): void {
@@ -884,6 +1412,15 @@ export class EffectsManager {
     });
     const outerCol = isVoid ? 0xa855f7 : 0xff5a1f;
     const coreCol = isVoid ? 0xf5d0fe : 0xffe066;
+    this.spawnAdditiveGlow(toX, toY, outerCol, radius / 26, radius / 16, 0.36, 0.68);
+    if (!isVoid) {
+      for (let i = 0; i < 6; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const d = Math.random() * radius * 0.55;
+        this.spawnFlameWisp(toX + Math.cos(a) * d, toY + Math.sin(a) * d * 0.6, 0.42, 0.44, Math.cos(a) * 35, -45);
+      }
+      this.spawnSmokePuff(toX, toY - 10, 0.32, 0.92, 0.85, 0x241e1d, 0.45);
+    }
     this.shockwaves.push({
       x: toX,
       y: toY,
@@ -963,43 +1500,75 @@ export class EffectsManager {
   }
 
   spawnMageTempest(fromX: number, fromY: number, strikes: Vec2[]): void {
-    // Dramatic Sky Tempest: vertical jagged thunderbolts crashing from the heavens onto every struck enemy!
-    for (const pt of strikes) {
-      const skyStrike: Vec2[] = [];
-      const topY = Math.max(0, pt.y - 290);
-      const steps = 8;
-      for (let k = 0; k <= steps; k++) {
-        const t = k / steps;
-        const jx = k === 0 || k === steps ? 0 : (Math.random() - 0.5) * 34;
-        skyStrike.push({ x: pt.x + jx, y: topY + (pt.y - topY) * t });
+    // Dramatic Sky Tempest: gathering thundercloud vortex overhead + forked fractal sky bolts crashing down!
+    if (strikes.length > 0) {
+      let cx = 0;
+      let cy = 0;
+      for (const s of strikes) {
+        cx += s.x;
+        cy += s.y;
       }
+      cx /= strikes.length;
+      cy /= strikes.length;
+      this.pushThundercloud(cx, Math.max(28, cy - 255), 118, 0.98);
+    }
+
+    // Tower channel flare
+    this.spawnAdditiveGlow(fromX, fromY, 0x7dd3fc, 0.58, 1.32, 0.26, 0.86, VFX_TEX.PLASMA_FLARE);
+
+    for (const pt of strikes) {
+      const topY = Math.max(22, pt.y - 280);
+      const cloudPt = { x: pt.x + (Math.random() - 0.5) * 38, y: topY };
+      const skyStrike = this.buildFractalBolt(cloudPt, pt, 4, 0.24);
+      const skyBranches = this.buildLightningBranches(skyStrike, 4, 68);
+      const conduit = this.buildFractalBolt({ x: fromX, y: fromY }, pt, 3, 0.19);
+      const conduitBranches = this.buildLightningBranches(conduit, 2, 34);
+
       this.lightningBolts.push({
-        segments: [[{ x: fromX, y: fromY }, pt]],
-        branches: [],
+        anchors: [[{ x: fromX, y: fromY }, { x: pt.x, y: pt.y }]],
+        segments: [conduit],
+        branches: conduitBranches,
+        skyAnchor: [cloudPt, { x: pt.x, y: pt.y }],
         skyStrike,
-        life: 0.44,
-        maxLife: 0.44,
+        skyBranches,
+        rejitterTimer: 0.045,
+        life: 0.48,
+        maxLife: 0.48,
         level: 5,
       });
+
+      this.pushIonizedScorch(pt.x, pt.y + 6, 34, 2.8);
+      this.spawnAdditiveGlow(pt.x, pt.y - 4, 0xffffff, 0.78, 1.72, 0.24, 0.96, VFX_TEX.PLASMA_FLARE);
+      this.spawnAdditiveGlow(pt.x, pt.y, 0x60a5fa, 0.9, 1.9, 0.36, 0.72);
       this.shockwaves.push({
         x: pt.x,
         y: pt.y + 4,
         radius: 6,
-        maxRadius: 46,
-        life: 0.34,
-        maxLife: 0.34,
+        maxRadius: 52,
+        life: 0.36,
+        maxLife: 0.36,
         color: 0x7dd3fc,
-        lineWidth: 4.5,
+        lineWidth: 4.8,
       });
-      this.spawnSparks(pt.x, pt.y, 0x93c5fd, 9);
-      this.spawnSparks(pt.x, pt.y, 0xffffff, 5);
+      this.spawnSparks(pt.x, pt.y, 0x93c5fd, 12);
+      this.spawnSparks(pt.x, pt.y, 0xffffff, 7);
     }
     this.spawnFloatingText(fromX, fromY - 24, 'SKY TEMPEST!', '#bae6fd', 16, 30);
-    this.addTrauma(0.14);
+    this.addTrauma(0.18);
   }
 
   spawnInfernoNova(x: number, y: number, radius: number): void {
-    // Expanding volcanic dragonfire ring surging out from the Hydra tower!
+    // Expanding volcanic dragonfire ring with additive flash, swirling blackbody flame tongues & smoke!
+    this.spawnAdditiveGlow(x, y - 6, 0xff6b1a, radius / 30, radius / 14, 0.46, 0.72);
+    this.spawnAdditiveGlow(x, y - 6, 0xfff3b0, 0.9, 0.15, 0.14, 0.9, VFX_TEX.PLASMA_FLARE);
+    for (let i = 0; i < 12; i++) {
+      const a = (Math.PI * 2 * i) / 12 + Math.random() * 0.25;
+      const spd = 75 + Math.random() * 75;
+      this.spawnFlameWisp(x + Math.cos(a) * 18, y + Math.sin(a) * 12, 0.52, 0.52, Math.cos(a) * spd, Math.sin(a) * spd * 0.65 - 35);
+      if (i % 2 === 0) {
+        this.spawnSmokePuff(x + Math.cos(a) * 24, y + Math.sin(a) * 16 - 6, 0.32, 0.95, 0.9, 0x26201e, 0.42);
+      }
+    }
     this.shockwaves.push({
       x,
       y: y + 2,
@@ -1104,6 +1673,43 @@ export class EffectsManager {
 
   spawnExplosion(x: number, y: number, radius: number, isMeteor: boolean, isFireblast = false): void {
     const isBigFire = isFireblast && radius >= 85;
+    // 1. Multi-stage white-hot additive core flash + warm volumetric bloom!
+    const bloomScale = Math.max(0.8, radius / 26);
+    this.spawnAdditiveGlow(x, y - 6, 0xfff8d6, bloomScale * 0.55, bloomScale * 0.18, 0.11, 0.92, VFX_TEX.PLASMA_FLARE);
+    this.spawnAdditiveGlow(x, y - 4, isMeteor || isFireblast ? 0xff5a1f : 0xff922b, bloomScale * 0.75, bloomScale * 1.45, isMeteor ? 0.5 : 0.34, isMeteor || isBigFire ? 0.78 : 0.58);
+
+    // 2. Rising blackbody flame tongues curling upward with thermal buoyancy
+    const wispCount = isMeteor ? 12 : isBigFire ? 9 : isFireblast ? 4 : 7;
+    for (let i = 0; i < wispCount; i++) {
+      const a = (Math.PI * 2 * i) / wispCount + (Math.random() - 0.5) * 0.45;
+      const dist = Math.random() * radius * 0.42;
+      const spd = (isMeteor ? 72 : isBigFire ? 56 : 36) + Math.random() * 44;
+      this.spawnFlameWisp(
+        x + Math.cos(a) * dist,
+        y + Math.sin(a) * dist * 0.55,
+        isMeteor ? 0.62 : isBigFire ? 0.5 : isFireblast ? 0.32 : 0.42,
+        isMeteor ? 0.58 : isBigFire ? 0.48 : 0.38,
+        Math.cos(a) * spd,
+        Math.sin(a) * spd * 0.45 - (isMeteor ? 68 : 44),
+      );
+    }
+
+    // 3. Billowing dark charcoal smoke plumes rising after the fire flash!
+    const smokeCount = isMeteor ? 8 : isBigFire ? 6 : isFireblast ? 2 : 5;
+    for (let i = 0; i < smokeCount; i++) {
+      const a = (Math.PI * 2 * i) / smokeCount + Math.random() * 0.5;
+      const dist = Math.random() * radius * 0.48;
+      this.spawnSmokePuff(
+        x + Math.cos(a) * dist,
+        y + Math.sin(a) * dist * 0.55 - 8,
+        isMeteor ? 0.45 : isBigFire ? 0.36 : 0.25,
+        isMeteor ? 1.35 : isBigFire ? 1.05 : 0.76,
+        isMeteor ? 1.2 : isBigFire ? 0.95 : 0.72,
+        i % 2 === 0 ? 0x241e1d : 0x3b3330,
+        isMeteor ? 0.56 : 0.44,
+      );
+    }
+
     if (this.scene.textures.exists('fx-explosion')) {
       const blast = this.scene.add
         .image(x, y - 6, 'fx-explosion')
@@ -1208,7 +1814,37 @@ export class EffectsManager {
       spikes: 10 + level * 2,
     });
 
-    const count = 14 + level * 4;
+    // Spreading dendritic frost rime carpet that lingers on the road and melts inward!
+    this.pushFrostRime(x, y + 6, radius * 0.96, 3.0 + level * 0.28, 8 + Math.min(4, level));
+
+    // Bright additive cryo burst + sub-zero sinking mist ring + spinning snowflakes
+    this.spawnAdditiveGlow(x, y, 0xe0fbff, 0.62, radius / 42, 0.24, 0.82, VFX_TEX.PLASMA_FLARE);
+    this.spawnAdditiveGlow(x, y, 0x38bdf8, radius / 44, radius / 22, 0.38, 0.62);
+
+    const mistCount = 7 + Math.min(4, level);
+    for (let i = 0; i < mistCount; i++) {
+      const a = (Math.PI * 2 * i) / mistCount + (Math.random() - 0.5) * 0.25;
+      const dist = radius * (0.28 + Math.random() * 0.42);
+      this.spawnColdMist(
+        x + Math.cos(a) * dist,
+        y + Math.sin(a) * dist * 0.56,
+        0.34,
+        1.12,
+        1.28,
+        Math.cos(a) * 32,
+        12 + Math.sin(a) * 14,
+        0.38,
+      );
+    }
+
+    const flakeCount = 8 + level * 2;
+    for (let i = 0; i < flakeCount; i++) {
+      const a = (Math.PI * 2 * i) / flakeCount + (Math.random() - 0.5) * 0.3;
+      const spd = 65 + Math.random() * 90;
+      this.spawnFrostFlake(x, y - 4, Math.cos(a) * spd, Math.sin(a) * spd * 0.72 - 14, 0.3 + Math.random() * 0.14, 0.58);
+    }
+
+    const count = 12 + level * 3;
     for (let i = 0; i < count; i++) {
       const a = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.25;
       const spd = 75 + Math.random() * 95;
@@ -1593,6 +2229,7 @@ export class EffectsManager {
   }
 
   update(realDt: number): void {
+    this.fxTimeSec += realDt;
     for (const [id, rem] of this.towerPopTimers.entries()) {
       const next = rem - realDt;
       if (next <= 0) this.towerPopTimers.delete(id);
@@ -1692,6 +2329,92 @@ export class EffectsManager {
       const alpha = Math.min(0.42, (sc.life / sc.maxLife) * 0.5);
       this.scorchGraphics.fillStyle(0x1f1914, alpha);
       this.scorchGraphics.fillEllipse(sc.x, sc.y + 3, sc.radius * 2, sc.radius * 1.15);
+    }
+
+    // Ionized Lightning Ground Scorches: ozone burn mark + flickering residual blue-white ground static!
+    for (let i = this.ionizedScorches.length - 1; i >= 0; i--) {
+      const isc = this.ionizedScorches[i];
+      isc.life -= realDt;
+      if (isc.life <= 0) {
+        this.ionizedScorches.splice(i, 1);
+        continue;
+      }
+      const norm = isc.life / isc.maxLife;
+      // Charred lightning strike core
+      this.scorchGraphics.fillStyle(0x0f172a, 0.42 * norm);
+      this.scorchGraphics.fillEllipse(isc.x, isc.y, isc.radius * 1.85, isc.radius * 0.98);
+      // Residual crackling static ring & radiating ground forks during first 60% of lifetime
+      if (norm > 0.35) {
+        const sparkAlpha = ((norm - 0.35) / 0.65) * (0.55 + Math.sin(this.fxTimeSec * 48 + isc.seed) * 0.35);
+        this.scorchGraphics.lineStyle(1.4, 0x7dd3fc, sparkAlpha * 0.72);
+        this.scorchGraphics.strokeEllipse(isc.x, isc.y, isc.radius * 1.7, isc.radius * 0.9);
+        const tickSeed = Math.floor(this.fxTimeSec * 16 + isc.seed * 7);
+        for (let k = 0; k < 4; k++) {
+          const a = isc.seed + (Math.PI * 2 * k) / 4 + ((tickSeed * 13 + k * 7) % 10) * 0.06;
+          const r1 = isc.radius * 0.35;
+          const r2 = isc.radius * 0.92;
+          const midA = a + (((tickSeed + k) % 2 === 0 ? 1 : -1) * 0.24);
+          this.scorchGraphics.lineStyle(1.3, 0xe0f2fe, sparkAlpha * 0.88);
+          this.scorchGraphics.beginPath();
+          this.scorchGraphics.moveTo(isc.x + Math.cos(a) * r1, isc.y + Math.sin(a) * r1 * 0.52);
+          this.scorchGraphics.lineTo(isc.x + Math.cos(midA) * ((r1 + r2) * 0.5), isc.y + Math.sin(midA) * ((r1 + r2) * 0.5) * 0.52);
+          this.scorchGraphics.lineTo(isc.x + Math.cos(a) * r2, isc.y + Math.sin(a) * r2 * 0.52);
+          this.scorchGraphics.strokePath();
+        }
+      }
+    }
+
+    // Spreading dendritic ground frost rime patches that freeze rapidly and melt inward!
+    for (let i = this.frostRimes.length - 1; i >= 0; i--) {
+      const fr = this.frostRimes[i];
+      fr.life -= realDt;
+      if (fr.life <= 0) {
+        this.frostRimes.splice(i, 1);
+        continue;
+      }
+      const elapsed = fr.maxLife - fr.life;
+      const spreadT = Math.min(1, elapsed / 0.22);
+      const spreadEase = 1 - Math.pow(1 - spreadT, 2);
+      const meltT = fr.life < 1.15 ? fr.life / 1.15 : 1;
+      const curR = fr.radius * spreadEase * (0.42 + 0.58 * meltT);
+      const alpha = Math.min(1, meltT * 1.05);
+
+      // Frosted glacial ground carpet
+      this.scorchGraphics.fillStyle(0x38bdf8, 0.16 * alpha);
+      this.scorchGraphics.fillEllipse(fr.x, fr.y, curR * 2, curR * 1.14);
+      this.scorchGraphics.fillStyle(0xdbf8ff, 0.2 * alpha);
+      this.scorchGraphics.fillEllipse(fr.x, fr.y, curR * 1.38, curR * 0.78);
+
+      // Subtle icy rime rim
+      this.scorchGraphics.lineStyle(1.4, 0xb8f5ff, 0.42 * alpha);
+      this.scorchGraphics.strokeEllipse(fr.x, fr.y, curR * 1.92, curR * 1.08);
+
+      // Dendritic branching fractal ice veins radiating from the center
+      for (let b = 0; b < fr.branches; b++) {
+        const a = fr.seed + (Math.PI * 2 * b) / fr.branches + Math.sin(b * 2.3 + fr.seed) * 0.14;
+        const len = curR * (0.72 + ((b * 37) % 10) * 0.032);
+        const ex = fr.x + Math.cos(a) * len;
+        const ey = fr.y + Math.sin(a) * len * 0.56;
+        const mx = fr.x + Math.cos(a) * len * 0.55;
+        const my = fr.y + Math.sin(a) * len * 0.55 * 0.56;
+
+        this.scorchGraphics.lineStyle(1.7, 0xe0fbff, 0.62 * alpha);
+        this.scorchGraphics.beginPath();
+        this.scorchGraphics.moveTo(fr.x, fr.y);
+        this.scorchGraphics.lineTo(ex, ey);
+        this.scorchGraphics.strokePath();
+
+        // Two dendritic side crystal barbs per frost vein
+        const barbLen = len * 0.32;
+        for (const side of [-1, 1]) {
+          const ba = a + side * 0.56;
+          this.scorchGraphics.lineStyle(1.15, 0xa5f3fc, 0.54 * alpha);
+          this.scorchGraphics.beginPath();
+          this.scorchGraphics.moveTo(mx, my);
+          this.scorchGraphics.lineTo(mx + Math.cos(ba) * barbLen, my + Math.sin(ba) * barbLen * 0.56);
+          this.scorchGraphics.strokePath();
+        }
+      }
     }
 
     for (let i = this.deathDebris.length - 1; i >= 0; i--) {
@@ -1814,7 +2537,39 @@ export class EffectsManager {
       this.fxGraphics.strokePath();
     }
 
-    // Chain Lightning electric arcs & Level 4 Storm Thunderbolts!
+    // Gathering Sky Tempest & Storm Archmage Thundercloud Vortices!
+    for (let i = this.thunderclouds.length - 1; i >= 0; i--) {
+      const tc = this.thunderclouds[i];
+      tc.life -= realDt;
+      if (tc.life <= 0) {
+        this.thunderclouds.splice(i, 1);
+        continue;
+      }
+      const p = 1 - tc.life / tc.maxLife;
+      const alpha = Math.sin(Math.min(1, p * 4.5) * Math.PI * 0.5) * Math.min(1, (1 - p) * 2.2);
+      const flash = Math.sin(this.fxTimeSec * 42 + tc.seed) > 0.35 ? 1 : 0.35;
+      const r = tc.radius * (0.85 + p * 0.25);
+
+      // Swirling layered dark-indigo storm cloud silhouette
+      this.fxGraphics.fillStyle(0x0f172a, 0.55 * alpha);
+      this.fxGraphics.fillEllipse(tc.x, tc.y, r * 2.2, r * 0.92);
+      this.fxGraphics.fillStyle(0x1e293b, 0.58 * alpha);
+      this.fxGraphics.fillEllipse(tc.x - r * 0.48, tc.y + 4, r * 1.15, r * 0.62);
+      this.fxGraphics.fillEllipse(tc.x + r * 0.46, tc.y + 3, r * 1.18, r * 0.6);
+
+      // Internal illuminated sheet-lightning veins glowing through the cloud belly
+      this.fxGraphics.fillStyle(0x60a5fa, 0.34 * alpha * flash);
+      this.fxGraphics.fillEllipse(tc.x, tc.y + 5, r * 1.35, r * 0.44);
+      this.fxGraphics.lineStyle(2.0, 0xe0f2fe, 0.72 * alpha * flash);
+      this.fxGraphics.beginPath();
+      this.fxGraphics.moveTo(tc.x - r * 0.55, tc.y + 4);
+      this.fxGraphics.lineTo(tc.x - r * 0.15, tc.y - 4);
+      this.fxGraphics.lineTo(tc.x + r * 0.18, tc.y + 7);
+      this.fxGraphics.lineTo(tc.x + r * 0.52, tc.y - 1);
+      this.fxGraphics.strokePath();
+    }
+
+    // Fractal Crackling Chain Lightning Arcs & Storm Thunderbolts (live sub-frame re-jitter)!
     for (let i = this.lightningBolts.length - 1; i >= 0; i--) {
       const bolt = this.lightningBolts[i];
       bolt.life -= realDt;
@@ -1823,19 +2578,38 @@ export class EffectsManager {
         continue;
       }
       const norm = bolt.life / bolt.maxLife;
-      const flicker = norm > 0.45 ? (Math.sin(bolt.life * 85) > -0.35 ? 1 : 0.55) : 1;
-      const alpha = Math.min(1, norm * 1.45) * flicker;
       const isLv4 = bolt.level >= 4;
 
-      // Level 4 Sky Thunderbolt pillar striking down from the clouds!
+      // Live crackling re-jitter every ~48ms so bolts visibly writhe & snap!
+      bolt.rejitterTimer -= realDt;
+      if (bolt.rejitterTimer <= 0 && norm > 0.18) {
+        bolt.rejitterTimer = 0.048;
+        const roughScale = 0.65 + norm * 0.35;
+        bolt.segments = bolt.anchors.map(([a, b]) =>
+          this.buildFractalBolt(a, b, isLv4 ? 4 : 3, (isLv4 ? 0.24 : 0.19) * roughScale),
+        );
+        bolt.branches = [];
+        for (const seg of bolt.segments) {
+          bolt.branches.push(...this.buildLightningBranches(seg, isLv4 ? 3 : 2, isLv4 ? 44 : 24));
+        }
+        if (bolt.skyAnchor) {
+          bolt.skyStrike = this.buildFractalBolt(bolt.skyAnchor[0], bolt.skyAnchor[1], 4, 0.22 * roughScale);
+          bolt.skyBranches = this.buildLightningBranches(bolt.skyStrike, 4, 58);
+        }
+      }
+
+      const flicker = norm > 0.35 ? (Math.sin(bolt.life * 95 + i) > -0.4 ? 1 : 0.62) : 1;
+      const alpha = Math.min(1, norm * 1.55) * flicker;
+
+      // Level 4 / Sky Tempest vertical thunderbolt pillar striking from the storm clouds!
       if (bolt.skyStrike && bolt.skyStrike.length >= 2) {
         const skyPts = bolt.skyStrike;
-        this.fxGraphics.lineStyle(22, 0x60a5fa, alpha * 0.28);
+        this.fxGraphics.lineStyle(24, 0x3b82f6, alpha * 0.26);
         this.fxGraphics.beginPath();
         skyPts.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
         this.fxGraphics.strokePath();
 
-        this.fxGraphics.lineStyle(11, 0x93c5fd, alpha * 0.78);
+        this.fxGraphics.lineStyle(11.5, 0x7dd3fc, alpha * 0.78);
         this.fxGraphics.beginPath();
         skyPts.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
         this.fxGraphics.strokePath();
@@ -1845,16 +2619,30 @@ export class EffectsManager {
         skyPts.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
         this.fxGraphics.strokePath();
 
+        // Dramatic forked side tendrils erupting from the sky thunderbolt
+        if (bolt.skyBranches) {
+          for (const sbr of bolt.skyBranches) {
+            this.fxGraphics.lineStyle(5.2, 0x60a5fa, alpha * 0.45);
+            this.fxGraphics.beginPath();
+            sbr.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
+            this.fxGraphics.strokePath();
+            this.fxGraphics.lineStyle(2.1, 0xffffff, alpha * 0.92);
+            this.fxGraphics.beginPath();
+            sbr.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
+            this.fxGraphics.strokePath();
+          }
+        }
+
         const strikeEnd = skyPts[skyPts.length - 1];
-        this.fxGraphics.fillStyle(0x93c5fd, alpha * 0.5);
-        this.fxGraphics.fillCircle(strikeEnd.x, strikeEnd.y, 22);
-        this.fxGraphics.fillStyle(0xffffff, alpha * 0.95);
-        this.fxGraphics.fillCircle(strikeEnd.x, strikeEnd.y, 9);
+        this.fxGraphics.fillStyle(0x93c5fd, alpha * 0.55);
+        this.fxGraphics.fillCircle(strikeEnd.x, strikeEnd.y, 24);
+        this.fxGraphics.fillStyle(0xffffff, alpha * 0.96);
+        this.fxGraphics.fillCircle(strikeEnd.x, strikeEnd.y, 10);
       }
 
-      // Main chained arcs (heavier, brighter electric blue-violet-white!)
+      // Main chained arcs (3-pass outer plasma halo + mid electric corona + razor white-hot filament)
       for (const seg of bolt.segments) {
-        this.fxGraphics.lineStyle(isLv4 ? 14 : 9, isLv4 ? 0x60a5fa : 0xa855f7, alpha * (isLv4 ? 0.45 : 0.38));
+        this.fxGraphics.lineStyle(isLv4 ? 15 : 9.5, isLv4 ? 0x3b82f6 : 0x9333ea, alpha * (isLv4 ? 0.36 : 0.34));
         this.fxGraphics.beginPath();
         seg.forEach((pt, idx) => {
           if (idx === 0) this.fxGraphics.moveTo(pt.x, pt.y);
@@ -1862,7 +2650,7 @@ export class EffectsManager {
         });
         this.fxGraphics.strokePath();
 
-        this.fxGraphics.lineStyle(isLv4 ? 6.8 : 4.2, isLv4 ? 0xc4b5fd : 0xe879f9, alpha * 0.92);
+        this.fxGraphics.lineStyle(isLv4 ? 6.8 : 4.2, isLv4 ? 0x93c5fd : 0xe879f9, alpha * 0.92);
         this.fxGraphics.beginPath();
         seg.forEach((pt, idx) => {
           if (idx === 0) this.fxGraphics.moveTo(pt.x, pt.y);
@@ -1870,7 +2658,7 @@ export class EffectsManager {
         });
         this.fxGraphics.strokePath();
 
-        this.fxGraphics.lineStyle(isLv4 ? 3.4 : 2.1, 0xffffff, alpha);
+        this.fxGraphics.lineStyle(isLv4 ? 3.2 : 2.1, 0xffffff, alpha);
         this.fxGraphics.beginPath();
         seg.forEach((pt, idx) => {
           if (idx === 0) this.fxGraphics.moveTo(pt.x, pt.y);
@@ -1879,20 +2667,20 @@ export class EffectsManager {
         this.fxGraphics.strokePath();
 
         const end = seg[seg.length - 1];
-        this.fxGraphics.fillStyle(isLv4 ? 0x93c5fd : 0xf5d0fe, alpha * 0.9);
-        this.fxGraphics.fillCircle(end.x, end.y, isLv4 ? 11 : 6.5);
+        this.fxGraphics.fillStyle(isLv4 ? 0x93c5fd : 0xf5d0fe, alpha * 0.92);
+        this.fxGraphics.fillCircle(end.x, end.y, isLv4 ? 11.5 : 7);
         this.fxGraphics.fillStyle(0xffffff, alpha);
-        this.fxGraphics.fillCircle(end.x, end.y, isLv4 ? 5 : 3.2);
+        this.fxGraphics.fillCircle(end.x, end.y, isLv4 ? 5.2 : 3.2);
       }
 
-      // Forked crackling lightning branches!
+      // Forked crackling stepped-leader lightning branches!
       for (const br of bolt.branches) {
-        this.fxGraphics.lineStyle(isLv4 ? 4.2 : 2.6, isLv4 ? 0x7dd3fc : 0xd8b4fe, alpha * 0.72);
+        this.fxGraphics.lineStyle(isLv4 ? 4.4 : 2.8, isLv4 ? 0x7dd3fc : 0xd8b4fe, alpha * 0.68);
         this.fxGraphics.beginPath();
         br.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
         this.fxGraphics.strokePath();
 
-        this.fxGraphics.lineStyle(isLv4 ? 1.8 : 1.1, 0xffffff, alpha * 0.9);
+        this.fxGraphics.lineStyle(isLv4 ? 1.8 : 1.15, 0xffffff, alpha * 0.92);
         this.fxGraphics.beginPath();
         br.forEach((pt, idx) => (idx === 0 ? this.fxGraphics.moveTo(pt.x, pt.y) : this.fxGraphics.lineTo(pt.x, pt.y)));
         this.fxGraphics.strokePath();
@@ -2080,6 +2868,57 @@ export class EffectsManager {
       }
     }
 
+    // Tumbling faceted ice-shatter debris with realistic gravity, bounce & specular crystal glint!
+    for (let i = this.iceShards.length - 1; i >= 0; i--) {
+      const sh = this.iceShards[i];
+      sh.life -= realDt;
+      if (sh.life <= 0) {
+        this.iceShards.splice(i, 1);
+        continue;
+      }
+      if (sh.y < sh.groundY || sh.vy < 0) {
+        sh.vy += 290 * realDt;
+        sh.x += sh.vx * realDt;
+        sh.y += sh.vy * realDt;
+        sh.angle += sh.vAngle * realDt;
+        if (sh.y >= sh.groundY) {
+          sh.y = sh.groundY;
+          sh.vy = -sh.vy * 0.34;
+          sh.vx *= 0.56;
+          sh.vAngle *= 0.45;
+          if (Math.abs(sh.vy) < 16) {
+            sh.vy = 0;
+            sh.vx *= 0.72;
+            sh.vAngle = 0;
+          }
+        }
+      }
+      const alpha = Math.min(1, (sh.life / 0.35));
+      const cos = Math.cos(sh.angle);
+      const sin = Math.sin(sh.angle);
+      const s = sh.size;
+      // Sharp diamond-shard crystal polygon
+      const tx = sh.x + cos * s * 1.35;
+      const ty = sh.y + sin * s * 1.35;
+      const bx = sh.x - cos * s * 0.95;
+      const by = sh.y - sin * s * 0.95;
+      const lx = sh.x - sin * s * 0.58;
+      const ly = sh.y + cos * s * 0.58;
+      const rx = sh.x + sin * s * 0.58;
+      const ry = sh.y - cos * s * 0.58;
+
+      this.fxGraphics.fillStyle(sh.bright ? 0xa5f3fc : 0x38bdf8, 0.82 * alpha);
+      this.fxGraphics.fillTriangle(tx, ty, lx, ly, bx, by);
+      this.fxGraphics.fillStyle(sh.bright ? 0xffffff : 0xdbf8ff, 0.9 * alpha);
+      this.fxGraphics.fillTriangle(tx, ty, rx, ry, bx, by);
+      this.fxGraphics.lineStyle(1.1, 0xffffff, 0.85 * alpha);
+      this.fxGraphics.beginPath();
+      this.fxGraphics.moveTo(tx, ty);
+      this.fxGraphics.lineTo(rx, ry);
+      this.fxGraphics.lineTo(bx, by);
+      this.fxGraphics.strokePath();
+    }
+
     for (let i = this.deathPuffs.length - 1; i >= 0; i--) {
       const pf = this.deathPuffs[i];
       pf.life -= realDt;
@@ -2181,6 +3020,41 @@ export class EffectsManager {
       }
     }
 
+    // Update pooled Additive (glow/flame/frost/plasma) & Normal (smoke/cold mist) volumetric sprites!
+    const stepPool = (pool: VolumetricSprite[]) => {
+      for (const s of pool) {
+        if (!s.active) continue;
+        s.life -= realDt;
+        if (s.life <= 0) {
+          s.active = false;
+          s.sprite.setVisible(false);
+          continue;
+        }
+        const t = 1 - s.life / s.maxLife;
+        s.vy += s.gravity * realDt;
+        const dragStep = Math.pow(s.drag, realDt * 60);
+        s.vx *= dragStep;
+        s.vy *= dragStep;
+        const sway = s.swayAmp > 0 ? Math.sin(this.fxTimeSec * s.swayFreq + s.swayPhase) * s.swayAmp * realDt : 0;
+        s.x += s.vx * realDt + sway;
+        s.y += s.vy * realDt;
+        s.angle += s.vAngle * realDt;
+
+        const curScale = s.startScale + (s.endScale - s.startScale) * t;
+        // Soft fade-in on first 14%, smooth fade-out over the remaining lifetime
+        const alphaEnv = t < 0.14 ? t / 0.14 : Math.pow(1 - (t - 0.14) / 0.86, 1.35);
+        s.sprite.setPosition(s.x, s.y);
+        s.sprite.setScale(curScale);
+        s.sprite.setAngle(s.angle);
+        s.sprite.setAlpha(s.startAlpha * Math.max(0, Math.min(1, alphaEnv)));
+        if (s.fireRamp) {
+          s.sprite.setTint(sampleFireColor(t));
+        }
+      }
+    };
+    stepPool(this.vaporPool);
+    stepPool(this.additivePool);
+
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= realDt;
@@ -2243,8 +3117,12 @@ export class EffectsManager {
     }
     for (const b of this.blastSprites) b.sprite.destroy();
     for (const c of this.corpses) c.sprite.destroy();
+    for (const s of this.additivePool) s.sprite.destroy();
+    for (const s of this.vaporPool) s.sprite.destroy();
     this.labelPool = [];
     this.damagePool = [];
+    this.additivePool = [];
+    this.vaporPool = [];
     this.blastSprites = [];
     this.corpses = [];
     this.bloodPools = [];
@@ -2262,5 +3140,9 @@ export class EffectsManager {
     this.windblasts = [];
     this.lineBeams = [];
     this.scorches = [];
+    this.ionizedScorches = [];
+    this.thunderclouds = [];
+    this.frostRimes = [];
+    this.iceShards = [];
   }
 }

@@ -17,6 +17,7 @@ type SfxKey =
   | 'reinforce'
   | 'leak'
   | 'frost'
+  | 'ice_shatter'
   | 'icicle'
   | 'lightning'
   | 'thunder'
@@ -817,6 +818,49 @@ export class SoundEngine {
 
     // Cold shattering ice shards (sharp inharmonic crystal crack, not cute chimes)
     this.playSteelClashLayer(ctx, this.sfxBus, now + 0.02, 1860 * p, 0.22, 0.16);
+  }
+
+  public playIceShatter(shattered: boolean): void {
+    if (!this.canTrigger('ice_shatter', shattered ? 60 : 120)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
+    const now = ctx.currentTime;
+    const p = this.pitchJitter(0.08);
+    const vol = shattered ? 0.24 : 0.12;
+
+    // Crisp high-frequency glass/ice snap transient
+    const src = ctx.createBufferSource();
+    src.buffer = this.whiteNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(5200 * p, now);
+    bp.frequency.exponentialRampToValueAtTime(2200 * p, now + 0.12);
+    bp.Q.value = 2.6;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(vol, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + (shattered ? 0.14 : 0.09));
+    src.connect(bp);
+    bp.connect(ng);
+    ng.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + 0.16);
+
+    // Scattering crystalline ice-shard tinkles (short inharmonic high partials)
+    const freqs = shattered ? [2850, 3920, 4780, 5420] : [3100, 4350];
+    for (let i = 0; i < freqs.length; i++) {
+      const start = now + i * 0.018;
+      const osc = ctx.createOscillator();
+      const og = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freqs[i] * p, start);
+      osc.frequency.exponentialRampToValueAtTime(freqs[i] * 0.86 * p, start + 0.075);
+      og.gain.setValueAtTime(vol * 0.42, start);
+      og.gain.exponentialRampToValueAtTime(0.001, start + 0.08);
+      osc.connect(og);
+      og.connect(this.sfxBus);
+      osc.start(start);
+      osc.stop(start + 0.09);
+    }
   }
 
   public playIcicleSpear(): void {
