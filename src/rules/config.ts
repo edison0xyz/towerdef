@@ -4,6 +4,8 @@ import type {
   DifficultyId,
   EnemyDefinition,
   EnemyType,
+  HeroId,
+  HeroRosterDefinition,
   HeroWeaponSpec,
   HydraSpecialization,
   MapId,
@@ -51,64 +53,190 @@ export const HERO_CLEAVE_COOLDOWN = 7.2;
 export const HERO_CLEAVE_RADIUS = 68;
 export const HERO_RESPAWN_SECONDS = 15;
 
-// Slowed early XP curve so Sir Gerald earns levels steadily across waves, with 100x scaled HP & damage
+// Slowed early XP curve + tuned HP/armor & progressive crit rate scaling so Heroes stay impactful through Waves 8-10!
 export const HERO_LEVEL_STATS = [
-  { maxHp: 30000, damage: 1800, armor: 0.3, cleaveDamage: 4400, xpToNext: 380 },
-  { maxHp: 37500, damage: 2400, armor: 0.36, cleaveDamage: 6000, xpToNext: 680 },
-  { maxHp: 46000, damage: 3100, armor: 0.42, cleaveDamage: 7800, xpToNext: 1050 },
-  { maxHp: 56000, damage: 3900, armor: 0.48, cleaveDamage: 9800, xpToNext: 1500 },
-  { maxHp: 68000, damage: 4800, armor: 0.54, cleaveDamage: 12200, xpToNext: 2050 },
+  { maxHp: 34000, damage: 1900, armor: 0.34, critChance: 0.1, cleaveDamage: 4800, xpToNext: 380 },
+  { maxHp: 44000, damage: 2550, armor: 0.4, critChance: 0.14, cleaveDamage: 6600, xpToNext: 680 },
+  { maxHp: 56000, damage: 3300, armor: 0.46, critChance: 0.18, cleaveDamage: 8800, xpToNext: 1050 },
+  { maxHp: 70000, damage: 4200, armor: 0.52, critChance: 0.22, cleaveDamage: 11200, xpToNext: 1500 },
+  { maxHp: 86000, damage: 5300, armor: 0.58, critChance: 0.26, cleaveDamage: 14200, xpToNext: 2050 },
 ] as const;
 
-export function getHeroStatsForLevel(level: number): {
+export function getHeroStatsForLevel(
+  level: number,
+  heroId: HeroId = 'gerald',
+): {
   maxHp: number;
   damage: number;
   armor: number;
+  critChance: number;
   cleaveDamage: number;
   xpToNext: number;
 } {
   const safeLv = Math.max(1, Math.floor(level));
+  const roster = HERO_ROSTER[heroId];
+  let base: { maxHp: number; damage: number; armor: number; critChance: number; cleaveDamage: number; xpToNext: number };
   if (safeLv <= HERO_LEVEL_STATS.length) {
-    return HERO_LEVEL_STATS[safeLv - 1];
+    base = HERO_LEVEL_STATS[safeLv - 1];
+  } else {
+    const extra = safeLv - HERO_LEVEL_STATS.length;
+    base = {
+      maxHp: 86000 + extra * 18000,
+      damage: 5300 + extra * 1250,
+      armor: Math.min(0.75, 0.58 + extra * 0.025),
+      critChance: Math.min(0.34, 0.26 + extra * 0.015),
+      cleaveDamage: 14200 + extra * 3200,
+      xpToNext: 2050 + extra * 620,
+    };
   }
-  const extra = safeLv - HERO_LEVEL_STATS.length;
   return {
-    maxHp: 68000 + extra * 13500,
-    damage: 4800 + extra * 1100,
-    armor: Math.min(0.7, 0.54 + extra * 0.025),
-    cleaveDamage: 12200 + extra * 2800,
-    xpToNext: 2050 + extra * 620,
+    maxHp: Math.round(base.maxHp * roster.hpMult),
+    damage: Math.round(base.damage * roster.dmgMult),
+    armor: Math.max(0.1, Math.min(0.75, base.armor + roster.armorOffset)),
+    critChance: Math.min(0.42, base.critChance + roster.critBonus),
+    cleaveDamage: Math.round(base.cleaveDamage * (roster.id === 'gerald' ? 1.0 : roster.id === 'lyra' ? 1.15 : 1.2)),
+    xpToNext: base.xpToNext,
   };
 }
 
+export const HERO_ROSTER: Record<HeroId, HeroRosterDefinition> = {
+  gerald: {
+    id: 'gerald',
+    name: 'Sir Gerald',
+    title: 'Paladin Knight',
+    role: 'Frontline Melee Tank',
+    description: 'Blocks ground waves, inspires allies (+20% DMG) & heals 15% HP on Radiant Cleave.',
+    accentColor: 0x3b82f6,
+    spriteKey: 'ally-hero',
+    moveSpeed: HERO_MOVE_SPEED,
+    attackRate: 1.25,
+    attackRange: 0,
+    damageType: 'physical',
+    abilityName: 'Radiant Cleave',
+    abilityCooldown: HERO_CLEAVE_COOLDOWN,
+    abilityRadius: HERO_CLEAVE_RADIUS,
+    weaponOptions: ['dual_swords', 'polearm'],
+    hpMult: 1.0,
+    dmgMult: 1.0,
+    armorOffset: 0,
+    critBonus: 0,
+  },
+  lyra: {
+    id: 'lyra',
+    name: 'Lyra',
+    title: 'Sylvan Ranger',
+    role: 'Long-Range Sniper',
+    description: 'High-crit long-range archer (295 range) • Shreds flyers & casts Rain of Arrows (7s CD).',
+    accentColor: 0x34d399,
+    spriteKey: 'ally-lyra',
+    moveSpeed: 174,
+    attackRate: 1.72,
+    attackRange: 295,
+    damageType: 'physical',
+    abilityName: 'Rain of Arrows',
+    abilityCooldown: 7.0,
+    abilityRadius: 108,
+    weaponOptions: ['twin_bow', 'greatbow'],
+    hpMult: 0.64,
+    dmgMult: 0.88,
+    armorOffset: -0.18,
+    critBonus: 0.08,
+  },
+  aldric: {
+    id: 'aldric',
+    name: 'Aldric',
+    title: 'Arcane Archmage',
+    role: 'Anti-Armor Caster',
+    description: 'Ignores armor with 2-target Arcane Bolts (235 range) • Casts stunning Arcane Nova (7.5s CD).',
+    accentColor: 0xa855f7,
+    spriteKey: 'ally-aldric',
+    moveSpeed: 168,
+    attackRate: 1.04,
+    attackRange: 235,
+    damageType: 'magic',
+    abilityName: 'Arcane Nova',
+    abilityCooldown: 7.5,
+    abilityRadius: 118,
+    weaponOptions: ['storm_staff', 'frostfire'],
+    hpMult: 0.68,
+    dmgMult: 1.02,
+    armorOffset: -0.15,
+    critBonus: 0.04,
+  },
+};
+
+export const HERO_ORDER: HeroId[] = ['gerald', 'lyra', 'aldric'];
+
 export const HERO_WEAPON_DEFS: Record<
   HeroWeaponSpec,
-  { id: HeroWeaponSpec; name: string; shortName: string; description: string; accentColor: number }
+  { id: HeroWeaponSpec; heroId: HeroId; name: string; shortName: string; description: string; subLabel: string; accentColor: number }
 > = {
   dual_swords: {
     id: 'dual_swords',
+    heroId: 'gerald',
     name: 'Dual Swords',
     shortName: 'Dual Swords',
     description: 'Savage Blow: rapid 5-hit flurry with stacked damage & swift anti-air blades',
+    subLabel: '5× Savage Blow\nBoss Shredder',
     accentColor: 0xf43f5e,
   },
   polearm: {
     id: 'polearm',
+    heroId: 'gerald',
     name: 'Polearm Halberd',
     shortName: 'Polearm',
-    description: 'Sweeping Reach: strikes up to 3 enemies at once (clips flying foes!)',
+    description: 'Sweeps up to 4 enemies (clips air!) with +22% DMG & 35% armor pierce',
+    subLabel: 'Sweeps 4 Foes\n35% Armor Pierce',
     accentColor: 0x38bdf8,
+  },
+  twin_bow: {
+    id: 'twin_bow',
+    heroId: 'lyra',
+    name: 'Twin Longbow',
+    shortName: 'Twin Bow',
+    description: 'Fires 2 simultaneous emerald arrows at 2 targets — shreds swarms & Bat flocks',
+    subLabel: '2× Twin Arrows\nMulti-Target',
+    accentColor: 0x34d399,
+  },
+  greatbow: {
+    id: 'greatbow',
+    heroId: 'lyra',
+    name: 'Piercing Greatbow',
+    shortName: 'Greatbow',
+    description: '+45% arrow DMG, +12% crit & ignores 50% armor — snipes Dragons & Bosses',
+    subLabel: '+45% Sniper DMG\n50% Armor Pierce',
+    accentColor: 0xf59e0b,
+  },
+  storm_staff: {
+    id: 'storm_staff',
+    heroId: 'aldric',
+    name: 'Storm Staff',
+    shortName: 'Storm Staff',
+    description: 'Upgrades basic attacks to 3-target Chain Lightning with 14% stun chance',
+    subLabel: '3-Target Chain\n14% Stun Chance',
+    accentColor: 0x60a5fa,
+  },
+  frostfire: {
+    id: 'frostfire',
+    heroId: 'aldric',
+    name: 'Frostfire Orb',
+    shortName: 'Frostfire Orb',
+    description: 'Launches explosive Frostfire Orbs (+25% DMG, 72px splash & 45% chill slow)',
+    subLabel: 'AoE Magic Splash\n+ 45% Chill Slow',
+    accentColor: 0xec4899,
   },
 };
 
 export const HERO_WEAPON_ORDER: HeroWeaponSpec[] = ['dual_swords', 'polearm'];
 export const SAVAGE_BLOW_HITS = 5;
 export const SAVAGE_BLOW_INTERVAL = 0.065;
-export const SAVAGE_BLOW_DAMAGE_MULT = 0.42;
-export const POLEARM_MAX_TARGETS = 3;
-export const POLEARM_SWEEP_RADIUS = 80;
-export const POLEARM_DAMAGE_MULT = 1.05;
-export const HERO_AIR_RANGE = 170;
+export const SAVAGE_BLOW_DAMAGE_MULT = 0.36;
+export const POLEARM_MAX_TARGETS = 4;
+export const POLEARM_SWEEP_RADIUS = 84;
+export const POLEARM_DAMAGE_MULT = 1.22;
+export const POLEARM_ARMOR_PIERCE = 0.35;
+export const HERO_CLEAVE_HEAL_FRACTION = 0.15;
+export const HERO_AIR_RANGE = 175;
 export const SOLDIER_AIR_RANGE = 145;
 
 export const DIFFICULTIES: Record<DifficultyId, DifficultyConfig> = {

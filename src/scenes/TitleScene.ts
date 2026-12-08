@@ -1,8 +1,8 @@
 import Phaser from 'phaser';
-import { DIFFICULTIES, DIFFICULTY_ORDER, GAME_HEIGHT, GAME_WIDTH, getMapWaves } from '../rules/config.ts';
+import { DIFFICULTIES, DIFFICULTY_ORDER, GAME_HEIGHT, GAME_WIDTH, getMapWaves, HERO_ORDER, HERO_ROSTER } from '../rules/config.ts';
 import { MAP_ORDER, MAPS } from '../rules/maps.ts';
 import { loadProgress, saveSelection } from '../rules/storage.ts';
-import type { DifficultyId, MapId } from '../rules/types.ts';
+import type { DifficultyId, HeroId, MapId } from '../rules/types.ts';
 import { preloadGameSprites } from '../render/spriteManager.ts';
 import { soundEngine } from '../audio/soundEngine.ts';
 import { FONT_DISPLAY, FONT_UI, setupRetinaCamera, TEXT_RESOLUTION } from '../ui/typography.ts';
@@ -53,6 +53,7 @@ export class TitleScene extends Phaser.Scene {
 
   private selectedMap: MapId = 'highlands';
   private selectedDiff: DifficultyId = 'normal';
+  private selectedHero: HeroId = 'gerald';
 
   constructor() {
     super('title');
@@ -62,6 +63,7 @@ export class TitleScene extends Phaser.Scene {
     const saved = loadProgress();
     this.selectedMap = saved.lastMapId;
     this.selectedDiff = saved.lastDifficulty;
+    this.selectedHero = saved.lastHeroId;
     this.rawLoadProgress = 0;
     this.displayProgress = 0;
     this.assetsLoaded = false;
@@ -470,10 +472,12 @@ export class TitleScene extends Phaser.Scene {
       items.push(this.dragonSprite);
     }
 
-    // Heroic Sir Gerald standing on the road ready for sword combat!
-    if (this.textures.exists('ally-hero-slash')) {
+    // Selected Hero standing on the road ready for battle!
+    const initHeroKey =
+      this.selectedHero === 'gerald' ? 'ally-hero-slash' : HERO_ROSTER[this.selectedHero].spriteKey;
+    if (this.textures.exists(initHeroKey)) {
       this.heroSprite = this.add
-        .image(412, 582, 'ally-hero-slash')
+        .image(412, 582, initHeroKey)
         .setOrigin(0.5, 0.92)
         .setScale(0.76)
         .setFlipX(true);
@@ -494,7 +498,7 @@ export class TitleScene extends Phaser.Scene {
     ribbonG.strokeRoundedRect(cx - 320, 266, 640, 34, 17);
 
     const ribbonTxt = this.add
-      .text(cx, 283, '6 TOWERS INCL. BARRACKS & HYDRA   •   SIEGE CANNON   •   SIR GERALD HERO   •   5 STAGES', {
+      .text(cx, 283, '6 TOWERS INCL. BARRACKS & HYDRA   •   3 PLAYABLE HEROES   •   LV.4+ SPELLS   •   5 STAGES', {
         fontFamily: FONT_UI,
         fontSize: '12px',
         fontStyle: 'bold',
@@ -562,10 +566,11 @@ export class TitleScene extends Phaser.Scene {
 
     const mapName = MAPS[this.selectedMap].name;
     const diffName = DIFFICULTIES[this.selectedDiff].name;
+    const heroName = HERO_ROSTER[this.selectedHero].name;
     const stageTxt = this.add
-      .text(cx, stageY, `Stage ${MAPS[this.selectedMap].stageNumber}: ${mapName} • ${diffName} ▾`, {
+      .text(cx, stageY, `S${MAPS[this.selectedMap].stageNumber}: ${mapName} • ${diffName} • ${heroName} ▾`, {
         fontFamily: FONT_UI,
-        fontSize: '13px',
+        fontSize: '12px',
         fontStyle: 'bold',
         color: '#e6edf5',
         resolution: TEXT_RESOLUTION,
@@ -577,8 +582,62 @@ export class TitleScene extends Phaser.Scene {
     stageZone.on('pointerout', () => drawStageBtn(false));
     stageZone.on('pointerdown', () => this.openStageModal(stageTxt));
 
+    // Compact 3-Hero quick-select dock right on the Title Screen!
+    const heroDockY = 472;
+    const heroG = this.add.graphics();
+    const heroZones: Phaser.GameObjects.GameObject[] = [heroG];
+    const redrawHeroDock = () => {
+      heroG.clear();
+      HERO_ORDER.forEach((hId, idx) => {
+        const hDef = HERO_ROSTER[hId];
+        const hx = cx + (idx - 1) * 144;
+        const isSel = this.selectedHero === hId;
+        heroG.fillStyle(isSel ? 0x263242 : 0x161b23, 0.94);
+        heroG.fillRoundedRect(hx - 64, heroDockY - 30, 128, 60, 11);
+        heroG.lineStyle(isSel ? 2.8 : 1.5, isSel ? 0xffe478 : hDef.accentColor, isSel ? 1 : 0.72);
+        heroG.strokeRoundedRect(hx - 64, heroDockY - 30, 128, 60, 11);
+      });
+    };
+    redrawHeroDock();
+
+    HERO_ORDER.forEach((hId, idx) => {
+      const hDef = HERO_ROSTER[hId];
+      const hx = cx + (idx - 1) * 144;
+      const spr = this.add.image(hx - 36, heroDockY, hDef.spriteKey).setScale(0.32);
+      const nm = this.add
+        .text(hx + 16, heroDockY - 9, hDef.name, {
+          fontFamily: FONT_UI,
+          fontSize: '12px',
+          fontStyle: 'bold',
+          color: '#f8fafc',
+          resolution: TEXT_RESOLUTION,
+        })
+        .setOrigin(0.5);
+      const rl = this.add
+        .text(hx + 16, heroDockY + 9, hDef.role.split(' ')[0], {
+          fontFamily: FONT_UI,
+          fontSize: '10px',
+          color: '#cbd5e1',
+          resolution: TEXT_RESOLUTION,
+        })
+        .setOrigin(0.5);
+      const hz = this.add.zone(hx, heroDockY, 128, 60).setInteractive({ useHandCursor: true });
+      hz.on('pointerdown', () => {
+        this.selectedHero = hId;
+        saveSelection(this.selectedMap, this.selectedDiff, this.selectedHero);
+        redrawHeroDock();
+        if (this.heroSprite && this.textures.exists(hDef.spriteKey)) {
+          this.heroSprite.setTexture(hDef.spriteKey);
+        }
+        stageTxt.setText(
+          `S${MAPS[this.selectedMap].stageNumber}: ${MAPS[this.selectedMap].name} • ${DIFFICULTIES[this.selectedDiff].name} • ${hDef.name} ▾`,
+        );
+      });
+      heroZones.push(spr, nm, rl, hz);
+    });
+
     const hintTxt = this.add
-      .text(cx, 682, 'Press ENTER or click PLAY BATTLE to sound the warhorn', {
+      .text(cx, 682, 'Select your Hero above  •  Press ENTER or click PLAY BATTLE', {
         fontFamily: FONT_UI,
         fontSize: '12px',
         color: '#cbb98e',
@@ -588,7 +647,7 @@ export class TitleScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    this.menuContainer.add([playG, playTxt, playZone, stageG, stageTxt, stageZone, hintTxt]);
+    this.menuContainer.add([...heroZones, playG, playTxt, playZone, stageG, stageTxt, stageZone, hintTxt]);
   }
 
   private openStageModal(labelToSync: Phaser.GameObjects.Text): void {
@@ -679,9 +738,9 @@ export class TitleScene extends Phaser.Scene {
       const z = this.add.zone(cx, cy, w, h).setInteractive({ useHandCursor: true });
       z.on('pointerdown', () => {
         this.selectedMap = id;
-        saveSelection(this.selectedMap, this.selectedDiff);
+        saveSelection(this.selectedMap, this.selectedDiff, this.selectedHero);
         labelToSync.setText(
-          `Stage ${MAPS[this.selectedMap].stageNumber}: ${MAPS[this.selectedMap].name} • ${DIFFICULTIES[this.selectedDiff].name} ▾`,
+          `S${MAPS[this.selectedMap].stageNumber}: ${MAPS[this.selectedMap].name} • ${DIFFICULTIES[this.selectedDiff].name} • ${HERO_ROSTER[this.selectedHero].name} ▾`,
         );
         this.openStageModal(labelToSync);
       });
@@ -724,9 +783,9 @@ export class TitleScene extends Phaser.Scene {
       const z = this.add.zone(cx, cy, w, h).setInteractive({ useHandCursor: true });
       z.on('pointerdown', () => {
         this.selectedDiff = dId;
-        saveSelection(this.selectedMap, this.selectedDiff);
+        saveSelection(this.selectedMap, this.selectedDiff, this.selectedHero);
         labelToSync.setText(
-          `Stage ${MAPS[this.selectedMap].stageNumber}: ${MAPS[this.selectedMap].name} • ${DIFFICULTIES[this.selectedDiff].name} ▾`,
+          `S${MAPS[this.selectedMap].stageNumber}: ${MAPS[this.selectedMap].name} • ${DIFFICULTIES[this.selectedDiff].name} • ${HERO_ROSTER[this.selectedHero].name} ▾`,
         );
         this.openStageModal(labelToSync);
       });
@@ -775,8 +834,8 @@ export class TitleScene extends Phaser.Scene {
   private launchBattle(): void {
     soundEngine.unlock();
     soundEngine.playWaveHorn();
-    saveSelection(this.selectedMap, this.selectedDiff);
-    this.scene.start('battle', { mapId: this.selectedMap, difficulty: this.selectedDiff });
+    saveSelection(this.selectedMap, this.selectedDiff, this.selectedHero);
+    this.scene.start('battle', { mapId: this.selectedMap, difficulty: this.selectedDiff, heroId: this.selectedHero });
   }
 
   update(time: number, delta: number): void {

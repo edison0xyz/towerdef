@@ -713,7 +713,7 @@ test('Sir Gerald Lv3 unlocks Dual Swords (5-hit stacked Savage Blow) or Polearm 
     const poleEvents = drainEvents(s2);
     assert.ok(poleEvents.some((ev) => ev.type === 'hero_polearm_sweep'));
     const damagedCount = orcs.filter((o) => o.hp < o.maxHp).length;
-    assert.equal(damagedCount, 3, 'Polearm sweep should hit up to 3 enemies at once');
+    assert.equal(damagedCount, 4, 'Tuned Polearm sweep should hit up to 4 enemies at once');
   } finally {
     setSimulationRng(() => Math.random());
   }
@@ -1433,6 +1433,120 @@ test('All Lv.4+ towers have 1 basic attack + 1 active spell (5-8s CD), Archer & 
     // Verify Barracks Warhorn Rally applied the fury buff to its squad
     const buffedSoldiers = state.soldiers.filter((s) => s.towerId === barracks.id && (s.buffTimer ?? 0) > 3);
     assert.equal(buffedSoldiers.length, 4, 'Lv.4 Barracks Warhorn Rally must buff all 4 Paladins');
+  } finally {
+    setSimulationRng(() => Math.random());
+  }
+});
+
+
+test('Hero tuning (scaling crit, Radiant Cleave heal), 3-Hero Roster (Gerald/Lyra/Aldric), and Post-Battle Damage Breakdown tracking', () => {
+  setSimulationRng(() => 0.5);
+  try {
+    // 1. Sir Gerald Hero Tuning: progressive crit scaling + Radiant Cleave self-heal
+    const sGerald = createGameState('highlands', 'normal', 'gerald');
+    const lv1Crit = sGerald.hero.critChance;
+    awardHeroXp(sGerald, 4000);
+    assert.ok(sGerald.hero.level >= 4, `Expected Sir Gerald >= Lv.4, got ${sGerald.hero.level}`);
+    assert.ok(sGerald.hero.critChance > lv1Crit + 0.08, 'Hero critChance must scale up with levels');
+    assert.ok(sGerald.hero.maxHp >= 70000, 'Tuned Sir Gerald Lv.4+ HP should be >= 70,000');
+
+    const lane = getMapLanes('highlands')[0];
+    const pt = lane.waypoints[25];
+    const near = closestPointOnPath(lane, pt.x, pt.y);
+    sGerald.hero.x = pt.x;
+    sGerald.hero.y = pt.y;
+    sGerald.hero.rallyX = pt.x;
+    sGerald.hero.rallyY = pt.y;
+    sGerald.hero.hp = Math.round(sGerald.hero.maxHp * 0.5);
+    sGerald.hero.cleaveCooldown = 0;
+
+    const orc = spawnEnemy(sGerald, 'orc');
+    orc.pathDistance = near.distance;
+    orc.x = pt.x + 12;
+    orc.y = pt.y;
+
+    const hpBeforeCleave = sGerald.hero.hp;
+    stepSimulation(sGerald, 0.04);
+    assert.ok(sGerald.hero.hp > hpBeforeCleave + 5000, 'Radiant Cleave must heal Sir Gerald for 15% max HP on hit');
+    assert.ok(sGerald.damageStats.hero > 0, 'Hero damage must be recorded in damageStats.hero');
+
+    // 2. Lyra (Sylvan Ranger): ranged longbow, Rain of Arrows, Twin Bow & weapon validation
+    const sLyra = createGameState('highlands', 'normal', 'lyra');
+    assert.equal(sLyra.hero.heroId, 'lyra');
+    assert.ok(sLyra.hero.attackRange >= 280, 'Lyra must have long sniper range');
+    sLyra.hero.level = 3;
+    assert.equal(chooseHeroWeapon(sLyra, 'dual_swords'), false, 'Lyra cannot equip Sir Gerald weapons');
+    assert.equal(chooseHeroWeapon(sLyra, 'twin_bow'), true, 'Lyra should equip Twin Longbow at Lv.3');
+
+    sLyra.hero.x = pt.x;
+    sLyra.hero.y = pt.y;
+    sLyra.hero.rallyX = pt.x;
+    sLyra.hero.rallyY = pt.y;
+    sLyra.hero.cleaveCooldown = 0;
+    sLyra.hero.attackCooldown = 0;
+    for (let i = 0; i < 2; i++) {
+      const f = spawnEnemy(sLyra, 'bat');
+      f.pathDistance = near.distance + i * 24;
+      f.x = pt.x + 140 + i * 16;
+      f.y = pt.y;
+    }
+    drainEvents(sLyra);
+    stepSimulation(sLyra, 0.04);
+    const lyraEvents = drainEvents(sLyra);
+    assert.ok(lyraEvents.some((e) => e.type === 'hero_arrow_rain'), 'Lyra should cast Rain of Arrows');
+    sLyra.hero.attackCooldown = 0;
+    sLyra.hero.cleaveCooldown = 99;
+    stepSimulation(sLyra, 0.04);
+    assert.equal(
+      sLyra.projectiles.filter((p) => p.kind === 'arrow' && p.source === 'hero').length,
+      2,
+      'Twin Longbow Lyra must fire 2 simultaneous arrows',
+    );
+
+    // 3. Aldric (Arcane Archmage): 2-target Arcane Bolts, Arcane Nova stun, Storm Staff
+    const sAldric = createGameState('highlands', 'normal', 'aldric');
+    assert.equal(sAldric.hero.heroId, 'aldric');
+    sAldric.hero.level = 3;
+    assert.equal(chooseHeroWeapon(sAldric, 'storm_staff'), true);
+    sAldric.hero.x = pt.x;
+    sAldric.hero.y = pt.y;
+    sAldric.hero.rallyX = pt.x;
+    sAldric.hero.rallyY = pt.y;
+    sAldric.hero.cleaveCooldown = 0;
+
+    const knight = spawnEnemy(sAldric, 'knight');
+    knight.pathDistance = near.distance;
+    knight.x = pt.x + 120;
+    knight.y = pt.y;
+    drainEvents(sAldric);
+    stepSimulation(sAldric, 0.04);
+    const aldricEvents = drainEvents(sAldric);
+    assert.ok(aldricEvents.some((e) => e.type === 'hero_arcane_nova'), 'Aldric should cast Arcane Nova');
+    assert.ok(knight.stunTimer > 0.5, 'Aldric Arcane Nova should stun struck enemies');
+    assert.ok(sAldric.damageStats.hero > 0, 'Aldric damage must accrue to damageStats.hero');
+
+    // 4. Post-Battle Damage Breakdown tracks distinct tower & spell categories accurately
+    const sTrack = createGameState('highlands', 'normal', 'gerald');
+    sTrack.hero.alive = false;
+    sTrack.hero.respawnTimer = 999;
+    sTrack.gold = 2000;
+    const plots = getMapDef('highlands').plots;
+    const mage = buildTower(sTrack, plots[0].id, 'mage')!;
+    const near0 = closestPointOnPath(lane, plots[0].x, plots[0].y);
+    const troll = spawnEnemy(sTrack, 'troll');
+    troll.pathDistance = near0.distance;
+    troll.x = near0.x;
+    troll.y = near0.y;
+    mage.cooldown = 0;
+    stepSimulation(sTrack, 0.05);
+    assert.ok(sTrack.damageStats.mage > 0, 'Mage damage must accrue to damageStats.mage');
+    assert.equal(sTrack.damageStats.archer, 0, 'Unbuilt Archer should have 0 damage recorded');
+
+    assert.equal(castMeteorStrike(sTrack, troll.x, troll.y), true);
+    for (let i = 0; i < 15; i++) {
+      stepSimulation(sTrack, 0.05);
+    }
+    assert.ok(sTrack.damageStats.spells > 0, 'Meteor damage must accrue to damageStats.spells');
   } finally {
     setSimulationRng(() => Math.random());
   }

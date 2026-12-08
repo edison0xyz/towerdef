@@ -31,6 +31,7 @@ import { closestPointOnAnyLane } from '../rules/path.ts';
 import type {
   DifficultyId,
   GameState,
+  HeroId,
   HeroWeaponSpec,
   MapId,
   SpellType,
@@ -77,11 +78,12 @@ export class BattleScene extends Phaser.Scene {
     super('battle');
   }
 
-  init(data?: { mapId?: MapId; difficulty?: DifficultyId }): void {
+  init(data?: { mapId?: MapId; difficulty?: DifficultyId; heroId?: HeroId }): void {
     const saved = loadProgress();
     const mapId = data?.mapId ?? saved.lastMapId;
     const difficulty = data?.difficulty ?? saved.lastDifficulty;
-    this.state = createGameState(mapId, difficulty);
+    const heroId = data?.heroId ?? saved.lastHeroId;
+    this.state = createGameState(mapId, difficulty, heroId);
     this.interactionMode = { kind: 'idle' };
     this.hoveredPlotId = null;
     this.previewRange = null;
@@ -310,12 +312,13 @@ export class BattleScene extends Phaser.Scene {
     return false;
   }
 
-  public switchStage(mapId: MapId, difficulty: DifficultyId): void {
-    saveSelection(mapId, difficulty);
+  public switchStage(mapId: MapId, difficulty: DifficultyId, heroId?: HeroId): void {
+    const nextHero = heroId ?? this.state.hero.heroId;
+    saveSelection(mapId, difficulty, nextHero);
     if (this.scene.isActive('hud')) {
       this.scene.stop('hud');
     }
-    this.scene.restart({ mapId, difficulty });
+    this.scene.restart({ mapId, difficulty, heroId: nextHero });
   }
 
   public beginBarracksRally(towerId: number): void {
@@ -373,10 +376,11 @@ export class BattleScene extends Phaser.Scene {
 
   public restartGame(): void {
     const { mapId, difficulty } = this.state;
+    const heroId = this.state.hero.heroId;
     if (this.scene.isActive('hud')) {
       this.scene.stop('hud');
     }
-    this.scene.restart({ mapId, difficulty });
+    this.scene.restart({ mapId, difficulty, heroId });
   }
 
   update(time: number, delta: number): void {
@@ -498,7 +502,7 @@ export class BattleScene extends Phaser.Scene {
         this.effects.spawnEnemyDeath(ev.x, ev.y, ev.enemyType, ev.facing);
         this.effects.spawnSparks(ev.x, ev.y, isBoss ? bossSparkCol : 0xffd56b, isBoss ? 26 : 5);
         soundEngine.playCoinChime();
-        if (isBoss) this.effects.addTrauma(0.65);
+        if (isBoss) this.effects.addTrauma(0.42);
         break;
       }
       case 'explosion':
@@ -510,7 +514,7 @@ export class BattleScene extends Phaser.Scene {
         this.effects.spawnSparks(ev.x, ev.y, ev.heavy ? 0xffa64d : 0xe8eff5, ev.heavy ? 12 : 5);
         if (ev.isHero) soundEngine.playHeroSwordStrike();
         else soundEngine.playSwordClash(Boolean(ev.heavy));
-        if (ev.heavy) this.effects.addTrauma(0.32);
+        if (ev.heavy) this.effects.addTrauma(0.14);
         break;
       case 'tower_sold':
         this.effects.spawnGoldPopup(ev.x, ev.y, ev.refund);
@@ -520,12 +524,20 @@ export class BattleScene extends Phaser.Scene {
       case 'enemy_leaked':
         this.castleDamageFlash = 0.48;
         this.effects.spawnFloatingText(ev.x - 24, ev.y - 20, `-${ev.livesLost} ❤`, '#ff5c5c', 18, 34);
-        this.effects.addTrauma(0.45);
+        this.effects.addTrauma(0.3);
         soundEngine.playLeakAlarm();
         break;
       case 'hero_cleave':
         this.effects.spawnHeroCleave(ev.x, ev.y, ev.radius);
         soundEngine.playHeroCleave();
+        break;
+      case 'hero_arrow_rain':
+        this.effects.spawnArrowRain(ev.x, ev.y, ev.radius);
+        soundEngine.playArrowTwang();
+        break;
+      case 'hero_arcane_nova':
+        this.effects.spawnArcaneNova(ev.x, ev.y, ev.radius);
+        soundEngine.playChainLightning(4);
         break;
       case 'hero_savage_slash':
         this.effects.spawnSavageSlash(ev.x, ev.y, ev.hitIndex);
@@ -547,12 +559,12 @@ export class BattleScene extends Phaser.Scene {
         if (ev.level === 3) this.events.emit('ui-changed');
         break;
       case 'hero_died':
-        this.effects.spawnFloatingText(ev.x, ev.y - 22, 'Sir Gerald Fallen!', '#ff857a', 16, 28);
+        this.effects.spawnFloatingText(ev.x, ev.y - 22, `${this.state.hero.name} Fallen!`, '#ff857a', 16, 28);
         this.effects.spawnSparks(ev.x, ev.y, 0xffe066, 14);
         break;
       case 'hero_respawned':
         this.effects.spawnBuildDust(ev.x, ev.y, 0xffe478);
-        this.effects.spawnFloatingText(ev.x, ev.y - 28, 'Sir Gerald Returns!', '#ffe478', 16, 28);
+        this.effects.spawnFloatingText(ev.x, ev.y - 28, `${this.state.hero.name} Returns!`, '#ffe478', 16, 28);
         soundEngine.playReinforcements();
         break;
       case 'wave_started':
@@ -589,6 +601,8 @@ export class BattleScene extends Phaser.Scene {
           bestScore: rec.bestScore,
           bestWave: rec.bestWave,
           isNewBestScore: result.isNewBestScore,
+          heroId: this.state.hero.heroId,
+          damageStats: { ...this.state.damageStats },
         });
         break;
       }

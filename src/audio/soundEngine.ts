@@ -37,10 +37,10 @@ export class SoundEngine {
   private uiBus: GainNode | null = null;
   private whiteNoiseBuffer: AudioBuffer | null = null;
   private brownNoiseBuffer: AudioBuffer | null = null;
-  private swordClashBuffers: AudioBuffer[] = [];
-  private swordSliceBuffers: AudioBuffer[] = [];
-  private swordHeavyBuffer: AudioBuffer | null = null;
   private gritCurve: Float32Array<ArrayBuffer> | null = null;
+  private realSwordClashBuffers: AudioBuffer[] = [];
+  private realSwordSlashBuffers: AudioBuffer[] = [];
+  private swordSamplesRequested = false;
   private muted: boolean;
   private lastPlayed = new Map<SfxKey, number>();
 
@@ -135,9 +135,7 @@ export class SoundEngine {
         curve[i] = Math.tanh(x * 2.8);
       }
       this.gritCurve = curve;
-
-      // Pre-synthesize physically modeled 16-mode steel sword-fight buffers (clang, parry, scrape, heavy cleave)
-      this.buildSwordFightBuffers(this.ctx);
+      this.loadRealSwordSamples(this.ctx);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -499,192 +497,152 @@ export class SoundEngine {
     src.stop(now + 0.52);
   }
 
-  /**
-   * Builds physically modeled tempered-steel sword-fight AudioBuffers:
-   * - 16 inharmonic steel bar eigenmodes with realistic metallic beating & frequency-dependent decay
-   * - Sharp steel-on-steel impact transient + metallic edge-scrape friction ("SHING-CLANG!")
-   */
-  private buildSwordFightBuffers(ctx: AudioContext): void {
-    const sr = ctx.sampleRate;
-    const baseModes = [
-      { ratio: 1.0, amp: 0.28, decay: 5.5 },
-      { ratio: 1.014, amp: 0.22, decay: 6.0 }, // closely spaced beating mode!
-      { ratio: 1.48, amp: 0.26, decay: 7.2 },
-      { ratio: 1.515, amp: 0.19, decay: 7.8 },
-      { ratio: 2.13, amp: 0.24, decay: 9.5 },
-      { ratio: 2.21, amp: 0.18, decay: 10.4 },
-      { ratio: 2.87, amp: 0.21, decay: 12.2 },
-      { ratio: 3.19, amp: 0.17, decay: 14.0 },
-      { ratio: 3.74, amp: 0.15, decay: 16.5 },
-      { ratio: 4.31, amp: 0.13, decay: 19.0 },
-      { ratio: 5.12, amp: 0.11, decay: 23.0 },
-      { ratio: 5.96, amp: 0.09, decay: 27.0 },
-      { ratio: 6.84, amp: 0.075, decay: 32.0 },
-      { ratio: 7.91, amp: 0.06, decay: 38.0 },
-      { ratio: 9.15, amp: 0.045, decay: 45.0 },
-      { ratio: 10.6, amp: 0.032, decay: 54.0 },
-    ];
+  private loadRealSwordSamples(ctx: AudioContext): void {
+    if (this.swordSamplesRequested || typeof fetch === 'undefined') return;
+    this.swordSamplesRequested = true;
 
-    const buildClashVariant = (fundamental: number, duration: number, hasSlide: boolean, grit: number): AudioBuffer => {
-      const len = Math.floor(sr * duration);
-      const buf = ctx.createBuffer(1, len, sr);
-      const ch = buf.getChannelData(0);
-      let prevNoise = 0;
-      let bpY1 = 0;
-      let bpY2 = 0;
-
-      for (let i = 0; i < len; i++) {
-        const t = i / sr;
-        let s = 0;
-
-        // 1. Multi-modal ringing steel blade resonance
-        const ringEnv = 1 - Math.exp(-t * 900);
-        for (let m = 0; m < baseModes.length; m++) {
-          const mode = baseModes[m];
-          const freq = fundamental * mode.ratio;
-          if (freq > sr * 0.44) continue;
-          // Slight downward pitch tension right after collision
-          const pitchBend = 1 + 0.018 * Math.exp(-t * 55);
-          s += Math.sin(2 * Math.PI * freq * pitchBend * t + m * 1.17) * mode.amp * Math.exp(-t * mode.decay);
-        }
-        s *= ringEnv;
-
-        // 2. Sharp steel-on-steel spark & edge-scrape friction burst
-        const white = Math.random() * 2 - 1;
-        const hp = white - prevNoise * 0.72;
-        prevNoise = white;
-        // Simple resonant scrape filter around ~3.4kHz
-        const scrapeFreq = hasSlide ? 2600 + 2200 * Math.exp(-t * 14) : 3400;
-        const w = (2 * Math.PI * scrapeFreq) / sr;
-        const r = 0.88;
-        const bp = (1 - r) * hp + 2 * r * Math.cos(w) * bpY1 - r * r * bpY2;
-        bpY2 = bpY1;
-        bpY1 = bp;
-
-        const impactEnv = Math.exp(-t * 68);
-        const slideEnv = hasSlide ? Math.sin(Math.min(1, t / 0.055) * Math.PI) * Math.exp(-t * 16) : 0;
-        s += bp * (impactEnv * 1.15 + slideEnv * 0.85);
-
-        // 3. Hilt/wrist impact thump
-        s += Math.sin(2 * Math.PI * (155 * Math.exp(-t * 18) + 48) * t) * 0.28 * Math.exp(-t * 36);
-
-        // Soft metallic saturation
-        ch[i] = Math.tanh(s * grit) * 0.88;
+    const loadGroup = (paths: string[], target: AudioBuffer[]) => {
+      for (const path of paths) {
+        fetch(path)
+          .then((res) => (res.ok ? res.arrayBuffer() : null))
+          .then((buf) => (buf ? ctx.decodeAudioData(buf) : null))
+          .then((decoded) => {
+            if (decoded) target.push(decoded);
+          })
+          .catch(() => {
+            // Gracefully fall back to WebAudio synthesis if sample unavailable or unsupported
+          });
       }
-      return buf;
     };
 
-    // 4 distinct sword-clash / parry variants for organic non-repetitive sword fights!
-    this.swordClashBuffers = [
-      buildClashVariant(690, 0.42, true, 1.85),  // Classic ringing longsword parry + slide
-      buildClashVariant(845, 0.36, false, 1.95), // Crisp high-steel blade clash
-      buildClashVariant(610, 0.46, true, 2.05),  // Heavy broadsword lock & scrape
-      buildClashVariant(960, 0.32, true, 1.75),  // Fast sharp dagger/blade deflection
-    ];
-
-    // 2 rapid sword-slice/edge-cut buffers ("SHING!")
-    const buildSlice = (centerF: number, dur: number): AudioBuffer => {
-      const len = Math.floor(sr * dur);
-      const buf = ctx.createBuffer(1, len, sr);
-      const ch = buf.getChannelData(0);
-      let y1 = 0;
-      let y2 = 0;
-      for (let i = 0; i < len; i++) {
-        const t = i / sr;
-        const p = t / dur;
-        // Aerodynamic blade sweep + subtle high metallic edge whistle
-        const f = centerF * (0.45 + 1.55 * Math.sin(p * Math.PI));
-        const w = (2 * Math.PI * f) / sr;
-        const r = 0.82;
-        const white = Math.random() * 2 - 1;
-        const bp = (1 - r) * white + 2 * r * Math.cos(w) * y1 - r * r * y2;
-        y2 = y1;
-        y1 = bp;
-        const env = Math.sin(p * Math.PI) * Math.exp(-t * 6.5);
-        const steelSing =
-          (Math.sin(2 * Math.PI * (centerF * 1.45) * t) * 0.14 +
-            Math.sin(2 * Math.PI * (centerF * 2.18) * t) * 0.09) *
-          env;
-        ch[i] = Math.tanh((bp * 1.8 * env + steelSing) * 1.5) * 0.8;
-      }
-      return buf;
-    };
-    this.swordSliceBuffers = [buildSlice(1350, 0.14), buildSlice(1680, 0.12)];
-
-    // Heavy armor-cleaving greatsword / shield crash buffer
-    this.swordHeavyBuffer = buildClashVariant(470, 0.56, true, 2.35);
+    loadGroup(
+      [
+        'assets/sfx/sword-clash-1.ogg',
+        'assets/sfx/sword-clash-2.ogg',
+        'assets/sfx/sword-clash-3.ogg',
+        'assets/sfx/sword-clash-4.ogg',
+        'assets/sfx/sword-clash-5.ogg',
+      ],
+      this.realSwordClashBuffers,
+    );
+    loadGroup(
+      [
+        'assets/sfx/sword-slash-1.ogg',
+        'assets/sfx/sword-slash-2.ogg',
+        'assets/sfx/sword-slash-3.ogg',
+        'assets/sfx/sword-slash-4.ogg',
+        'assets/sfx/sword-slash-5.ogg',
+      ],
+      this.realSwordSlashBuffers,
+    );
   }
 
-  private playSwordBuffer(
+  private playDecodedSample(
     ctx: AudioContext,
     dest: AudioNode,
-    buf: AudioBuffer,
-    t: number,
-    rate: number,
+    pool: AudioBuffer[],
+    when: number,
     volume: number,
-  ): void {
+    rate: number,
+  ): boolean {
+    if (pool.length === 0) return false;
+    const buf = pool[Math.floor(Math.random() * pool.length)];
     const src = ctx.createBufferSource();
     src.buffer = buf;
-    src.playbackRate.setValueAtTime(rate, t);
+    src.playbackRate.setValueAtTime(rate, when);
     const g = ctx.createGain();
-    g.gain.setValueAtTime(volume, t);
+    g.gain.setValueAtTime(volume, when);
     src.connect(g);
     g.connect(dest);
-    src.start(t);
+    src.start(when);
+    return true;
   }
 
   public playSwordClash(heavy = false): void {
-    if (!this.canTrigger('clash', heavy ? 85 : 62)) return;
+    if (!this.canTrigger('clash', heavy ? 85 : 68)) return;
     const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus) return;
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
     const now = ctx.currentTime;
     const p = this.pitchJitter(0.11);
 
     if (heavy) {
-      if (this.swordHeavyBuffer) {
-        this.playSwordBuffer(ctx, this.sfxBus, this.swordHeavyBuffer, now, 0.82 * p, 0.52);
+      if (this.playDecodedSample(ctx, this.sfxBus, this.realSwordClashBuffers, now, 0.52, 0.8 * p)) {
+        this.playWarDrum(ctx, this.sfxBus, now, 68 * p, 0.34);
+        return;
       }
-      this.playWarDrum(ctx, this.sfxBus, now, 68 * p, 0.36);
+      // Fallback: crushing heavy boss weapon / shield slam
+      const osc = ctx.createOscillator();
+      const shaper = this.makeSaturator(ctx);
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(118 * p, now);
+      osc.frequency.exponentialRampToValueAtTime(30, now + 0.26);
+      gain.gain.setValueAtTime(0.38, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc.connect(shaper);
+      shaper.connect(gain);
+      gain.connect(this.sfxBus);
+      osc.start(now);
+      osc.stop(now + 0.3);
+
+      this.playSteelClashLayer(ctx, this.sfxBus, now, 620 * p, 0.28, 0.22);
       return;
     }
 
-    if (this.swordClashBuffers.length > 0) {
-      const idx = Math.floor(Math.random() * this.swordClashBuffers.length);
-      this.playSwordBuffer(ctx, this.sfxBus, this.swordClashBuffers[idx], now, p, 0.44);
-      // Occasional quick double-parry steel clink for lifelike melee skirmishes!
-      if (Math.random() < 0.45) {
-        const idx2 = (idx + 1) % this.swordClashBuffers.length;
-        this.playSwordBuffer(ctx, this.sfxBus, this.swordClashBuffers[idx2], now + 0.055, p * 1.12, 0.24);
-      }
+    if (this.playDecodedSample(ctx, this.sfxBus, this.realSwordClashBuffers, now, 0.38, p)) {
       return;
     }
 
+    // Fallback steel-on-steel sword parry & clash
     this.playSteelClashLayer(ctx, this.sfxBus, now, 1080 * p, 0.34, 0.17);
+    this.playSteelClashLayer(ctx, this.sfxBus, now + 0.032, 1340 * p, 0.18, 0.12);
   }
 
   public playHeroSwordStrike(): void {
-    if (!this.canTrigger('hero_sword', 60)) return;
+    if (!this.canTrigger('hero_sword', 65)) return;
     const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus) return;
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
     const now = ctx.currentTime;
-    const p = this.pitchJitter(0.09);
+    const p = this.pitchJitter(0.1);
 
-    // 1. Crisp greatsword air-slice leading into steel impact
-    if (this.swordSliceBuffers.length > 0) {
-      const slice = this.swordSliceBuffers[Math.floor(Math.random() * this.swordSliceBuffers.length)];
-      this.playSwordBuffer(ctx, this.sfxBus, slice, now, 0.94 * p, 0.36);
+    if (this.realSwordSlashBuffers.length > 0 && this.realSwordClashBuffers.length > 0) {
+      this.playDecodedSample(ctx, this.sfxBus, this.realSwordSlashBuffers, now, 0.42, 0.96 * p);
+      this.playDecodedSample(ctx, this.sfxBus, this.realSwordClashBuffers, now + 0.03, 0.48, 0.94 * p);
+      return;
     }
 
-    // 2. Hard ringing steel-on-steel greatsword clash right on impact!
-    if (this.swordClashBuffers.length > 0) {
-      const mainIdx = Math.floor(Math.random() * this.swordClashBuffers.length);
-      const replyIdx = (mainIdx + 2) % this.swordClashBuffers.length;
-      this.playSwordBuffer(ctx, this.sfxBus, this.swordClashBuffers[mainIdx], now + 0.028, 0.95 * p, 0.56);
-      this.playSwordBuffer(ctx, this.sfxBus, this.swordClashBuffers[replyIdx], now + 0.082, 1.08 * p, 0.28);
-    }
+    // Fallback: blade-slice + steel clash + thud
+    const whoosh = ctx.createBufferSource();
+    whoosh.buffer = this.whiteNoiseBuffer;
+    const wFilter = ctx.createBiquadFilter();
+    wFilter.type = 'bandpass';
+    wFilter.frequency.setValueAtTime(620 * p, now);
+    wFilter.frequency.exponentialRampToValueAtTime(2200 * p, now + 0.045);
+    wFilter.frequency.exponentialRampToValueAtTime(520 * p, now + 0.11);
+    wFilter.Q.value = 2.0;
+    const wg = ctx.createGain();
+    wg.gain.setValueAtTime(0.24, now);
+    wg.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    whoosh.connect(wFilter);
+    wFilter.connect(wg);
+    wg.connect(this.sfxBus);
+    whoosh.start(now);
+    whoosh.stop(now + 0.13);
 
-    // 3. Visceral armored melee thud
-    this.playWarDrum(ctx, this.sfxBus, now + 0.03, 98 * p, 0.22);
+    this.playSteelClashLayer(ctx, this.sfxBus, now + 0.025, 980 * p, 0.42, 0.24);
+    this.playSteelClashLayer(ctx, this.sfxBus, now + 0.055, 1420 * p, 0.22, 0.16);
+
+    const thud = ctx.createOscillator();
+    const tg = ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(175 * p, now + 0.025);
+    thud.frequency.exponentialRampToValueAtTime(54, now + 0.12);
+    tg.gain.setValueAtTime(0.24, now + 0.025);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    thud.connect(tg);
+    tg.connect(this.sfxBus);
+    thud.start(now + 0.025);
+    thud.stop(now + 0.14);
   }
 
   public playExplosion(isMeteor = false): void {
@@ -984,35 +942,71 @@ export class SoundEngine {
   }
 
   public playSavageBlowSlash(hitIndex = 0): void {
-    // Fierce dual-blade sword-fight flurry: rapid metallic steel clashes & slashes!
+    // Fierce dual-blade sword-fight flurry: rapid real recorded steel slashes & clashes!
     if (!this.canTrigger('savage', 28)) return;
     const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus) return;
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
     const now = ctx.currentTime;
-    const stepPitch = 0.96 + hitIndex * 0.075 + (Math.random() - 0.5) * 0.04;
+    const stepPitch = 0.94 + hitIndex * 0.075 + (Math.random() - 0.5) * 0.04;
 
-    if (this.swordSliceBuffers.length > 0) {
-      this.playSwordBuffer(ctx, this.sfxBus, this.swordSliceBuffers[hitIndex % this.swordSliceBuffers.length], now, stepPitch, 0.32);
+    if (this.playDecodedSample(ctx, this.sfxBus, this.realSwordSlashBuffers, now, 0.42, stepPitch * 1.12)) {
+      this.playDecodedSample(ctx, this.sfxBus, this.realSwordClashBuffers, now + 0.015, 0.28, stepPitch * 1.15);
+      return;
     }
-    if (this.swordClashBuffers.length > 0) {
-      this.playSwordBuffer(ctx, this.sfxBus, this.swordClashBuffers[hitIndex % this.swordClashBuffers.length], now + 0.012, stepPitch * 1.12, 0.44);
-    }
+
+    // Fallback: razor steel slash whoosh
+    const src = ctx.createBufferSource();
+    src.buffer = this.whiteNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2900 * stepPitch, now);
+    bp.frequency.exponentialRampToValueAtTime(1150 * stepPitch, now + 0.065);
+    bp.Q.value = 3.5;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.28, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    src.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + 0.08);
+
+    this.playSteelClashLayer(ctx, this.sfxBus, now + 0.01, 1040 * stepPitch, 0.34, 0.14);
   }
 
   public playPolearmSweep(): void {
     if (!this.canTrigger('polearm', 85)) return;
     const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus) return;
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
     const now = ctx.currentTime;
     const p = this.pitchJitter(0.07);
 
-    if (this.swordSliceBuffers.length > 0) {
-      this.playSwordBuffer(ctx, this.sfxBus, this.swordSliceBuffers[0], now, 0.72 * p, 0.45);
+    if (this.playDecodedSample(ctx, this.sfxBus, this.realSwordSlashBuffers, now, 0.5, 0.78 * p)) {
+      this.playDecodedSample(ctx, this.sfxBus, this.realSwordClashBuffers, now + 0.04, 0.46, 0.82 * p);
+      this.playWarDrum(ctx, this.sfxBus, now + 0.04, 86 * p, 0.26);
+      return;
     }
-    if (this.swordHeavyBuffer) {
-      this.playSwordBuffer(ctx, this.sfxBus, this.swordHeavyBuffer, now + 0.04, 0.92 * p, 0.52);
-    }
-    this.playWarDrum(ctx, this.sfxBus, now + 0.045, 84 * p, 0.28);
+
+    // Fallback: heavy iron halberd air cleave + steel armor crunch
+    const src = ctx.createBufferSource();
+    src.buffer = this.whiteNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(420 * p, now);
+    bp.frequency.exponentialRampToValueAtTime(1550 * p, now + 0.11);
+    bp.frequency.exponentialRampToValueAtTime(340 * p, now + 0.2);
+    bp.Q.value = 1.6;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.36, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + 0.24);
+
+    this.playWarDrum(ctx, this.sfxBus, now + 0.04, 88 * p, 0.28);
+    this.playSteelClashLayer(ctx, this.sfxBus, now + 0.045, 760 * p, 0.36, 0.22);
   }
 
   public playWindblast(): void {
@@ -1086,20 +1080,36 @@ export class SoundEngine {
   public playHeroCleave(): void {
     if (!this.canTrigger('hero_cleave', 150)) return;
     const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus) return;
+    if (!ctx || !this.sfxBus || !this.whiteNoiseBuffer) return;
     const now = ctx.currentTime;
 
-    // Ferocious greatsword war-cleave: sweeping heavy steel slice + double heavy sword crash!
-    if (this.swordSliceBuffers.length > 0) {
-      this.playSwordBuffer(ctx, this.sfxBus, this.swordSliceBuffers[0], now, 0.78, 0.5);
+    if (this.playDecodedSample(ctx, this.sfxBus, this.realSwordSlashBuffers, now, 0.56, 0.82)) {
+      this.playDecodedSample(ctx, this.sfxBus, this.realSwordClashBuffers, now + 0.04, 0.58, 0.86);
+      this.playWarDrum(ctx, this.sfxBus, now + 0.045, 74, 0.36);
+      return;
     }
-    if (this.swordHeavyBuffer) {
-      this.playSwordBuffer(ctx, this.sfxBus, this.swordHeavyBuffer, now + 0.035, 0.96, 0.62);
-    }
-    if (this.swordClashBuffers.length > 0) {
-      this.playSwordBuffer(ctx, this.sfxBus, this.swordClashBuffers[0], now + 0.095, 1.08, 0.36);
-    }
-    this.playWarDrum(ctx, this.sfxBus, now + 0.045, 72, 0.38);
+
+    // Fallback: ferocious greatsword war-cleave
+    const whoosh = ctx.createBufferSource();
+    whoosh.buffer = this.whiteNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(360, now);
+    bp.frequency.exponentialRampToValueAtTime(1850, now + 0.09);
+    bp.frequency.exponentialRampToValueAtTime(280, now + 0.28);
+    bp.Q.value = 1.4;
+    const wg = ctx.createGain();
+    wg.gain.setValueAtTime(0.4, now);
+    wg.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    whoosh.connect(bp);
+    bp.connect(wg);
+    wg.connect(this.sfxBus);
+    whoosh.start(now);
+    whoosh.stop(now + 0.32);
+
+    this.playWarDrum(ctx, this.sfxBus, now + 0.05, 74, 0.38);
+    this.playSteelClashLayer(ctx, this.sfxBus, now + 0.04, 820, 0.48, 0.34);
+    this.playSteelClashLayer(ctx, this.sfxBus, now + 0.095, 1180, 0.34, 0.26);
   }
 
   public playHeroLevelUp(): void {

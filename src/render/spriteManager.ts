@@ -70,6 +70,8 @@ export const SPRITE_KEYS = [
   'ally-hero-cleave',
   'ally-hero-dual',
   'ally-hero-polearm',
+  'ally-lyra',
+  'ally-aldric',
   'landmark-cave',
   'landmark-castle',
   'prop-tree-pine',
@@ -672,46 +674,50 @@ export class SpriteManager {
 
     const moving = Math.hypot(h.rallyX - h.x, h.rallyY - h.y) > 4;
 
-    // Choose hand-painted Hero pose (with dedicated Dual Swords & Polearm art after Lv.3!)
+    // Choose hand-painted Hero pose based on selected Hero Roster character!
     let poseKey =
-      h.weaponSpec === 'dual_swords'
-        ? 'ally-hero-dual'
-        : h.weaponSpec === 'polearm'
-          ? 'ally-hero-polearm'
-          : 'ally-hero';
-    let scale = h.weaponSpec ? 0.56 : 0.52;
+      h.heroId === 'lyra'
+        ? 'ally-lyra'
+        : h.heroId === 'aldric'
+          ? 'ally-aldric'
+          : h.weaponSpec === 'dual_swords'
+            ? 'ally-hero-dual'
+            : h.weaponSpec === 'polearm'
+              ? 'ally-hero-polearm'
+              : 'ally-hero';
+    let scale = h.heroId !== 'gerald' ? 0.56 : h.weaponSpec ? 0.56 : 0.52;
     let offsetX = 0;
     let offsetY = 0;
     let extraRot = 0;
 
     if (h.cleaveAnim > 0) {
-      if (!h.weaponSpec) poseKey = 'ally-hero-cleave';
-      scale = 0.6;
-      const leap = Math.sin((h.cleaveAnim / 0.35) * Math.PI) * 12;
+      if (h.heroId === 'gerald' && !h.weaponSpec) poseKey = 'ally-hero-cleave';
+      scale = 0.61;
+      const leap = Math.sin((h.cleaveAnim / 0.35) * Math.PI) * (h.heroId === 'gerald' ? 12 : 7);
       offsetY = -leap;
-      offsetX = h.facing * 6;
+      offsetX = h.heroId === 'gerald' ? h.facing * 6 : 0;
     } else if (h.sweepAnim > 0 && h.weaponSpec === 'polearm') {
       scale = 0.6;
       const swing = Math.sin((h.sweepAnim / 0.28) * Math.PI);
       offsetX = h.facing * swing * 11;
       extraRot = h.facing * swing * 0.18;
     } else if (h.attackAnim > 0) {
-      if (!h.weaponSpec) poseKey = 'ally-hero-slash';
-      scale = h.weaponSpec ? 0.59 : 0.58;
-      const lunge = Math.sin((h.attackAnim / 0.2) * Math.PI) * 9;
+      if (h.heroId === 'gerald' && !h.weaponSpec) poseKey = 'ally-hero-slash';
+      scale = h.heroId !== 'gerald' ? 0.59 : h.weaponSpec ? 0.59 : 0.58;
+      const lunge = Math.sin((h.attackAnim / 0.2) * Math.PI) * (h.heroId === 'gerald' ? 9 : 4);
       offsetX = h.facing * lunge;
       if (h.weaponSpec === 'dual_swords') {
         extraRot = h.facing * Math.sin(timeSec * 52) * 0.14;
       }
     } else if (moving) {
-      if (!h.weaponSpec) {
+      if (h.heroId === 'gerald' && !h.weaponSpec) {
         const stepFrame = Math.floor(h.walkPhase / 1.8) % 2;
         poseKey = stepFrame === 0 ? 'ally-hero' : 'ally-hero-walk';
         scale = stepFrame === 0 ? 0.52 : 0.54;
       }
       offsetY = -Math.abs(Math.sin(h.walkPhase)) * 3.5;
     } else {
-      scale = (h.weaponSpec ? 0.56 : 0.52) + Math.sin(timeSec * 3.2) * 0.008;
+      scale = (h.heroId !== 'gerald' || h.weaponSpec ? 0.56 : 0.52) + Math.sin(timeSec * 3.2) * 0.008;
     }
 
     if (this.heroSprite.texture.key !== poseKey) {
@@ -732,28 +738,39 @@ export class SpriteManager {
 
     const gg = this.groundFxGraphics;
     const auraPulse = 0.22 + 0.08 * Math.sin(timeSec * 3.5);
-    gg.lineStyle(1.8, 0xffe066, selected ? 0.6 : auraPulse);
+    const auraColor = h.heroId === 'lyra' ? 0x34d399 : h.heroId === 'aldric' ? 0xa855f7 : 0xffe066;
+    gg.lineStyle(1.8, auraColor, selected ? 0.6 : auraPulse);
     gg.strokeCircle(h.x, h.y + 5, h.auraRadius);
 
     if (selected) {
       gg.lineStyle(3, 0xffe46b, 0.95);
       gg.strokeEllipse(h.x, h.y + 8, 42, 20);
+      if (h.attackRange > 0) {
+        gg.lineStyle(2, auraColor, 0.42);
+        gg.strokeCircle(h.x, h.y + 5, h.attackRange);
+      }
     }
 
     gg.fillStyle(0x1b2b18, 0.52);
     gg.fillEllipse(h.x, h.y + 9, 32, 13);
 
-    // Subtle colored ground aura under Sir Gerald matching chosen weapon specialization
+    // Subtle colored ground aura under the Hero matching chosen Lv.3 weapon specialization
     if (h.weaponSpec === 'dual_swords') {
       gg.lineStyle(2, 0xf43f5e, 0.55 + Math.sin(timeSec * 5) * 0.18);
       gg.strokeEllipse(h.x, h.y + 8, 38, 17);
     } else if (h.weaponSpec === 'polearm') {
       gg.lineStyle(2, 0x38bdf8, 0.55 + Math.sin(timeSec * 4) * 0.18);
       gg.strokeEllipse(h.x, h.y + 8, 40, 18);
+    } else if (h.weaponSpec === 'twin_bow' || h.weaponSpec === 'greatbow') {
+      gg.lineStyle(2, h.weaponSpec === 'twin_bow' ? 0x34d399 : 0xf59e0b, 0.55 + Math.sin(timeSec * 4.5) * 0.18);
+      gg.strokeEllipse(h.x, h.y + 8, 38, 17);
+    } else if (h.weaponSpec === 'storm_staff' || h.weaponSpec === 'frostfire') {
+      gg.lineStyle(2, h.weaponSpec === 'storm_staff' ? 0x60a5fa : 0xec4899, 0.55 + Math.sin(timeSec * 4.5) * 0.18);
+      gg.strokeEllipse(h.x, h.y + 8, 40, 18);
     }
 
-    // Extra radiant golden ring burst during Radiant Cleave
-    if (h.cleaveAnim > 0) {
+    // Extra radiant ring burst during Hero active ability
+    if (h.cleaveAnim > 0 && h.heroId === 'gerald') {
       const prog = 1 - h.cleaveAnim / 0.35;
       const arcR = h.cleaveRadius * (0.45 + prog * 0.55);
       this.unitHudGraphics.lineStyle(6 * (1 - prog), 0xffe570, (1 - prog) * 0.95);

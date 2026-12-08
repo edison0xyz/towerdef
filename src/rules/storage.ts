@@ -1,8 +1,9 @@
-import type { DifficultyId, MapId, MapRecord, PersistedProgress } from './types.ts';
+import type { DifficultyId, HeroId, MapId, MapRecord, PersistedProgress } from './types.ts';
 
 const STORAGE_KEY = 'castle_rush_td_progress_v1';
 
 const ALL_MAP_IDS: MapId[] = ['highlands', 'frostpeak', 'caldera', 'shadowmire', 'citadel'];
+const ALL_HERO_IDS: HeroId[] = ['gerald', 'lyra', 'aldric'];
 
 function emptyMapRecords(): Record<MapId, MapRecord> {
   return {
@@ -22,6 +23,7 @@ const DEFAULT_PROGRESS: PersistedProgress = {
   muted: false,
   lastMapId: 'highlands',
   lastDifficulty: 'normal',
+  lastHeroId: 'gerald',
   mapRecords: emptyMapRecords(),
 };
 
@@ -61,6 +63,9 @@ export function loadProgress(): PersistedProgress {
       : 'highlands';
     const lastDifficulty: DifficultyId =
       parsed.lastDifficulty === 'veteran' || parsed.lastDifficulty === 'heroic' ? parsed.lastDifficulty : 'normal';
+    const lastHeroId: HeroId = ALL_HERO_IDS.includes(parsed.lastHeroId as HeroId)
+      ? (parsed.lastHeroId as HeroId)
+      : 'gerald';
 
     return {
       bestScore: typeof parsed.bestScore === 'number' && Number.isFinite(parsed.bestScore) ? parsed.bestScore : 0,
@@ -70,6 +75,7 @@ export function loadProgress(): PersistedProgress {
       muted: Boolean(parsed.muted),
       lastMapId,
       lastDifficulty,
+      lastHeroId,
       mapRecords: records,
     };
   } catch {
@@ -86,9 +92,14 @@ export function saveProgress(next: PersistedProgress): void {
   }
 }
 
-export function saveSelection(mapId: MapId, difficulty: DifficultyId): void {
+export function saveSelection(mapId: MapId, difficulty: DifficultyId, heroId?: HeroId): void {
   const current = loadProgress();
-  saveProgress({ ...current, lastMapId: mapId, lastDifficulty: difficulty });
+  saveProgress({
+    ...current,
+    lastMapId: mapId,
+    lastDifficulty: difficulty,
+    lastHeroId: heroId ?? current.lastHeroId,
+  });
 }
 
 export function recordRunResult(

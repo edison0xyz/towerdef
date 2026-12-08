@@ -4,10 +4,34 @@ export interface Vec2 {
 }
 
 export type TowerType = 'archer' | 'barracks' | 'ice' | 'mage' | 'artillery' | 'hydra';
+export type DamageSourceKey = TowerType | 'hero' | 'spells';
 export type ArcherSpecialization = 'multishot' | 'rapid';
 export type HydraSpecialization = 'fireblast' | 'tri_hydra';
 export type TowerSpecialization = ArcherSpecialization | HydraSpecialization;
-export type HeroWeaponSpec = 'dual_swords' | 'polearm';
+export type HeroId = 'gerald' | 'lyra' | 'aldric';
+export type HeroWeaponSpec = 'dual_swords' | 'polearm' | 'twin_bow' | 'greatbow' | 'storm_staff' | 'frostfire';
+
+export interface HeroRosterDefinition {
+  id: HeroId;
+  name: string;
+  title: string;
+  role: string;
+  description: string;
+  accentColor: number;
+  spriteKey: string;
+  moveSpeed: number;
+  attackRate: number;
+  attackRange: number;
+  damageType: DamageType;
+  abilityName: string;
+  abilityCooldown: number;
+  abilityRadius: number;
+  weaponOptions: [HeroWeaponSpec, HeroWeaponSpec];
+  hpMult: number;
+  dmgMult: number;
+  armorOffset: number;
+  critBonus: number;
+}
 export type EnemyType =
   | 'goblin'
   | 'spider'
@@ -212,6 +236,7 @@ export interface TowerEntity {
 
 export interface HeroEntity {
   id: number;
+  heroId: HeroId;
   name: string;
   x: number;
   y: number;
@@ -221,6 +246,9 @@ export interface HeroEntity {
   maxHp: number;
   damage: number;
   armor: number;
+  critChance: number;
+  attackRange: number;
+  damageType: DamageType;
   attackRate: number;
   attackCooldown: number;
   cleaveCooldown: number;
@@ -320,6 +348,8 @@ export interface ProjectileEntity {
   id: number;
   kind: 'arrow' | 'magic' | 'shell' | 'icicle' | 'javelin' | 'fireball';
   variant?: 'normal' | 'volley' | 'rapid' | 'lv4' | 'fireblast' | 'tri_hydra';
+  source?: DamageSourceKey;
+  armorPierce?: number;
   fromX: number;
   fromY: number;
   x: number;
@@ -345,6 +375,7 @@ export interface ProjectileEntity {
 
 export interface BurnZone {
   id: number;
+  source?: DamageSourceKey;
   x: number;
   y: number;
   radius: number;
@@ -446,6 +477,8 @@ export type GameEvent =
   | { type: 'soldier_died'; x: number; y: number }
   | { type: 'hero_moved'; x: number; y: number }
   | { type: 'hero_cleave'; x: number; y: number; radius: number }
+  | { type: 'hero_arrow_rain'; x: number; y: number; radius: number }
+  | { type: 'hero_arcane_nova'; x: number; y: number; radius: number }
   | { type: 'hero_savage_slash'; x: number; y: number; hitIndex: number }
   | { type: 'hero_polearm_sweep'; x: number; y: number; facing: number; radius: number }
   | { type: 'hero_weapon_chosen'; weapon: HeroWeaponSpec; x: number; y: number }
@@ -486,6 +519,7 @@ export interface GameState {
   pendingMeteors: PendingMeteor[];
   burnZones: BurnZone[];
   spells: Record<SpellType, SpellState>;
+  damageStats: Record<DamageSourceKey, number>;
   events: GameEvent[];
 }
 
@@ -503,5 +537,6 @@ export interface PersistedProgress {
   muted: boolean;
   lastMapId: MapId;
   lastDifficulty: DifficultyId;
+  lastHeroId: HeroId;
   mapRecords: Record<MapId, MapRecord>;
 }

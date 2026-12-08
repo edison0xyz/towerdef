@@ -555,7 +555,7 @@ export class EffectsManager {
     }
 
     this.spawnFloatingText(x, y - 54, title, isMax ? '#ffe46b' : '#fff3b0', isMax ? 18 : 16, 30);
-    if (isMax) this.addTrauma(0.22);
+    if (isMax) this.addTrauma(0.1);
   }
 
   spawnSavageSlash(x: number, y: number, hitIndex: number): void {
@@ -658,7 +658,6 @@ export class EffectsManager {
           y: topY + (target.y - topY) * t,
         });
       }
-      this.addTrauma(0.18);
     }
 
     this.lightningBolts.push({
@@ -769,7 +768,7 @@ export class EffectsManager {
       this.spawnSparks(pt.toX, pt.toY - 6, 0xd1fae5, 6);
     }
     this.spawnFloatingText(fromX, fromY - 38, 'WINDBLAST!', '#a7f3d0', 16, 32);
-    this.addTrauma(0.18);
+    this.addTrauma(0.08);
   }
 
   spawnMageTempest(fromX: number, fromY: number, strikes: Vec2[]): void {
@@ -805,7 +804,7 @@ export class EffectsManager {
       this.spawnSparks(pt.x, pt.y, 0xffffff, 5);
     }
     this.spawnFloatingText(fromX, fromY - 24, 'SKY TEMPEST!', '#bae6fd', 16, 30);
-    this.addTrauma(0.24);
+    this.addTrauma(0.14);
   }
 
   spawnInfernoNova(x: number, y: number, radius: number): void {
@@ -847,7 +846,7 @@ export class EffectsManager {
       });
     }
     this.spawnFloatingText(x, y - 48, 'INFERNO NOVA!', '#ffb703', 16, 30);
-    this.addTrauma(0.22);
+    this.addTrauma(0.12);
   }
 
   spawnArtilleryBarrage(fromX: number, fromY: number, targets: Vec2[]): void {
@@ -876,7 +875,7 @@ export class EffectsManager {
       });
     }
     this.spawnFloatingText(fromX, fromY - 26, 'MOLTEN BARRAGE!', '#ffae42', 16, 30);
-    this.addTrauma(0.2);
+    this.addTrauma(0.1);
   }
 
   spawnBarracksWarhorn(x: number, y: number, radius: number, healedPositions: Vec2[]): void {
@@ -1003,9 +1002,9 @@ export class EffectsManager {
       });
     }
 
-    if (isMeteor) this.addTrauma(0.85);
-    else if (isBigFire) this.addTrauma(0.45);
-    else if (!isFireblast) this.addTrauma(0.42);
+    if (isMeteor) this.addTrauma(0.55);
+    else if (isBigFire) this.addTrauma(0.14);
+    else if (!isFireblast) this.addTrauma(0.12);
   }
 
   spawnFrostNova(x: number, y: number, radius: number, level: number): void {
@@ -1277,7 +1276,89 @@ export class EffectsManager {
       lineWidth: 5,
     });
     this.spawnSparks(x, y - 4, 0xfff099, 14);
-    this.addTrauma(0.2);
+    this.addTrauma(0.1);
+  }
+
+  spawnArrowRain(x: number, y: number, radius: number): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 16,
+      maxRadius: radius,
+      life: 0.48,
+      maxLife: 0.48,
+      color: 0x34d399,
+      lineWidth: 4.5,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 10,
+      maxRadius: radius * 0.72,
+      life: 0.36,
+      maxLife: 0.36,
+      color: 0xa7f3d0,
+      lineWidth: 3,
+    });
+    // Shower of downward emerald arrow streaks across the target zone
+    for (let i = 0; i < 12; i++) {
+      const a = (Math.PI * 2 * i) / 12 + (Math.random() - 0.5) * 0.3;
+      const r = Math.random() * radius * 0.85;
+      const ax = x + Math.cos(a) * r;
+      const ay = y + Math.sin(a) * r * 0.65;
+      this.slashStreaks.push({
+        x: ax,
+        y: ay - 22,
+        angle: Math.PI * 0.48 + (Math.random() - 0.5) * 0.12,
+        length: 34,
+        color: i % 2 === 0 ? 0x34d399 : 0xfef08a,
+        life: 0.24,
+        maxLife: 0.24,
+      });
+      this.spawnSparks(ax, ay, 0x6ee7b7, 2);
+    }
+    this.spawnFloatingText(x, y - 40, 'RAIN OF ARROWS!', '#6ee7b7', 16, 30);
+    this.addTrauma(0.1);
+  }
+
+  spawnArcaneNova(x: number, y: number, radius: number): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 14,
+      maxRadius: radius,
+      life: 0.5,
+      maxLife: 0.5,
+      color: 0xa855f7,
+      lineWidth: 6.5,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 8,
+      maxRadius: radius * 0.75,
+      life: 0.38,
+      maxLife: 0.38,
+      color: 0x7dd3fc,
+      lineWidth: 4,
+    });
+    for (let i = 0; i < 20; i++) {
+      const a = (Math.PI * 2 * i) / 20;
+      const spd = 85 + Math.random() * 110;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd * 0.75 - 16,
+        life: 0.35 + Math.random() * 0.25,
+        maxLife: 0.6,
+        size: 3 + Math.random() * 2.8,
+        color: i % 2 === 0 ? 0xe879f9 : 0x7dd3fc,
+        gravity: 30,
+      });
+    }
+    this.spawnFloatingText(x, y - 42, 'ARCANE NOVA!', '#e879f9', 16, 30);
+    this.addTrauma(0.12);
   }
 
   spawnHeroLevelUp(x: number, y: number, level: number): void {
@@ -1330,11 +1411,11 @@ export class EffectsManager {
     const cam = this.scene.cameras.main;
     const base = getCameraBaseScroll();
     if (this.trauma > 0) {
-      this.trauma = Math.max(0, this.trauma - 1.55 * realDt);
+      this.trauma = Math.max(0, this.trauma - 2.6 * realDt);
       this.shakeTime += realDt * 34;
       const shake = this.trauma * this.trauma;
-      const ox = 11 * shake * Math.sin(this.shakeTime * 1.7);
-      const oy = 8 * shake * Math.sin(this.shakeTime * 2.3);
+      const ox = 5.5 * shake * Math.sin(this.shakeTime * 1.7);
+      const oy = 4.0 * shake * Math.sin(this.shakeTime * 2.3);
       cam.setScroll(base.x + ox, base.y + oy);
       if (this.trauma <= 0) {
         cam.setScroll(base.x, base.y);

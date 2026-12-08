@@ -7,8 +7,9 @@ import {
   GAME_HEIGHT,
   GAME_WIDTH,
   getMapWaves,
+  HERO_ORDER,
+  HERO_ROSTER,
   HERO_WEAPON_DEFS,
-  HERO_WEAPON_ORDER,
   HYDRA_SPEC_ORDER,
   TOWER_DEFS,
   TOWER_ORDER,
@@ -18,8 +19,10 @@ import { getMapDef, MAP_ORDER, MAPS } from '../rules/maps.ts';
 import { canChooseHeroWeapon, canSpecializeTower, getNextTowerStats, getSellRefund, getUpgradeCost } from '../rules/simulation.ts';
 import { loadProgress } from '../rules/storage.ts';
 import type {
+  DamageSourceKey,
   DifficultyId,
   GameState,
+  HeroId,
   HeroWeaponSpec,
   MapId,
   SpellType,
@@ -46,6 +49,7 @@ export class HudScene extends Phaser.Scene {
   private sellConfirmOverlay!: Phaser.GameObjects.Container;
   private selectedModalMap: MapId = 'highlands';
   private selectedModalDiff: DifficultyId = 'normal';
+  private selectedModalHero: HeroId = 'gerald';
   private startTipBanner!: Phaser.GameObjects.Text;
 
   // Boss health bar
@@ -425,8 +429,9 @@ export class HudScene extends Phaser.Scene {
     // Hero Portrait button (bottom-left dock, hotkey [H])
     const hx = 244;
     const hy = 654;
+    const initHero = this.battle.state.hero;
     this.add
-      .text(hx, hy + 38, 'Sir Gerald [H]', {
+      .text(hx, hy + 38, `${initHero.name} [H]`, {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
         fontSize: '12px',
@@ -479,7 +484,7 @@ export class HudScene extends Phaser.Scene {
       .setDepth(105);
 
     this.heroPortraitImg = this.add
-      .image(hx, hy - 3, 'ally-hero')
+      .image(hx, hy - 3, HERO_ROSTER[initHero.heroId].spriteKey)
       .setScale(0.36)
       .setDepth(102);
 
@@ -487,10 +492,11 @@ export class HudScene extends Phaser.Scene {
     heroZone.on('pointerover', () => {
       const h = this.battle.state.hero;
       const specLabel = h.weaponSpec ? ` • ${HERO_WEAPON_DEFS[h.weaponSpec].shortName}` : '';
+      const critPct = Math.round(h.critChance * 100);
       this.showRadialTooltip(
-        hx + 90,
+        hx + 100,
         hy - 62,
-        `Sir Gerald Lv.${h.level}${specLabel}  |  HP ${Math.ceil(h.hp).toLocaleString()}/${h.maxHp.toLocaleString()}  •  DMG ${h.damage.toLocaleString()}  •  XP ${Math.floor(h.xp)}/${h.xpToNext}`,
+        `${h.name} Lv.${h.level}${specLabel}  |  HP ${Math.ceil(h.hp).toLocaleString()}/${h.maxHp.toLocaleString()}  •  DMG ${h.damage.toLocaleString()}  •  Crit ${critPct}%  •  XP ${Math.floor(h.xp)}/${h.xpToNext}`,
       );
     });
     heroZone.on('pointerout', () => {
@@ -591,11 +597,15 @@ export class HudScene extends Phaser.Scene {
     this.spellGraphics.fillRoundedRect(hx - 32, hy - 32, 64, 64, 12);
 
     const portraitTex =
-      h.weaponSpec === 'dual_swords'
-        ? 'ally-hero-dual'
-        : h.weaponSpec === 'polearm'
-          ? 'ally-hero-polearm'
-          : 'ally-hero';
+      h.heroId === 'lyra'
+        ? 'ally-lyra'
+        : h.heroId === 'aldric'
+          ? 'ally-aldric'
+          : h.weaponSpec === 'dual_swords'
+            ? 'ally-hero-dual'
+            : h.weaponSpec === 'polearm'
+              ? 'ally-hero-polearm'
+              : 'ally-hero';
     if (this.heroPortraitImg.texture.key !== portraitTex) {
       this.heroPortraitImg.setTexture(portraitTex);
     }
@@ -608,17 +618,25 @@ export class HudScene extends Phaser.Scene {
     this.spellGraphics.fillStyle(0x4be377, 1);
     this.spellGraphics.fillRect(hx - 24, hy + 18, 48 * hpRatio, 6);
 
-    // XP sliver beneath HP bar (Sir Gerald continues leveling up indefinitely!)
+    // XP sliver beneath HP bar (Hero continues leveling up indefinitely!)
     const xpRatio = h.xpToNext > 0 ? Math.min(1, h.xp / h.xpToNext) : 1;
     this.spellGraphics.fillStyle(0xffd24c, 0.9);
     this.spellGraphics.fillRect(hx - 24, hy + 25, 48 * xpRatio, 2.5);
 
     this.heroLevelText.setText(`Lv${h.level}`);
     if (h.weaponSpec) {
-      const isDual = h.weaponSpec === 'dual_swords';
+      const badgeMap: Record<HeroWeaponSpec, { txt: string; bg: string }> = {
+        dual_swords: { txt: 'DUAL', bg: '#be123c' },
+        polearm: { txt: 'POLE', bg: '#0284c7' },
+        twin_bow: { txt: 'TWIN', bg: '#059669' },
+        greatbow: { txt: 'PIERC', bg: '#b45309' },
+        storm_staff: { txt: 'STORM', bg: '#2563eb' },
+        frostfire: { txt: 'FROST', bg: '#be185d' },
+      };
+      const b = badgeMap[h.weaponSpec];
       this.heroWeaponBadge
-        .setText(isDual ? 'DUAL' : 'POLE')
-        .setBackgroundColor(isDual ? '#be123c' : '#0284c7')
+        .setText(b.txt)
+        .setBackgroundColor(b.bg)
         .setVisible(true);
     } else {
       this.heroWeaponBadge.setVisible(false);
@@ -646,7 +664,7 @@ export class HudScene extends Phaser.Scene {
         .setVisible(true);
     } else if (mode.kind === 'hero_move') {
       this.modeHintText
-        .setText('Click anywhere on the battlefield to move Sir Gerald (Hero)  •  Right-click or ESC to cancel')
+        .setText(`Click anywhere on the battlefield to move ${h.name} (Hero)  •  Right-click or ESC to cancel`)
         .setVisible(true);
     } else {
       this.modeHintText.setVisible(false);
@@ -672,8 +690,10 @@ export class HudScene extends Phaser.Scene {
       this.battle.consumeUiClick();
     });
 
+    const h = this.battle.state.hero;
+    const roster = HERO_ROSTER[h.heroId];
     const header = this.add
-      .text(0, -45, 'SIR GERALD LV.3 — CHOOSE WEAPON', {
+      .text(0, -45, `${h.name.toUpperCase()} LV.3 — CHOOSE WEAPON`, {
         fontFamily: FONT_DISPLAY,
         fontSize: '12px',
         fontStyle: '800',
@@ -684,7 +704,7 @@ export class HudScene extends Phaser.Scene {
 
     this.heroWeaponPicker.add([blocker, bg, header]);
 
-    HERO_WEAPON_ORDER.forEach((weaponId: HeroWeaponSpec, idx) => {
+    roster.weaponOptions.forEach((weaponId: HeroWeaponSpec, idx) => {
       const def = HERO_WEAPON_DEFS[weaponId];
       const bx = idx === 0 ? -80 : 80;
       const by = 12;
@@ -701,8 +721,12 @@ export class HudScene extends Phaser.Scene {
       };
       drawCard(false);
 
-      // Hand-painted Sir Gerald Dual Swords / Polearm portrait sprite!
-      const artKey = weaponId === 'dual_swords' ? 'ally-hero-dual' : 'ally-hero-polearm';
+      const artKey =
+        weaponId === 'dual_swords'
+          ? 'ally-hero-dual'
+          : weaponId === 'polearm'
+            ? 'ally-hero-polearm'
+            : roster.spriteKey;
       const artImg = this.add.image(bx - 42, by + 2, artKey).setScale(0.39);
 
       const titleTxt = this.add
@@ -716,18 +740,13 @@ export class HudScene extends Phaser.Scene {
         .setOrigin(0.5);
 
       const subTxt = this.add
-        .text(
-          bx + 24,
-          by + 11,
-          weaponId === 'dual_swords' ? '5× Savage Blow\nRapid Flurry' : 'Sweeps 3 Foes\n+ Anti-Air Reach',
-          {
-            fontFamily: FONT_UI,
-            resolution: TEXT_RESOLUTION,
-            fontSize: '10px',
-            color: '#cbd5e1',
-            align: 'center',
-          },
-        )
+        .text(bx + 24, by + 11, def.subLabel, {
+          fontFamily: FONT_UI,
+          resolution: TEXT_RESOLUTION,
+          fontSize: '10px',
+          color: '#cbd5e1',
+          align: 'center',
+        })
         .setOrigin(0.5);
 
       const zone = this.add.zone(bx, by, bw, bh).setInteractive({ useHandCursor: true });
@@ -1620,11 +1639,12 @@ export class HudScene extends Phaser.Scene {
   }
 
   private createStartTip(): void {
+    const heroName = this.battle.state.hero.name;
     this.startTipBanner = this.add
       .text(
         GAME_WIDTH / 2 + 120,
         GAME_HEIGHT - 24,
-        'Click stone plots to build  •  Press [H] or click Sir Gerald to command your Hero  •  Click the Skull (or Space) for Wave 1!',
+        `Click stone plots to build  •  Press [H] or click ${heroName} to command your Hero  •  Click the Skull (or Space) for Wave 1!`,
         {
           fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
@@ -1642,6 +1662,7 @@ export class HudScene extends Phaser.Scene {
   private openMapSelectModal(): void {
     this.selectedModalMap = this.battle.state.mapId;
     this.selectedModalDiff = this.battle.state.difficulty;
+    this.selectedModalHero = this.battle.state.hero.heroId;
     this.battle.clearInteraction();
     this.renderMapSelectModal();
     this.mapSelectOverlay.setVisible(true);
@@ -1655,8 +1676,8 @@ export class HudScene extends Phaser.Scene {
     bg.fillStyle(0x090c10, 0.78);
     bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT);
 
-    const modalW = 860;
-    const modalH = 590;
+    const modalW = 870;
+    const modalH = 636;
     bg.fillStyle(0x181d24, 0.98);
     bg.fillRoundedRect(-modalW / 2, -modalH / 2, modalW, modalH, 16);
     bg.lineStyle(3, 0xd4a64a, 1);
@@ -1670,9 +1691,9 @@ export class HudScene extends Phaser.Scene {
     });
 
     const title = this.add
-      .text(0, -258, 'CASTLE RUSH — STAGE & DIFFICULTY', {
+      .text(0, -284, 'CASTLE RUSH — STAGE, HERO & DIFFICULTY', {
         fontFamily: FONT_DISPLAY,
-        fontSize: '24px',
+        fontSize: '22px',
         fontStyle: '800',
         color: '#ffe478',
         stroke: '#120e08',
@@ -1697,9 +1718,9 @@ export class HudScene extends Phaser.Scene {
       const rec = saved.mapRecords[id];
       const inTopRow = idx < 3;
       const cx = inTopRow ? (idx - 1) * 264 : (idx === 3 ? -145 : 145);
-      const cy = inTopRow ? -145 : 14;
+      const cy = inTopRow ? -188 : -54;
       const w = 248;
-      const h = 144;
+      const h = 118;
       const isSelected = this.selectedModalMap === id;
       const sw = biomeSwatches[id];
       const waveCount = getMapWaves(id).length;
@@ -1708,14 +1729,14 @@ export class HudScene extends Phaser.Scene {
       cardG.fillStyle(isSelected ? 0x2a3340 : 0x1f252e, 1);
       cardG.fillRoundedRect(cx - w / 2, cy - h / 2, w, h, 11);
       cardG.fillStyle(sw.top, 0.9);
-      cardG.fillRoundedRect(cx - w / 2 + 8, cy - h / 2 + 8, w - 16, 36, 7);
+      cardG.fillRoundedRect(cx - w / 2 + 8, cy - h / 2 + 8, w - 16, 30, 7);
       cardG.lineStyle(isSelected ? 3 : 1.5, isSelected ? 0xffe478 : 0x4f5a68, 1);
       cardG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 11);
 
       const stageBadge = this.add
-        .text(cx, cy - 46, `STAGE ${m.stageNumber} • ${waveCount}W`, {
+        .text(cx, cy - 36, `STAGE ${m.stageNumber} • ${waveCount}W`, {
           fontFamily: FONT_DISPLAY,
-          fontSize: '13px',
+          fontSize: '12px',
           fontStyle: '800',
           color: '#ffffff',
           stroke: '#141414',
@@ -1725,9 +1746,9 @@ export class HudScene extends Phaser.Scene {
         .setOrigin(0.5);
 
       const mapName = this.add
-        .text(cx, cy - 10, m.name, {
+        .text(cx, cy - 6, m.name, {
           fontFamily: FONT_DISPLAY,
-          fontSize: '15px',
+          fontSize: '14px',
           fontStyle: '700',
           color: '#f7f1e1',
           resolution: TEXT_RESOLUTION,
@@ -1735,10 +1756,10 @@ export class HudScene extends Phaser.Scene {
         .setOrigin(0.5);
 
       const sub = this.add
-        .text(cx, cy + 12, m.subtitle, {
+        .text(cx, cy + 14, m.subtitle, {
           fontFamily: FONT_UI,
           resolution: TEXT_RESOLUTION,
-          fontSize: '11px',
+          fontSize: '10px',
           color: '#b8c4d0',
           align: 'center',
           wordWrap: { width: w - 18 },
@@ -1748,10 +1769,10 @@ export class HudScene extends Phaser.Scene {
       const starsStr = rec.bestStars > 0 ? '★'.repeat(rec.bestStars) + '☆'.repeat(3 - rec.bestStars) : '☆☆☆';
       const recStr = rec.bestScore > 0 ? `W${rec.bestWave} • ${rec.bestScore}` : 'Not cleared';
       const recTxt = this.add
-        .text(cx, cy + 48, `${starsStr}  ${recStr}`, {
+        .text(cx, cy + 39, `${starsStr}  ${recStr}`, {
           fontFamily: FONT_UI,
           resolution: TEXT_RESOLUTION,
-          fontSize: '12px',
+          fontSize: '11px',
           fontStyle: 'bold',
           color: rec.bestStars > 0 ? '#ffd24c' : '#8d99a6',
           align: 'center',
@@ -1769,9 +1790,74 @@ export class HudScene extends Phaser.Scene {
       this.mapSelectOverlay.add([cardG, stageBadge, mapName, sub, recTxt, zone]);
     });
 
+    // Hero Roster selector row (3 distinct Heroes!)
+    const heroHeader = this.add
+      .text(0, 26, 'SELECT HERO', {
+        fontFamily: FONT_DISPLAY,
+        fontSize: '13px',
+        fontStyle: '700',
+        color: '#d4c59e',
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+    this.mapSelectOverlay.add(heroHeader);
+
+    HERO_ORDER.forEach((hId, idx) => {
+      const hDef = HERO_ROSTER[hId];
+      const cx = (idx - 1) * 264;
+      const cy = 78;
+      const w = 248;
+      const h = 76;
+      const isSel = this.selectedModalHero === hId;
+
+      const hG = this.add.graphics();
+      hG.fillStyle(isSel ? 0x2a3546 : 0x1f252e, 1);
+      hG.fillRoundedRect(cx - w / 2, cy - h / 2, w, h, 10);
+      hG.lineStyle(isSel ? 2.8 : 1.5, isSel ? 0xffe478 : hDef.accentColor, isSel ? 1 : 0.7);
+      hG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 10);
+
+      const spr = this.add.image(cx - 86, cy + 2, hDef.spriteKey).setScale(0.4);
+      const hName = this.add
+        .text(cx + 22, cy - 20, `${hDef.name}`, {
+          fontFamily: FONT_DISPLAY,
+          fontSize: '13px',
+          fontStyle: '700',
+          color: '#f8fafc',
+          resolution: TEXT_RESOLUTION,
+        })
+        .setOrigin(0.5);
+      const hRole = this.add
+        .text(cx + 22, cy - 3, hDef.role, {
+          fontFamily: FONT_UI,
+          fontSize: '10px',
+          fontStyle: 'bold',
+          color: '#ffe478',
+          resolution: TEXT_RESOLUTION,
+        })
+        .setOrigin(0.5);
+      const hAbility = this.add
+        .text(cx + 22, cy + 17, `Spell: ${hDef.abilityName} (${hDef.abilityCooldown}s)`, {
+          fontFamily: FONT_UI,
+          fontSize: '10px',
+          color: '#cbd5e1',
+          resolution: TEXT_RESOLUTION,
+        })
+        .setOrigin(0.5);
+
+      const hZone = this.add.zone(cx, cy, w, h).setInteractive({ useHandCursor: true });
+      hZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+        ev.stopPropagation();
+        this.battle.consumeUiClick();
+        this.selectedModalHero = hId;
+        this.renderMapSelectModal();
+      });
+
+      this.mapSelectOverlay.add([hG, spr, hName, hRole, hAbility, hZone]);
+    });
+
     // Difficulty selector pills
     const diffHeader = this.add
-      .text(0, 114, 'SELECT DIFFICULTY', {
+      .text(0, 134, 'SELECT DIFFICULTY', {
         fontFamily: FONT_DISPLAY,
         fontSize: '13px',
         fontStyle: '700',
@@ -1784,9 +1870,9 @@ export class HudScene extends Phaser.Scene {
     DIFFICULTY_ORDER.forEach((dId, idx) => {
       const d = DIFFICULTIES[dId];
       const cx = (idx - 1) * 246;
-      const cy = 158;
+      const cy = 176;
       const w = 228;
-      const h = 54;
+      const h = 50;
       const isSelected = this.selectedModalDiff === dId;
 
       const dG = this.add.graphics();
@@ -1796,19 +1882,19 @@ export class HudScene extends Phaser.Scene {
       dG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 10);
 
       const dTitle = this.add
-        .text(cx, cy - 10, d.name, {
+        .text(cx, cy - 9, d.name, {
           fontFamily: FONT_UI,
           resolution: TEXT_RESOLUTION,
-          fontSize: '15px',
+          fontSize: '14px',
           fontStyle: 'bold',
           color: d.color,
         })
         .setOrigin(0.5);
       const dSub = this.add
-        .text(cx, cy + 11, d.description, {
+        .text(cx, cy + 10, d.description, {
           fontFamily: FONT_UI,
           resolution: TEXT_RESOLUTION,
-          fontSize: '11px',
+          fontSize: '10px',
           color: '#c9d3de',
         })
         .setOrigin(0.5);
@@ -1827,11 +1913,11 @@ export class HudScene extends Phaser.Scene {
     // Bottom buttons: Launch Battle & Cancel
     const launchG = this.add.graphics();
     launchG.fillStyle(0x2d7a40, 1);
-    launchG.fillRoundedRect(-125, 212, 210, 48, 10);
+    launchG.fillRoundedRect(-125, 232, 210, 48, 10);
     launchG.lineStyle(2, 0x8ef29e, 1);
-    launchG.strokeRoundedRect(-125, 212, 210, 48, 10);
+    launchG.strokeRoundedRect(-125, 232, 210, 48, 10);
     const launchTxt = this.add
-      .text(-20, 236, 'LAUNCH BATTLE', {
+      .text(-20, 256, 'LAUNCH BATTLE', {
         fontFamily: FONT_DISPLAY,
         fontSize: '17px',
         fontStyle: '800',
@@ -1841,21 +1927,21 @@ export class HudScene extends Phaser.Scene {
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
-    const launchZone = this.add.zone(-20, 236, 210, 48).setInteractive({ useHandCursor: true });
+    const launchZone = this.add.zone(-20, 256, 210, 48).setInteractive({ useHandCursor: true });
     launchZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
       ev.stopPropagation();
       this.battle.consumeUiClick();
       this.mapSelectOverlay.setVisible(false);
-      this.battle.switchStage(this.selectedModalMap, this.selectedModalDiff);
+      this.battle.switchStage(this.selectedModalMap, this.selectedModalDiff, this.selectedModalHero);
     });
 
     const closeG = this.add.graphics();
     closeG.fillStyle(0x323944, 1);
-    closeG.fillRoundedRect(102, 212, 110, 48, 10);
+    closeG.fillRoundedRect(102, 232, 110, 48, 10);
     closeG.lineStyle(1.5, 0x6b7785, 1);
-    closeG.strokeRoundedRect(102, 212, 110, 48, 10);
+    closeG.strokeRoundedRect(102, 232, 110, 48, 10);
     const closeTxt = this.add
-      .text(157, 236, 'Close', {
+      .text(157, 256, 'Close', {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
         fontSize: '16px',
@@ -1863,7 +1949,7 @@ export class HudScene extends Phaser.Scene {
         color: '#e2e8f0',
       })
       .setOrigin(0.5);
-    const closeZone = this.add.zone(157, 236, 110, 48).setInteractive({ useHandCursor: true });
+    const closeZone = this.add.zone(157, 256, 110, 48).setInteractive({ useHandCursor: true });
     closeZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
       ev.stopPropagation();
       this.battle.consumeUiClick();
@@ -1885,25 +1971,34 @@ export class HudScene extends Phaser.Scene {
     bestScore: number;
     bestWave: number;
     isNewBestScore: boolean;
+    heroId?: HeroId;
+    damageStats?: Record<DamageSourceKey, number>;
   }): void {
     this.endOverlay.removeAll(true);
     const won = data.status === 'victory';
 
     const bg = this.add.graphics();
-    bg.fillStyle(0x0b0e12, 0.72);
+    bg.fillStyle(0x0b0e12, 0.74);
     bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT);
 
-    const cardW = 460;
-    const cardH = 350;
+    const cardW = 760;
+    const cardH = 420;
     bg.fillStyle(0x1b2028, 0.98);
     bg.fillRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 16);
     bg.lineStyle(3, won ? 0xf2c94c : 0xd94848, 1);
     bg.strokeRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 16);
 
+    // Subtle vertical divider between Battle Summary (left) & Tower Damage Breakdown (right)
+    bg.lineStyle(1.5, 0x343f4f, 0.85);
+    bg.beginPath();
+    bg.moveTo(-16, -120);
+    bg.lineTo(-16, 128);
+    bg.strokePath();
+
     const title = this.add
-      .text(0, -132, won ? 'VICTORY!' : 'CASTLE FALLEN', {
+      .text(0, -168, won ? 'VICTORY!' : 'CASTLE FALLEN', {
         fontFamily: FONT_DISPLAY,
-        fontSize: '36px',
+        fontSize: '34px',
         fontStyle: '800',
         color: won ? '#ffe169' : '#ff6b6b',
         stroke: '#121212',
@@ -1916,48 +2011,131 @@ export class HudScene extends Phaser.Scene {
       ? '★'.repeat(data.stars) + '☆'.repeat(3 - data.stars)
       : `Defeated on Wave ${data.waveReached} / ${data.totalWaves}`;
     const sub = this.add
-      .text(0, -84, starLine, {
+      .text(-194, -108, starLine, {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
-        fontSize: won ? '30px' : '18px',
+        fontSize: won ? '28px' : '17px',
         fontStyle: 'bold',
         color: won ? '#ffd24c' : '#e0c7c7',
       })
       .setOrigin(0.5);
 
+    const heroLabel = HERO_ROSTER[data.heroId ?? this.battle.state.hero.heroId].name;
     const statsBody = [
-      `Score:  ${data.score.toLocaleString()}${data.isNewBestScore ? '  ✨ NEW RECORD!' : ''}`,
+      `Hero:  ${heroLabel}`,
+      `Score:  ${data.score.toLocaleString()}${data.isNewBestScore ? '  ✨ NEW!' : ''}`,
       `Wave Reached:  ${data.waveReached} / ${data.totalWaves}`,
       `Enemies Slain:  ${data.enemiesKilled}`,
-      `Lives Remaining:  ${data.livesLeft} / ${data.maxLives}`,
-      `Stage Best:  Wave ${data.bestWave}  •  ${data.bestScore.toLocaleString()} pts`,
+      `Lives Left:  ${data.livesLeft} / ${data.maxLives}`,
+      `Stage Best:  W${data.bestWave} • ${data.bestScore.toLocaleString()} pts`,
     ].join('\n');
 
     const statsTxt = this.add
-      .text(0, 0, statsBody, {
+      .text(-194, 16, statsBody, {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
-        fontSize: '16px',
+        fontSize: '15px',
         color: '#eef2f6',
         align: 'center',
-        lineSpacing: 7,
+        lineSpacing: 8,
       })
       .setOrigin(0.5);
 
-    const btnY = 122;
+    // Right column: Post-Battle Tower & Hero Damage Breakdown Bar Chart!
+    const chartLeft = 10;
+    const chartTitle = this.add
+      .text(186, -112, 'DAMAGE BREAKDOWN', {
+        fontFamily: FONT_DISPLAY,
+        fontSize: '15px',
+        fontStyle: '800',
+        color: '#ffe478',
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+
+    const dmgMeta: Record<DamageSourceKey, { label: string; color: number }> = {
+      archer: { label: 'Archer', color: 0x62b850 },
+      artillery: { label: 'Artillery', color: 0xe88635 },
+      mage: { label: 'Mage', color: 0xb166f2 },
+      hydra: { label: 'Hydra Fire', color: 0xf95738 },
+      ice: { label: 'Ice Tower', color: 0x4cc9f0 },
+      barracks: { label: 'Barracks', color: 0x3b82f6 },
+      hero: { label: heroLabel, color: 0xffd24c },
+      spells: { label: 'Spells', color: 0xf43f5e },
+    };
+
+    const statsMap = data.damageStats ?? this.battle.state.damageStats;
+    const rows = (Object.keys(dmgMeta) as DamageSourceKey[])
+      .map((key) => ({ key, dmg: statsMap[key] ?? 0, ...dmgMeta[key] }))
+      .filter((r) => r.dmg > 0)
+      .sort((a, b) => b.dmg - a.dmg);
+
+    const totalDmg = rows.reduce((acc, r) => acc + r.dmg, 0);
+    const maxRowDmg = rows.length > 0 ? rows[0].dmg : 1;
+    const chartNodes: Phaser.GameObjects.GameObject[] = [chartTitle];
+
+    if (rows.length === 0) {
+      chartNodes.push(
+        this.add
+          .text(186, 0, 'No combat damage recorded yet.', {
+            fontFamily: FONT_UI,
+            fontSize: '13px',
+            color: '#94a3b8',
+            resolution: TEXT_RESOLUTION,
+          })
+          .setOrigin(0.5),
+      );
+    } else {
+      const barMaxW = 195;
+      rows.slice(0, 7).forEach((row, idx) => {
+        const ry = -78 + idx * 31;
+        const pct = totalDmg > 0 ? Math.round((row.dmg / totalDmg) * 100) : 0;
+        const fillW = Math.max(6, Math.round((row.dmg / maxRowDmg) * barMaxW));
+
+        const lbl = this.add
+          .text(chartLeft, ry, row.label, {
+            fontFamily: FONT_UI,
+            fontSize: '12px',
+            fontStyle: 'bold',
+            color: '#e2e8f0',
+            resolution: TEXT_RESOLUTION,
+          })
+          .setOrigin(0, 0.5);
+
+        const barX = chartLeft + 88;
+        bg.fillStyle(0x28313e, 1);
+        bg.fillRoundedRect(barX, ry - 7, barMaxW, 14, 5);
+        bg.fillStyle(row.color, 0.95);
+        bg.fillRoundedRect(barX, ry - 7, fillW, 14, 5);
+
+        const valTxt = this.add
+          .text(barX + barMaxW + 8, ry, `${row.dmg.toLocaleString()} (${pct}%)`, {
+            fontFamily: FONT_UI,
+            fontSize: '11px',
+            fontStyle: 'bold',
+            color: '#f8fafc',
+            resolution: TEXT_RESOLUTION,
+          })
+          .setOrigin(0, 0.5);
+
+        chartNodes.push(lbl, valTxt);
+      });
+    }
+
+    const btnY = 166;
     const btnG = this.add.graphics();
     btnG.fillStyle(0x2d733c, 1);
-    btnG.fillRoundedRect(-195, btnY - 22, 185, 44, 10);
+    btnG.fillRoundedRect(-200, btnY - 22, 190, 44, 10);
     btnG.lineStyle(2, 0x8ef29e, 1);
-    btnG.strokeRoundedRect(-195, btnY - 22, 185, 44, 10);
+    btnG.strokeRoundedRect(-200, btnY - 22, 190, 44, 10);
 
     btnG.fillStyle(0x2b3b52, 1);
-    btnG.fillRoundedRect(10, btnY - 22, 185, 44, 10);
+    btnG.fillRoundedRect(10, btnY - 22, 190, 44, 10);
     btnG.lineStyle(2, 0x7dd3fc, 1);
-    btnG.strokeRoundedRect(10, btnY - 22, 185, 44, 10);
+    btnG.strokeRoundedRect(10, btnY - 22, 190, 44, 10);
 
     const btnTxt = this.add
-      .text(-102, btnY, 'PLAY AGAIN', {
+      .text(-105, btnY, 'PLAY AGAIN', {
         fontFamily: FONT_DISPLAY,
         fontSize: '16px',
         fontStyle: '800',
@@ -1969,23 +2147,23 @@ export class HudScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     const mapTxt = this.add
-      .text(102, btnY, 'Stages / Mode', {
+      .text(105, btnY, 'Stages / Heroes', {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
-        fontSize: '17px',
+        fontSize: '16px',
         fontStyle: 'bold',
         color: '#e0f2fe',
       })
       .setOrigin(0.5);
 
-    const btnZone = this.add.zone(-102, btnY, 185, 44).setInteractive({ useHandCursor: true });
+    const btnZone = this.add.zone(-105, btnY, 190, 44).setInteractive({ useHandCursor: true });
     btnZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
       ev.stopPropagation();
       this.battle.consumeUiClick();
       this.battle.restartGame();
     });
 
-    const mapZone = this.add.zone(102, btnY, 185, 44).setInteractive({ useHandCursor: true });
+    const mapZone = this.add.zone(105, btnY, 190, 44).setInteractive({ useHandCursor: true });
     mapZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
       ev.stopPropagation();
       this.battle.consumeUiClick();
@@ -1993,7 +2171,7 @@ export class HudScene extends Phaser.Scene {
       this.openMapSelectModal();
     });
 
-    this.endOverlay.add([bg, title, sub, statsTxt, btnG, btnTxt, mapTxt, btnZone, mapZone]);
+    this.endOverlay.add([bg, title, sub, statsTxt, ...chartNodes, btnG, btnTxt, mapTxt, btnZone, mapZone]);
     this.endOverlay.setVisible(true);
   }
 
