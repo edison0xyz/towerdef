@@ -188,27 +188,53 @@ export function drawProjectile(g: Phaser.GameObjects.Graphics, p: ProjectileEnti
     g.fillStyle(0xe9d5ff, 0.65);
     g.fillCircle(p.x - cos * 10, p.y - sin * 10, 4.2);
   } else if (p.kind === 'fireball') {
-    // Blazing Hydra Fireball! (Inferno Fireblast variant is massive molten fire orb!)
+    // Fluid teardrop blazing Fireball comet with licking flame envelope & incandescent core!
     const isBlast = p.variant === 'fireblast';
-    const r = isBlast ? 13 : p.variant === 'tri_hydra' ? 7.5 : 9;
+    const r = isBlast ? 13 : p.variant === 'tri_hydra' ? 7.5 : 9.2;
+    const perpX = -sin;
+    const perpY = cos;
+    const flicker = Math.sin(p.elapsed * 42 + p.id) * (r * 0.22);
 
-    // Fiery trailing flame tail
-    g.fillStyle(0xd9381e, 0.42);
-    g.fillCircle(p.x - cos * (r * 2.2), p.y - sin * (r * 2.2), r * 0.78);
-    g.fillStyle(0xff6b24, 0.65);
-    g.fillCircle(p.x - cos * (r * 1.35), p.y - sin * (r * 1.35), r * 0.95);
-    g.fillStyle(0xffb703, 0.8);
-    g.fillCircle(p.x - cos * (r * 0.65), p.y - sin * (r * 0.65), r * 0.88);
+    // Tapered outer crimson-orange teardrop flame wake
+    const tailTipX = p.x - cos * (r * 3.8);
+    const tailTipY = p.y - sin * (r * 3.8) + flicker;
+    g.fillStyle(0xb91c1c, 0.36);
+    g.fillTriangle(
+      tailTipX,
+      tailTipY,
+      p.x + perpX * (r * 1.45),
+      p.y + perpY * (r * 1.45),
+      p.x - perpX * (r * 1.45),
+      p.y - perpY * (r * 1.45),
+    );
+    g.fillStyle(0xff5a1f, 0.62);
+    g.fillTriangle(
+      p.x - cos * (r * 2.7),
+      p.y - sin * (r * 2.7) - flicker * 0.6,
+      p.x + perpX * (r * 1.08),
+      p.y + perpY * (r * 1.08),
+      p.x - perpX * (r * 1.08),
+      p.y - perpY * (r * 1.08),
+    );
+    g.fillStyle(0xffb703, 0.85);
+    g.fillTriangle(
+      p.x - cos * (r * 1.75),
+      p.y - sin * (r * 1.75),
+      p.x + perpX * (r * 0.72),
+      p.y + perpY * (r * 0.72),
+      p.x - perpX * (r * 0.72),
+      p.y - perpY * (r * 0.72),
+    );
 
-    // Outer blazing corona
-    g.fillStyle(0xff4500, 0.44);
+    // Outer blazing corona & white-hot leading core
+    g.fillStyle(0xff4500, 0.42);
     g.fillCircle(p.x, p.y, r * 1.55);
     g.fillStyle(0xff7b1f, 0.95);
     g.fillCircle(p.x, p.y, r);
-    g.fillStyle(0xffe066, 1);
-    g.fillCircle(p.x + cos * (r * 0.2), p.y + sin * (r * 0.2), r * 0.65);
-    g.fillStyle(0xffffff, 0.95);
-    g.fillCircle(p.x + cos * (r * 0.25), p.y + sin * (r * 0.25), r * 0.32);
+    g.fillStyle(0xffe478, 1);
+    g.fillCircle(p.x + cos * (r * 0.22), p.y + sin * (r * 0.22), r * 0.68);
+    g.fillStyle(0xffffff, 0.98);
+    g.fillCircle(p.x + cos * (r * 0.28), p.y + sin * (r * 0.28), r * 0.36);
   } else {
     // Artillery shell (Lv.4 Siege Cannon fires a fast, heavy forged-iron cannonball with molten smoke trail!)
     const isCannon = p.variant === 'lv4';

@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import type { DamageType, EnemyType, Vec2 } from '../rules/types.ts';
+import type { DamageType, EnemyType, GameState, Vec2 } from '../rules/types.ts';
 import { getCameraBaseScroll, RENDER_DPR, uiTextStyle } from '../ui/typography.ts';
 import { ensureVfxTextures, sampleFireColor, VFX_TEX } from './vfxTextures.ts';
 
@@ -263,6 +263,8 @@ export class EffectsManager {
   private additivePool: VolumetricSprite[] = [];
   private vaporPool: VolumetricSprite[] = [];
   private fxTimeSec = 0;
+  private ambientTimer = 0;
+  private trailTimer = 0;
 
   // Trauma-based camera shake (decays in real time, smooth summed sines)
   private trauma = 0;
@@ -448,6 +450,78 @@ export class EffectsManager {
     s.life = life;
     s.maxLife = life;
     s.sprite.setPosition(x, y).setScale(scale).setAlpha(0.9).setTint(s.tint).setAngle(s.angle);
+  }
+
+  public emitWorldAmbientFx(state: GameState, realDt: number): void {
+    if (state.paused || state.status !== 'playing') return;
+
+    // High-frequency projectile trails (fireballs, falling meteors, icicles)
+    this.trailTimer -= realDt;
+    if (this.trailTimer <= 0) {
+      this.trailTimer = 0.042;
+      for (const p of state.projectiles) {
+        if (p.kind === 'fireball') {
+          const isBlast = p.variant === 'fireblast';
+          const backX = p.x - Math.cos(p.angle) * (isBlast ? 10 : 6);
+          const backY = p.y - Math.sin(p.angle) * (isBlast ? 10 : 6);
+          this.spawnFlameWisp(backX, backY, isBlast ? 0.44 : 0.28, isBlast ? 0.34 : 0.24, -Math.cos(p.angle) * 28, -Math.sin(p.angle) * 28 - 18);
+          if (Math.random() < (isBlast ? 0.85 : 0.45)) {
+            this.spawnSmokePuff(backX, backY - 2, isBlast ? 0.24 : 0.16, isBlast ? 0.62 : 0.42, 0.55, 0x2b2523, isBlast ? 0.44 : 0.32);
+          }
+        }
+      }
+      for (const m of state.pendingMeteors) {
+        const t = Math.min(1, m.elapsed / m.duration);
+        const curX = m.targetX - 210 + 210 * t;
+        const curY = m.targetY - 410 + 410 * t;
+        this.spawnFlameWisp(curX - 6, curY - 12, 0.68, 0.38, -28, -42);
+        this.spawnSmokePuff(curX - 10, curY - 18, 0.36, 0.96, 0.72, 0x241e1c, 0.52);
+        this.spawnAdditiveGlow(curX, curY, 0xff7b1f, 0.85, 0.2, 0.16, 0.62);
+      }
+    }
+
+    // Medium-frequency ambient world FX (cracked-lava burn zones, ignited enemies, tower braziers)
+    this.ambientTimer -= realDt;
+    if (this.ambientTimer <= 0) {
+      this.ambientTimer = 0.11;
+
+      // 1. Lava / Magma Burn Zones: flickering rising flame tongues + billowing dark smoke + additive heat glow!
+      for (const bz of state.burnZones) {
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.random() * bz.radius * 0.78;
+        const fx = bz.x + Math.cos(a) * r;
+        const fy = bz.y + Math.sin(a) * r * 0.52;
+        this.spawnFlameWisp(fx, fy, 0.34 + Math.random() * 0.16, 0.42, 0, -40);
+        if (Math.random() < 0.62) {
+          this.spawnSmokePuff(fx, fy - 12, 0.26, 0.74, 0.88, 0x241e1d, 0.4);
+        }
+        if (Math.random() < 0.45) {
+          this.spawnAdditiveGlow(bz.x, bz.y, 0xff5a1f, bz.radius / 34, bz.radius / 44, 0.28, 0.34);
+        }
+      }
+
+      // 2. Ignited Burning Enemies: flickering fire wisps & charcoal smoke lifting off burning monsters!
+      let burnCount = 0;
+      for (const e of state.enemies) {
+        if (e.hp <= 0) continue;
+        if (e.burnTimer > 0 && burnCount < 16 && Math.random() < 0.55) {
+          burnCount += 1;
+          const lift = e.flying ? 28 : 10;
+          const ox = (Math.random() - 0.5) * e.radius * 1.1;
+          this.spawnFlameWisp(e.x + ox, e.y - lift, 0.26 + Math.min(0.16, e.radius * 0.006), 0.34, 0, -34);
+          if (Math.random() < 0.45) {
+            this.spawnSmokePuff(e.x + ox, e.y - lift - 10, 0.18, 0.48, 0.62, 0x262120, 0.34);
+          }
+        }
+      }
+
+      // 3. Hydra Tower crest braziers emit subtle living flames
+      for (const t of state.towers) {
+        if (t.type === 'hydra' && Math.random() < 0.38) {
+          this.spawnFlameWisp(t.x + (Math.random() - 0.5) * 14, t.y - 44, 0.22, 0.32, 0, -28);
+        }
+      }
+    }
   }
 
   addTrauma(amount: number): void {
@@ -933,6 +1007,17 @@ export class EffectsManager {
   }
 
   spawnNinjaExplosion(x: number, y: number, radius: number, isShadow = false): void {
+    this.spawnAdditiveGlow(x, y - 6, isShadow ? 0xa855f7 : 0xff7b29, radius / 22, radius / 14, 0.34, 0.72);
+    this.spawnAdditiveGlow(x, y - 6, 0xffffff, 0.7, 0.12, 0.12, 0.85, VFX_TEX.PLASMA_FLARE);
+    const flames = isShadow ? 4 : 9;
+    for (let i = 0; i < flames; i++) {
+      const a = (Math.PI * 2 * i) / flames + Math.random() * 0.3;
+      const dist = Math.random() * radius * 0.48;
+      if (!isShadow) {
+        this.spawnFlameWisp(x + Math.cos(a) * dist, y + Math.sin(a) * dist * 0.6, 0.48, 0.48, Math.cos(a) * 45, -55);
+      }
+      this.spawnSmokePuff(x + Math.cos(a) * dist, y + Math.sin(a) * dist * 0.6 - 6, 0.3, 0.85, 0.78, isShadow ? 0x2e1065 : 0x241e1d, 0.44);
+    }
     this.shockwaves.push({
       x,
       y,
@@ -1090,6 +1175,15 @@ export class EffectsManager {
     });
     const outerCol = isVoid ? 0xa855f7 : 0xff5a1f;
     const coreCol = isVoid ? 0xf5d0fe : 0xffe066;
+    this.spawnAdditiveGlow(toX, toY, outerCol, radius / 26, radius / 16, 0.36, 0.68);
+    if (!isVoid) {
+      for (let i = 0; i < 6; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const d = Math.random() * radius * 0.55;
+        this.spawnFlameWisp(toX + Math.cos(a) * d, toY + Math.sin(a) * d * 0.6, 0.42, 0.44, Math.cos(a) * 35, -45);
+      }
+      this.spawnSmokePuff(toX, toY - 10, 0.32, 0.92, 0.85, 0x241e1d, 0.45);
+    }
     this.shockwaves.push({
       x: toX,
       y: toY,
@@ -1205,7 +1299,17 @@ export class EffectsManager {
   }
 
   spawnInfernoNova(x: number, y: number, radius: number): void {
-    // Expanding volcanic dragonfire ring surging out from the Hydra tower!
+    // Expanding volcanic dragonfire ring with additive flash, swirling blackbody flame tongues & smoke!
+    this.spawnAdditiveGlow(x, y - 6, 0xff6b1a, radius / 30, radius / 14, 0.46, 0.72);
+    this.spawnAdditiveGlow(x, y - 6, 0xfff3b0, 0.9, 0.15, 0.14, 0.9, VFX_TEX.PLASMA_FLARE);
+    for (let i = 0; i < 12; i++) {
+      const a = (Math.PI * 2 * i) / 12 + Math.random() * 0.25;
+      const spd = 75 + Math.random() * 75;
+      this.spawnFlameWisp(x + Math.cos(a) * 18, y + Math.sin(a) * 12, 0.52, 0.52, Math.cos(a) * spd, Math.sin(a) * spd * 0.65 - 35);
+      if (i % 2 === 0) {
+        this.spawnSmokePuff(x + Math.cos(a) * 24, y + Math.sin(a) * 16 - 6, 0.32, 0.95, 0.9, 0x26201e, 0.42);
+      }
+    }
     this.shockwaves.push({
       x,
       y: y + 2,
@@ -1310,6 +1414,43 @@ export class EffectsManager {
 
   spawnExplosion(x: number, y: number, radius: number, isMeteor: boolean, isFireblast = false): void {
     const isBigFire = isFireblast && radius >= 85;
+    // 1. Multi-stage white-hot additive core flash + warm volumetric bloom!
+    const bloomScale = Math.max(0.8, radius / 26);
+    this.spawnAdditiveGlow(x, y - 6, 0xfff8d6, bloomScale * 0.55, bloomScale * 0.18, 0.11, 0.92, VFX_TEX.PLASMA_FLARE);
+    this.spawnAdditiveGlow(x, y - 4, isMeteor || isFireblast ? 0xff5a1f : 0xff922b, bloomScale * 0.75, bloomScale * 1.45, isMeteor ? 0.5 : 0.34, isMeteor || isBigFire ? 0.78 : 0.58);
+
+    // 2. Rising blackbody flame tongues curling upward with thermal buoyancy
+    const wispCount = isMeteor ? 12 : isBigFire ? 9 : isFireblast ? 4 : 7;
+    for (let i = 0; i < wispCount; i++) {
+      const a = (Math.PI * 2 * i) / wispCount + (Math.random() - 0.5) * 0.45;
+      const dist = Math.random() * radius * 0.42;
+      const spd = (isMeteor ? 72 : isBigFire ? 56 : 36) + Math.random() * 44;
+      this.spawnFlameWisp(
+        x + Math.cos(a) * dist,
+        y + Math.sin(a) * dist * 0.55,
+        isMeteor ? 0.62 : isBigFire ? 0.5 : isFireblast ? 0.32 : 0.42,
+        isMeteor ? 0.58 : isBigFire ? 0.48 : 0.38,
+        Math.cos(a) * spd,
+        Math.sin(a) * spd * 0.45 - (isMeteor ? 68 : 44),
+      );
+    }
+
+    // 3. Billowing dark charcoal smoke plumes rising after the fire flash!
+    const smokeCount = isMeteor ? 8 : isBigFire ? 6 : isFireblast ? 2 : 5;
+    for (let i = 0; i < smokeCount; i++) {
+      const a = (Math.PI * 2 * i) / smokeCount + Math.random() * 0.5;
+      const dist = Math.random() * radius * 0.48;
+      this.spawnSmokePuff(
+        x + Math.cos(a) * dist,
+        y + Math.sin(a) * dist * 0.55 - 8,
+        isMeteor ? 0.45 : isBigFire ? 0.36 : 0.25,
+        isMeteor ? 1.35 : isBigFire ? 1.05 : 0.76,
+        isMeteor ? 1.2 : isBigFire ? 0.95 : 0.72,
+        i % 2 === 0 ? 0x241e1d : 0x3b3330,
+        isMeteor ? 0.56 : 0.44,
+      );
+    }
+
     if (this.scene.textures.exists('fx-explosion')) {
       const blast = this.scene.add
         .image(x, y - 6, 'fx-explosion')

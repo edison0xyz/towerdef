@@ -409,6 +409,7 @@ export class BattleScene extends Phaser.Scene {
     }
 
     this.castleDamageFlash = Math.max(0, this.castleDamageFlash - realDt);
+    this.effects.emitWorldAmbientFx(this.state, realDt);
     this.effects.update(realDt);
     this.renderFrame(timeSec);
     this.events.emit('hud-tick', this.state);
