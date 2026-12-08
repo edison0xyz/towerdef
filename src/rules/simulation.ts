@@ -1,5 +1,6 @@
 import {
   ARCHER_SPECIALIZATIONS,
+  ARTILLERY_SPECIALIZATIONS,
   CRIT_CHANCE,
   CRIT_DAMAGE_MULT,
   DAMAGE_VARIANCE_SPREAD,
@@ -11,6 +12,8 @@ import {
   getHeroStatsForLevel,
   getMapWaves,
   getShadowPartnerMult,
+  getShinobiCritBonus,
+  getShinobiSpeedBonus,
   getWarriorRallyBonus,
   getWaveHpMultiplier,
   GREATSWORD_DAMAGE_MULT,
@@ -54,6 +57,9 @@ import {
   SAVAGE_BLOW_HITS,
   SAVAGE_BLOW_INTERVAL,
   SELL_REFUND_RATE,
+  SHINOBI_AURA_COOLDOWN,
+  SHINOBI_AURA_DURATION,
+  SHINOBI_AURA_UNLOCK_LEVEL,
   SOLDIER_AIR_RANGE,
   SWORD_STORM_RADIUS,
   TOWER_DEFS,
@@ -66,6 +72,7 @@ import { getMapDef, getMapLanes, getMapWorldHeight, getMapWorldScale, getMapWorl
 import { closestPointOnAnyLane, closestPointOnPath, samplePath } from './path.ts';
 import type {
   ArcherSpecialization,
+  ArtillerySpecialization,
   DamageSourceKey,
   DamageType,
   DifficultyId,
@@ -169,6 +176,10 @@ function createInitialHero(id: number, spawn: Vec2, heroId: HeroId = 'gerald'): 
     rallyCooldown: 0,
     rallyActiveTimer: 0,
     rallyDamageBonus: 0,
+    shadowAuraCooldown: 0,
+    shadowAuraActiveTimer: 0,
+    shadowAuraCritBonus: 0,
+    shadowAuraSpeedBonus: 0,
     shadowX: spawn.x + 22,
     shadowY: spawn.y + 4,
     shadowAttackAnim: 0,
@@ -213,6 +224,34 @@ export function isTowerRalliedByWarrior(state: GameState, towerType: TowerType):
 
 export function getWarriorRallyMult(state: GameState, towerType: TowerType): number {
   return isTowerRalliedByWarrior(state, towerType) ? 1 + state.hero.rallyDamageBonus : 1;
+}
+
+/** Shinobi Lv.5+ Map-Wide Shadow Tempo Aura applies to ALL towers including Mages! */
+export function isTowerEmpoweredByShinobi(state: GameState, _towerType?: TowerType): boolean {
+  return state.hero.heroId === 'ninja' && state.hero.shadowAuraActiveTimer > 0;
+}
+
+export function getShinobiAuraSpeedMult(state: GameState, towerType?: TowerType): number {
+  return isTowerEmpoweredByShinobi(state, towerType) ? 1 + state.hero.shadowAuraSpeedBonus : 1;
+}
+
+export function getShinobiAuraCritBonus(state: GameState, towerType?: TowerType): number {
+  return isTowerEmpoweredByShinobi(state, towerType) ? state.hero.shadowAuraCritBonus : 0;
+}
+
+function applyEnemyBurn(
+  enemy: EnemyEntity,
+  dps: number,
+  duration: number,
+  source: DamageSourceKey = 'hydra',
+): void {
+  if (enemy.hp <= 0 || dps <= 0 || duration <= 0) return;
+  enemy.burnTimer = Math.max(enemy.burnTimer, duration);
+  enemy.burnDps = Math.max(enemy.burnDps, dps);
+  enemy.burnSource = source;
+  if (enemy.burnTickTimer <= 0) {
+    enemy.burnTickTimer = 0.5;
+  }
 }
 
 export function enterRampageMode(state: GameState): boolean {
@@ -268,6 +307,8 @@ export function createGameState(
     projectiles: [],
     pendingMeteors: [],
     burnZones: [],
+    stormZones: [],
+    avalanches: [],
     lootboxes: [],
     lootboxSpawnTimer: 24,
     lootBuffs: {
@@ -320,26 +361,39 @@ export function getTowerByPlot(state: GameState, plotId: string): TowerEntity | 
   return state.towers.find((t) => t.plotId === plotId);
 }
 
-export function getMaxTowerLevel(tower: TowerEntity): number {
-  return tower.type === 'barracks' ? 6 : 5;
+export function getMaxTowerLevel(_tower: TowerEntity): number {
+  return 5;
 }
 
 export function getTowerStats(tower: TowerEntity) {
-  if (tower.type === 'archer' && tower.level >= 4 && (tower.specialization === 'multishot' || tower.specialization === 'rapid')) {
-    const spec = ARCHER_SPECIALIZATIONS[tower.specialization];
-    return tower.level >= 5 ? spec.lv5Stats : spec.stats;
-  }
-  if (tower.type === 'hydra' && tower.level >= 4 && (tower.specialization === 'fireblast' || tower.specialization === 'tri_hydra')) {
-    const spec = HYDRA_SPECIALIZATIONS[tower.specialization];
-    return tower.level >= 5 ? spec.lv5Stats : spec.stats;
+  if (tower.level >= 3 && tower.specialization) {
+    const spec =
+      tower.type === 'archer' && (tower.specialization === 'multishot' || tower.specialization === 'rapid')
+        ? ARCHER_SPECIALIZATIONS[tower.specialization]
+        : tower.type === 'artillery' &&
+            (tower.specialization === 'machine_cannon' || tower.specialization === 'tank_cannon')
+          ? ARTILLERY_SPECIALIZATIONS[tower.specialization]
+          : tower.type === 'hydra' && (tower.specialization === 'fireblast' || tower.specialization === 'tri_hydra')
+            ? HYDRA_SPECIALIZATIONS[tower.specialization]
+            : null;
+    if (spec) {
+      if (tower.level >= 5) return spec.lv5Stats;
+      if (tower.level === 4) return spec.lv4Stats;
+      return spec.lv3Stats;
+    }
   }
   const levels = TOWER_DEFS[tower.type].levels;
   return levels[Math.min(levels.length - 1, tower.level - 1)];
 }
 
 export function getNextTowerStats(tower: TowerEntity) {
-  if ((tower.type === 'archer' || tower.type === 'hydra') && tower.level === 4 && tower.specialization) {
-    return TOWER_SPECIALIZATIONS[tower.specialization].lv5Stats;
+  if (
+    (tower.type === 'archer' || tower.type === 'artillery' || tower.type === 'hydra') &&
+    tower.specialization &&
+    (tower.level === 3 || tower.level === 4)
+  ) {
+    const spec = TOWER_SPECIALIZATIONS[tower.specialization];
+    return tower.level === 3 ? spec.lv4Stats : spec.lv5Stats;
   }
   const levels = TOWER_DEFS[tower.type].levels;
   if (tower.level < levels.length) {
@@ -349,7 +403,7 @@ export function getNextTowerStats(tower: TowerEntity) {
 }
 
 export function canSpecializeTower(tower: TowerEntity): boolean {
-  return (tower.type === 'archer' || tower.type === 'hydra') && tower.level === 3;
+  return (tower.type === 'archer' || tower.type === 'artillery' || tower.type === 'hydra') && tower.level === 2;
 }
 
 export function getUpgradeCost(tower: TowerEntity): number | null {
@@ -364,18 +418,49 @@ export function specializeArcherTower(
 ): boolean {
   if (state.status !== 'playing') return false;
   const tower = state.towers.find((t) => t.id === towerId);
-  if (!tower || tower.type !== 'archer' || tower.level !== 3) return false;
+  if (!tower || tower.type !== 'archer' || tower.level !== 2) return false;
 
   const specDef = ARCHER_SPECIALIZATIONS[spec];
-  if (state.gold < specDef.stats.cost) return false;
+  if (state.gold < specDef.lv3Stats.cost) return false;
 
-  state.gold -= specDef.stats.cost;
-  tower.level = 4;
+  state.gold -= specDef.lv3Stats.cost;
+  tower.level = 3;
   tower.specialization = spec;
-  tower.totalInvested += specDef.stats.cost;
-  tower.maxCooldown = 1 / specDef.stats.fireRate;
+  tower.totalInvested += specDef.lv3Stats.cost;
+  tower.maxCooldown = 1 / specDef.lv3Stats.fireRate;
   tower.cooldown = Math.min(tower.cooldown, tower.maxCooldown);
-  tower.secondaryCooldown = 0.5; // Ready Lv.4 Windblast Knockback quickly!
+  tower.secondaryCooldown = Math.min(tower.secondaryCooldown, 0.5);
+
+  state.events.push({
+    type: 'tower_upgraded',
+    towerId: tower.id,
+    towerType: tower.type,
+    level: tower.level,
+    x: tower.x,
+    y: tower.y,
+  });
+  return true;
+}
+
+export function specializeArtilleryTower(
+  state: GameState,
+  towerId: number,
+  spec: ArtillerySpecialization,
+): boolean {
+  if (state.status !== 'playing') return false;
+  const tower = state.towers.find((t) => t.id === towerId);
+  if (!tower || tower.type !== 'artillery' || tower.level !== 2) return false;
+
+  const specDef = ARTILLERY_SPECIALIZATIONS[spec];
+  if (state.gold < specDef.lv3Stats.cost) return false;
+
+  state.gold -= specDef.lv3Stats.cost;
+  tower.level = 3;
+  tower.specialization = spec;
+  tower.totalInvested += specDef.lv3Stats.cost;
+  tower.maxCooldown = 1 / specDef.lv3Stats.fireRate;
+  tower.cooldown = Math.min(tower.cooldown, tower.maxCooldown);
+  tower.secondaryCooldown = Math.min(tower.secondaryCooldown, 0.5);
 
   state.events.push({
     type: 'tower_upgraded',
@@ -395,21 +480,21 @@ export function specializeHydraTower(
 ): boolean {
   if (state.status !== 'playing') return false;
   const tower = state.towers.find((t) => t.id === towerId);
-  if (!tower || tower.type !== 'hydra' || tower.level !== 3) return false;
+  if (!tower || tower.type !== 'hydra' || tower.level !== 2) return false;
 
   const specDef = HYDRA_SPECIALIZATIONS[spec];
-  if (state.gold < specDef.stats.cost) return false;
+  if (state.gold < specDef.lv3Stats.cost) return false;
 
-  state.gold -= specDef.stats.cost;
-  tower.level = 4;
+  state.gold -= specDef.lv3Stats.cost;
+  tower.level = 3;
   tower.specialization = spec;
-  tower.totalInvested += specDef.stats.cost;
-  tower.maxCooldown = 1 / specDef.stats.fireRate;
+  tower.totalInvested += specDef.lv3Stats.cost;
+  tower.maxCooldown = 1 / specDef.lv3Stats.fireRate;
   tower.cooldown = Math.min(tower.cooldown, tower.maxCooldown);
-  tower.secondaryCooldown = 0.5; // Ready Lv.4 Inferno Nova quickly!
+  tower.secondaryCooldown = Math.min(tower.secondaryCooldown, 0.5);
 
   if (spec === 'tri_hydra') {
-    const heads = specDef.stats.independentHeads ?? 3;
+    const heads = specDef.lv3Stats.independentHeads ?? 3;
     tower.headCooldowns = Array.from({ length: heads }, (_, i) => i * 0.14);
     tower.headFireAnims = Array.from({ length: heads }, () => 0);
     tower.headAimAngles = Array.from({ length: heads }, () => 0);
@@ -433,6 +518,9 @@ export function specializeTower(
 ): boolean {
   if (spec === 'multishot' || spec === 'rapid') {
     return specializeArcherTower(state, towerId, spec);
+  }
+  if (spec === 'machine_cannon' || spec === 'tank_cannon') {
+    return specializeArtilleryTower(state, towerId, spec);
   }
   return specializeHydraTower(state, towerId, spec);
 }
@@ -641,7 +729,8 @@ export function buildTower(state: GameState, plotId: string, type: TowerType): T
     totalInvested: cost,
     cooldown: 0.15,
     maxCooldown: def.levels[0].fireRate > 0 ? 1 / def.levels[0].fireRate : 1,
-    secondaryCooldown: 0.2,
+    secondaryCooldown: type === 'ice' ? 0.2 : 1.0,
+    ultimateCooldown: 1.5,
     fireAnim: 0,
     aimAngle: 0,
   };
@@ -680,14 +769,14 @@ export function upgradeTower(state: GameState, towerId: number): boolean {
   if (cost === null || state.gold < cost) return false;
 
   state.gold -= cost;
-  tower.level = (tower.level + 1) as 1 | 2 | 3 | 4 | 5 | 6;
+  tower.level = (tower.level + 1) as 1 | 2 | 3 | 4 | 5;
   tower.totalInvested += cost;
   const nextStats = getTowerStats(tower);
   tower.maxCooldown = nextStats.fireRate > 0 ? 1 / nextStats.fireRate : 1;
   tower.cooldown = Math.min(tower.cooldown, tower.maxCooldown);
-  if (tower.level === 4 && tower.type !== 'ice') {
-    // Ready newly unlocked Lv.4 active spell quickly!
-    tower.secondaryCooldown = 0.5;
+  if (tower.level === 5) {
+    // Ready newly unlocked Lv.5 Ultimate quickly so players feel it right away!
+    tower.ultimateCooldown = 1.2;
   }
 
   if (tower.type === 'barracks') {
@@ -960,6 +1049,8 @@ export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): En
     freezeTimer: 0,
     stunTimer: 0,
     burnTimer: 0,
+    burnDps: 0,
+    burnTickTimer: 0,
     shockTimer: 0,
     facing: start.dx >= 0 ? 1 : -1,
     hurtFlash: 0,
@@ -1646,17 +1737,106 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
   }
 
-  // 4. Tower attacks (Archer, Ice Frost Nova + Icicle Spear, Mage Chain Lightning, Artillery)
-  const lootAtkDt = dt * getLootboxAttackSpeedMult(state);
+  // 3d. Mage Lv.5 Ultimate: Active Lightning Storm Zones (3s continuous multi-bolt AoE!)
+  for (let i = state.stormZones.length - 1; i >= 0; i--) {
+    const sz = state.stormZones[i];
+    sz.remaining -= dt;
+    sz.strikeTimer -= dt;
+    if (sz.strikeTimer <= 0) {
+      sz.strikeTimer += 0.28;
+      const inStorm: EnemyEntity[] = [];
+      for (let j = 0; j < state.enemies.length; j++) {
+        const e = state.enemies[j];
+        if (e.hp <= 0) continue;
+        const rSum = sz.radius + e.radius;
+        const dx = e.x - sz.x;
+        const dy = e.y - sz.y;
+        if (dx * dx + dy * dy <= rSum * rSum) {
+          inStorm.push(e);
+        }
+      }
+      if (inStorm.length > 0) {
+        // Strike up to 3 enemies inside the storm per pulse
+        const strikeCount = Math.min(3, inStorm.length);
+        for (let k = 0; k < strikeCount; k++) {
+          const pick = inStorm[(Math.floor(simulationRng() * inStorm.length) + k) % inStorm.length];
+          if (pick.hp <= 0) continue;
+          const sx = pick.x;
+          const sy = pick.y - (pick.flying ? 26 : 8);
+          damageEnemy(state, pick, sz.damagePerStrike, 'magic', true, undefined, sz.critChance, 'mage');
+          if (pick.hp > 0) {
+            applyEnemyStun(state, pick, 0.35);
+          }
+          state.events.push({ type: 'ult_mage_storm_bolt', x: sz.x, y: sz.y, targetX: sx, targetY: sy });
+        }
+      } else {
+        // Ambient crackle strike inside the storm cloud even between packs
+        const a = simulationRng() * Math.PI * 2;
+        const r = simulationRng() * sz.radius * 0.75;
+        state.events.push({
+          type: 'ult_mage_storm_bolt',
+          x: sz.x,
+          y: sz.y,
+          targetX: sz.x + Math.cos(a) * r,
+          targetY: sz.y + Math.sin(a) * r,
+        });
+      }
+    }
+    if (sz.remaining <= 0) {
+      state.stormZones.splice(i, 1);
+    }
+  }
+
+  // 3e. Ice Lv.5 Ultimate: Rolling Avalanche Giant Snowballs (line of fire + 1s freeze!)
+  for (let i = state.avalanches.length - 1; i >= 0; i--) {
+    const av = state.avalanches[i];
+    const stepD = av.speed * dt;
+    av.x += Math.cos(av.angle) * stepD;
+    av.y += Math.sin(av.angle) * stepD;
+    av.distanceTraveled += stepD;
+
+    const hitSet = new Set(av.hitEnemyIds);
+    for (let j = 0; j < state.enemies.length; j++) {
+      const e = state.enemies[j];
+      if (e.hp <= 0 || hitSet.has(e.id)) continue;
+      const rSum = av.radius + e.radius;
+      const dx = e.x - av.x;
+      const dy = e.y - av.y;
+      if (dx * dx + dy * dy <= rSum * rSum) {
+        hitSet.add(e.id);
+        av.hitEnemyIds.push(e.id);
+        e.freezeTimer = Math.max(e.freezeTimer, av.freezeDuration);
+        const appliedSlow = av.slowFactor * (1 - e.slowResist);
+        e.slowFactor = Math.max(e.slowFactor, appliedSlow);
+        e.slowTimer = Math.max(e.slowTimer, av.slowDuration * (1 - e.slowResist * 0.35));
+        state.events.push({ type: 'enemy_frozen', x: e.x, y: e.y, duration: av.freezeDuration });
+        damageEnemy(state, e, av.damage, 'frost', true, undefined, av.critChance, 'ice');
+      }
+    }
+
+    if (av.distanceTraveled >= av.maxDistance) {
+      state.avalanches.splice(i, 1);
+    }
+  }
+
+  // 4. Tower attacks (Standardized Lv.1-5 Basic + Secondary + Lv.5 Ultimate!)
+  const lootSpeedMult = getLootboxAttackSpeedMult(state);
+  const shinobiSpeedMult = getShinobiAuraSpeedMult(state);
+  const shinobiCritBonus = getShinobiAuraCritBonus(state);
+  const lootAtkDt = dt * lootSpeedMult * shinobiSpeedMult;
   for (const tower of state.towers) {
     const def = TOWER_DEFS[tower.type];
     const stats = getTowerStats(tower);
+    const effCrit = Math.min(0.85, (stats.critChance ?? CRIT_CHANCE) + shinobiCritBonus);
 
     tower.cooldown = Math.max(0, tower.cooldown - (tower.type === 'ice' ? dt : lootAtkDt));
     tower.secondaryCooldown = Math.max(0, tower.secondaryCooldown - (tower.type === 'ice' ? lootAtkDt : dt));
+    if (tower.level >= 5 && stats.ultimateCooldown) {
+      tower.ultimateCooldown = Math.max(0, tower.ultimateCooldown - dt);
+    }
     tower.fireAnim = Math.max(0, tower.fireAnim - dt * 2.8);
 
-    // 4-0. Barracks — respawns fallen infantry up to Lv.1 (1) .. Lv.5 (5)
+    // 4-0. Barracks — respawns fallen infantry (2/4/6/8/10), Lv.1-5 Warhorn Rally (7s->6s->5s), Lv.5 Royal Charge Ultimate (10s)
     if (tower.type === 'barracks') {
       const maxTroops = stats.soldierCount ?? tower.level * 2;
       if (!tower.respawnTimers) {
@@ -1680,8 +1860,34 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         }
       }
 
-      // Barracks Lv.4+ Active Spell: WARHORN RALLY (7s CD: heals squad, grants fury buff + golden shockwave!)
-      if (tower.level >= 4 && stats.spellCooldown && tower.secondaryCooldown <= 0) {
+      // Barracks Lv.5 Ultimate: ROYAL CHARGE (10s CD: golden shockwave stun + full squad heal & fury!)
+      if (tower.level >= 5 && stats.ultimateCooldown && tower.ultimateCooldown <= 0) {
+        const rallyX = tower.rallyX ?? tower.x;
+        const rallyY = tower.rallyY ?? tower.y;
+        const ultR = stats.ultimateRadius ?? 175;
+        const squad = state.soldiers.filter((s) => s.towerId === tower.id && s.hp > 0);
+        const nearbyEnemies = state.enemies.filter(
+          (e) => e.hp > 0 && !e.flying && Math.hypot(e.x - rallyX, e.y - rallyY) <= ultR + e.radius,
+        );
+        if (nearbyEnemies.length > 0) {
+          tower.ultimateCooldown = stats.ultimateCooldown;
+          tower.fireAnim = 1.0;
+          for (const s of squad) {
+            s.hp = s.maxHp;
+            s.buffTimer = Math.max(s.buffTimer ?? 0, 5.5);
+          }
+          const ultDmg = (stats.ultimateDamage ?? 19500) * getWarriorRallyMult(state, 'barracks');
+          const stunDur = stats.ultimateDuration ?? 1.2;
+          for (const e of nearbyEnemies) {
+            damageEnemy(state, e, ultDmg, 'physical', true, undefined, effCrit, 'barracks');
+            if (e.hp > 0) applyEnemyStun(state, e, stunDur);
+          }
+          state.events.push({ type: 'ult_barracks_charge', x: rallyX, y: rallyY, radius: ultR });
+        }
+      }
+
+      // Barracks Lv.1-5 Secondary Skill: WARHORN RALLY (7s -> 6s -> 5s CD)
+      if (stats.spellCooldown && tower.secondaryCooldown <= 0) {
         const rallyX = tower.rallyX ?? tower.x;
         const rallyY = tower.rallyY ?? tower.y;
         const spellR = stats.spellRadius ?? 115;
@@ -1705,11 +1911,11 @@ export function stepSimulation(state: GameState, rawDt: number): void {
             damageEnemy(
               state,
               e,
-              (stats.spellDamage ?? 3600) * getWarriorRallyMult(state, 'barracks'),
+              (stats.spellDamage ?? 2400) * getWarriorRallyMult(state, 'barracks'),
               'physical',
               true,
               undefined,
-              stats.critChance ?? CRIT_CHANCE,
+              effCrit,
               'barracks',
             );
           }
@@ -1726,19 +1932,68 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
 
     if (tower.type === 'ice') {
-      // 4a. Frost Nova Blast (5s cooldown): freezes enemies on the spot for 1.5s, then slows them down!
+      // Ice Lv.5 Ultimate: AVALANCHE (10s CD: giant rolling snowball down a line of fire, freezing for 1s!)
+      if (tower.level >= 5 && stats.ultimateCooldown && tower.ultimateCooldown <= 0) {
+        const avTarget = selectTowerTarget(
+          state.enemies,
+          tower.x,
+          tower.y,
+          stats.range + 90,
+          tower.targeting,
+          true,
+          lanes,
+        );
+        if (avTarget) {
+          tower.ultimateCooldown = stats.ultimateCooldown;
+          tower.fireAnim = 1.0;
+          const angle = Math.atan2(avTarget.y - tower.y, avTarget.x - tower.x);
+          tower.aimAngle = angle;
+          const avId = state.nextEntityId++;
+          const maxDist = 330;
+          const avRadius = stats.ultimateRadius ?? 72;
+          state.avalanches.push({
+            id: avId,
+            fromX: tower.x,
+            fromY: tower.y - 12,
+            x: tower.x,
+            y: tower.y - 12,
+            angle,
+            speed: 360,
+            distanceTraveled: 0,
+            maxDistance: maxDist,
+            radius: avRadius,
+            damage: stats.ultimateDamage ?? 23500,
+            freezeDuration: stats.ultimateDuration ?? 1.0,
+            slowFactor: stats.slowFactor ?? 0.72,
+            slowDuration: stats.slowDuration ?? 5.5,
+            critChance: effCrit,
+            hitEnemyIds: [],
+          });
+          state.events.push({
+            type: 'ult_ice_avalanche',
+            id: avId,
+            x: tower.x,
+            y: tower.y - 12,
+            angle,
+            maxDistance: maxDist,
+            radius: avRadius,
+          });
+        }
+      }
+
+      // 4a. Ice Lv.1-5 Secondary Skill: Frost Nova Blast (7s -> 6s -> 5s CD)
       if (tower.cooldown <= 0) {
         const inRange = state.enemies.filter(
           (e) => e.hp > 0 && Math.hypot(e.x - tower.x, e.y - tower.y) <= stats.range + e.radius,
         );
         if (inRange.length > 0) {
-          tower.maxCooldown = 1 / stats.fireRate; // 5.0 seconds
+          tower.maxCooldown = stats.spellCooldown ?? (1 / stats.fireRate);
           tower.cooldown = tower.maxCooldown;
           tower.fireAnim = 1.0;
 
           const freezeDur = stats.freezeDuration ?? 1.5;
-          const baseSlow = stats.slowFactor ?? 0.38;
-          const slowDuration = stats.slowDuration ?? 3.0;
+          const baseSlow = stats.slowFactor ?? 0.44;
+          const slowDuration = stats.slowDuration ?? 3.4;
           state.events.push({ type: 'frost_nova', x: tower.x, y: tower.y, radius: stats.range, level: tower.level });
 
           for (const e of inRange) {
@@ -1747,12 +2002,12 @@ export function stepSimulation(state: GameState, rawDt: number): void {
             e.slowFactor = Math.max(e.slowFactor, appliedSlow);
             e.slowTimer = Math.max(e.slowTimer, slowDuration * (1 - e.slowResist * 0.35));
             state.events.push({ type: 'enemy_frozen', x: e.x, y: e.y, duration: freezeDur });
-            damageEnemy(state, e, stats.damage, 'frost', true, undefined, stats.critChance ?? CRIT_CHANCE, 'ice');
+            damageEnemy(state, e, stats.damage, 'frost', true, undefined, effCrit, 'ice');
           }
         }
       }
 
-      // 4b. Frost Bolt ranged projectile (available from Lv.1; bounces up to 5 enemies from Lv.4+!)
+      // 4b. Ice Basic Attack: Frost Bolt (Lv.1-2 single -> Lv.3 3-enemy bounce -> Lv.4-5 5-enemy bounce!)
       if (tower.secondaryCooldown <= 0 && stats.icicleDamage && stats.icicleFireRate) {
         const icicleCount = stats.icicleTargetCount ?? 1;
         const icicleTargets = selectTowerTargets(
@@ -1768,7 +2023,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         if (icicleTargets.length > 0) {
           tower.secondaryCooldown = 1 / stats.icicleFireRate;
           tower.aimAngle = Math.atan2(icicleTargets[0].y - tower.y, icicleTargets[0].x - tower.x);
-          const speed = stats.projectileSpeed ?? 560;
+          const speed = stats.projectileSpeed ?? 580;
           const muzzleY = tower.y - 36;
           icicleTargets.forEach((target, idx) => {
             const offsetX = icicleTargets.length > 1 ? (idx === 0 ? -12 : 12) : 0;
@@ -1777,7 +2032,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
             state.projectiles.push({
               id: state.nextEntityId++,
               kind: 'icicle',
-              variant: tower.level >= 4 ? 'lv4' : 'normal',
+              variant: tower.level >= 3 ? 'lv4' : 'normal',
               source: 'ice',
               fromX,
               fromY: muzzleY,
@@ -1788,9 +2043,9 @@ export function stepSimulation(state: GameState, rawDt: number): void {
               targetEnemyId: target.id,
               damage: stats.icicleDamage!,
               damageType: 'frost',
-              critChance: stats.critChance ?? CRIT_CHANCE,
+              critChance: effCrit,
               splashRadius: 0,
-              slowFactor: (stats.slowFactor ?? 0.42) * 0.78,
+              slowFactor: (stats.slowFactor ?? 0.44) * 0.78,
               slowDuration: (stats.slowDuration ?? 3.4) * 0.72,
               bouncesRemaining: stats.bounceCount ?? 0,
               bounceRadius: stats.bounceRadius ?? 155,
@@ -1810,23 +2065,99 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       continue;
     }
 
-    // 4b-1. Hydra Lv.4+ Active Spell: INFERNO NOVA (6.5s CD volcanic dragonfire wave)
-    if (tower.type === 'hydra' && tower.level >= 4 && stats.spellCooldown && tower.secondaryCooldown <= 0) {
-      const novaRadius = stats.spellRadius ?? 145;
+    // 4b-0. Fire (Hydra) Lv.5 Ultimate: INFERNO (10s CD: map-wide fire circle + 20 firebolts chaining up to 3 enemies with 5s burn!)
+    if (tower.type === 'hydra' && tower.level >= 5 && stats.ultimateCooldown && tower.ultimateCooldown <= 0) {
+      const aliveEnemies = state.enemies.filter((e) => e.hp > 0);
+      if (aliveEnemies.length > 0) {
+        tower.ultimateCooldown = stats.ultimateCooldown;
+        tower.fireAnim = 1.0;
+        const mapW = getMapWorldWidth(state.mapId);
+        const mapH = getMapWorldHeight(state.mapId);
+        const mapRadius = Math.hypot(mapW, mapH) * 0.72;
+        const ringDmg = stats.ultimateDamage ?? 15000;
+        const burnDur = stats.ultimateDuration ?? 5.0;
+        const burnDps = stats.burnDps ?? 2800;
+
+        // 1. Blast a massive fire circle across the entire map!
+        for (const e of aliveEnemies) {
+          if (e.hp <= 0) continue;
+          applyEnemyBurn(e, burnDps, burnDur, 'hydra');
+          damageEnemy(state, e, ringDmg, 'fire', true, undefined, effCrit, 'hydra');
+        }
+
+        // 2. Unleash 20 firebolts radially from the tower, each chaining up to 3 enemies with 5s burn!
+        const boltCount = stats.ultimateCount ?? 20;
+        const chainMax = stats.ultimateChainCount ?? 3;
+        const boltDmg = Math.round(ringDmg * 0.48);
+        const muzzleY = tower.y - 44;
+        const remainingAlive = state.enemies.filter((e) => e.hp > 0);
+        for (let b = 0; b < boltCount; b++) {
+          const ang = (Math.PI * 2 * b) / boltCount;
+          const target = remainingAlive.length > 0 ? remainingAlive[b % remainingAlive.length] : null;
+          const tx = target ? target.x : tower.x + Math.cos(ang) * 320;
+          const ty = target ? target.y - (target.flying ? 26 : 8) : muzzleY + Math.sin(ang) * 260;
+          const dist = Math.hypot(tx - tower.x, ty - muzzleY);
+          const speed = 560;
+          state.projectiles.push({
+            id: state.nextEntityId++,
+            kind: 'fireball',
+            variant: 'inferno_bolt',
+            source: 'hydra',
+            fromX: tower.x + Math.cos(ang) * 14,
+            fromY: muzzleY + Math.sin(ang) * 10,
+            x: tower.x + Math.cos(ang) * 14,
+            y: muzzleY + Math.sin(ang) * 10,
+            targetX: tx,
+            targetY: ty,
+            targetEnemyId: target ? target.id : null,
+            damage: boltDmg,
+            damageType: 'fire',
+            critChance: effCrit,
+            splashRadius: 34,
+            burnDps,
+            burnDuration: burnDur,
+            bouncesRemaining: chainMax - 1, // main hit + 2 jumps = 3 enemies!
+            bounceRadius: 185,
+            bounceDamageMult: 0.82,
+            hitEnemyIds: [],
+            speed,
+            progress: 0,
+            flightDuration: Math.max(0.16, dist / speed),
+            elapsed: 0,
+            arcHeight: 0,
+            angle: ang,
+          });
+        }
+
+        state.events.push({
+          type: 'ult_fire_inferno',
+          x: tower.x,
+          y: tower.y - 24,
+          mapRadius,
+          boltCount,
+        });
+      }
+    }
+
+    // 4b-1. Fire (Hydra) Lv.1-5 Secondary Skill: FLAME BURST (7s -> 6s -> 5s CD)
+    if (tower.type === 'hydra' && stats.spellCooldown && tower.secondaryCooldown <= 0) {
+      const novaRadius = stats.spellRadius ?? 135;
       const inNova = state.enemies.filter(
         (e) => e.hp > 0 && Math.hypot(e.x - tower.x, e.y - tower.y) <= novaRadius + e.radius,
       );
       if (inNova.length > 0) {
         tower.secondaryCooldown = stats.spellCooldown;
         tower.fireAnim = 1.0;
-        const spellDmg = stats.spellDamage ?? 7400;
+        const spellDmg = stats.spellDamage ?? 4000;
+        const burnDur = stats.burnDuration ?? 3.0;
+        const burnDps = stats.burnDps ?? 900;
         for (const e of inNova) {
-          damageEnemy(state, e, spellDmg, 'fire', true, undefined, stats.critChance ?? CRIT_CHANCE, 'hydra');
+          applyEnemyBurn(e, burnDps, burnDur, 'hydra');
+          damageEnemy(state, e, spellDmg, 'fire', true, undefined, effCrit, 'hydra');
         }
-        // Leave a scorching magma ring under the frontmost struck foe
         const lead = inNova.slice().sort((a, b) => b.pathDistance - a.pathDistance)[0];
-        if (lead && stats.burnDps && stats.burnDuration) {
-          addBurnZone(state, 'hydra', lead.x, lead.y, 68, Math.round(stats.burnDps * 1.05), stats.burnDuration);
+        if (lead && burnDps > 0) {
+          addBurnZone(state, 'hydra', lead.x, lead.y, 68, Math.round(burnDps * 0.9), burnDur);
         }
         state.events.push({
           type: 'hydra_inferno_nova',
@@ -1837,7 +2168,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       }
     }
 
-    // 4b-2. Tri-Head Hydra (Lv.4+ specialization): 3 independent fire-spitting turrets!
+    // 4b-2. Tri-Head Hydra (Lv.3+ specialization): 3 independent fire-spitting turrets!
     if (tower.type === 'hydra' && tower.specialization === 'tri_hydra') {
       const headCount = stats.independentHeads ?? 3;
       if (!tower.headCooldowns || tower.headCooldowns.length !== headCount) {
@@ -1870,7 +2201,6 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         );
         if (candidates.length === 0) continue;
 
-        // Prefer an unclaimed enemy so the 3 turrets independently engage separate foes, falling back to primary
         const target = candidates.find((c) => !claimedThisTick.has(c.id)) ?? candidates[0];
         claimedThisTick.add(target.id);
 
@@ -1900,8 +2230,8 @@ export function stepSimulation(state: GameState, rawDt: number): void {
           targetEnemyId: target.id,
           damage: stats.damage,
           damageType: 'fire',
-          critChance: stats.critChance ?? CRIT_CHANCE,
-          splashRadius: stats.splashRadius ?? 34,
+          critChance: effCrit,
+          splashRadius: stats.splashRadius ?? 54,
           burnDps: stats.burnDps,
           burnDuration: stats.burnDuration,
           speed,
@@ -1916,8 +2246,35 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       continue;
     }
 
-    // 4b-3. Archer Lv.4+ Active Spell: KNOCKBACK WINDBLAST (8s CD, pushes up to 5 enemies back!)
-    if (tower.type === 'archer' && tower.level >= 4 && stats.knockbackCooldown && tower.secondaryCooldown <= 0) {
+    // 4b-3a. Archer Lv.5 Ultimate: RAIN OF ARROWS (10s CD: wide AoE sky arrow barrage!)
+    if (tower.type === 'archer' && tower.level >= 5 && stats.ultimateCooldown && tower.ultimateCooldown <= 0) {
+      const rainTarget = selectTowerTarget(state.enemies, tower.x, tower.y, stats.range, tower.targeting, true, lanes);
+      if (rainTarget) {
+        tower.ultimateCooldown = stats.ultimateCooldown;
+        tower.fireAnim = 1.0;
+        tower.aimAngle = Math.atan2(rainTarget.y - tower.y, rainTarget.x - tower.x);
+        const rainR = stats.ultimateRadius ?? 160;
+        const rainDmg = (stats.ultimateDamage ?? 27500) * getWarriorRallyMult(state, 'archer');
+        for (const e of state.enemies) {
+          if (e.hp <= 0) continue;
+          const d = Math.hypot(e.x - rainTarget.x, e.y - rainTarget.y);
+          if (d <= rainR + e.radius) {
+            const falloff = d <= rainR * 0.6 ? 1.0 : 0.78;
+            damageEnemy(state, e, rainDmg * falloff, 'physical', true, undefined, effCrit, 'archer');
+          }
+        }
+        state.events.push({
+          type: 'ult_archer_rain',
+          x: rainTarget.x,
+          y: rainTarget.y,
+          radius: rainR,
+          arrowCount: stats.ultimateCount ?? 18,
+        });
+      }
+    }
+
+    // 4b-3b. Archer Lv.1-5 Secondary Skill: WINDBLAST (7s -> 6s -> 5s CD, knocks enemies back!)
+    if (tower.type === 'archer' && stats.knockbackCooldown && tower.secondaryCooldown <= 0) {
       const kbTargets = selectTowerTargets(
         state.enemies,
         tower.x,
@@ -1925,7 +2282,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         stats.range,
         'first',
         true,
-        stats.knockbackMaxTargets ?? 5,
+        stats.knockbackMaxTargets ?? 4,
         lanes,
       );
       if (kbTargets.length > 0) {
@@ -1934,8 +2291,9 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         const primaryKb = kbTargets[0];
         const blastAngle = Math.atan2(primaryKb.y - tower.y, primaryKb.x - tower.x);
         tower.aimAngle = blastAngle;
-        const basePush = stats.knockbackDistance ?? 115;
+        const basePush = stats.knockbackDistance ?? 85;
         const pushedTargets: { fromX: number; fromY: number; toX: number; toY: number }[] = [];
+        const kbDmg = (stats.spellDamage ?? stats.damage * 1.2) * getWarriorRallyMult(state, 'archer');
 
         for (const e of kbTargets) {
           const fromX = e.x;
@@ -1950,16 +2308,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
           e.x = newPos.x + perpX * e.laneOffset;
           e.y = newPos.y + perpY * e.laneOffset;
           pushedTargets.push({ fromX, fromY, toX: e.x, toY: e.y });
-          damageEnemy(
-            state,
-            e,
-            stats.damage * 1.15 * getWarriorRallyMult(state, 'archer'),
-            'physical',
-            true,
-            undefined,
-            stats.critChance ?? CRIT_CHANCE,
-            'archer',
-          );
+          damageEnemy(state, e, kbDmg, 'physical', true, undefined, effCrit, 'archer');
         }
 
         state.events.push({
@@ -1973,111 +2322,197 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       }
     }
 
-    // 4b-4. Mage Lv.4+ Active Spell: SKY TEMPEST (7s CD: calls down sky thunderbolts + guaranteed stun!)
-    if (tower.type === 'mage' && tower.level >= 4 && stats.spellCooldown && tower.secondaryCooldown <= 0) {
-      const tempestTargets = selectTowerTargets(
-        state.enemies,
-        tower.x,
-        tower.y,
-        stats.range,
-        tower.targeting,
-        true,
-        stats.spellMaxTargets ?? 4,
-        lanes,
-      );
-      if (tempestTargets.length > 0) {
-        tower.secondaryCooldown = stats.spellCooldown;
+    // 4b-4a. Mage Lv.5 Ultimate: LIGHTNING STORM (10s CD: 3-second large AoE thundercloud storm!)
+    if (tower.type === 'mage' && tower.level >= 5 && stats.ultimateCooldown && tower.ultimateCooldown <= 0) {
+      const stormTarget = selectTowerTarget(state.enemies, tower.x, tower.y, stats.range + 60, tower.targeting, true, lanes);
+      if (stormTarget) {
+        tower.ultimateCooldown = stats.ultimateCooldown;
         tower.fireAnim = 1.0;
-        tower.aimAngle = Math.atan2(tempestTargets[0].y - tower.y, tempestTargets[0].x - tower.x);
-        const strikes: Vec2[] = [];
-        const baseStunDur = stats.spellStunDuration ?? 1.2;
-        for (const e of tempestTargets) {
-          const sx = e.x;
-          const sy = e.y - (e.flying ? 26 : 8);
-          strikes.push({ x: sx, y: sy });
-          damageEnemy(state, e, stats.spellDamage ?? 11200, 'magic', true, undefined, stats.critChance ?? CRIT_CHANCE, 'mage');
-          if (e.hp > 0) {
-            applyEnemyStun(state, e, baseStunDur);
-          }
-        }
+        tower.aimAngle = Math.atan2(stormTarget.y - tower.y, stormTarget.x - tower.x);
+        const dur = stats.ultimateDuration ?? 3.0;
+        const rad = stats.ultimateRadius ?? 165;
+        state.stormZones.push({
+          id: state.nextEntityId++,
+          x: stormTarget.x,
+          y: stormTarget.y,
+          radius: rad,
+          damagePerStrike: stats.ultimateDamage ?? 7400,
+          remaining: dur,
+          maxDuration: dur,
+          strikeTimer: 0.05,
+          critChance: effCrit,
+        });
         state.events.push({
-          type: 'mage_tempest',
-          fromX: tower.x,
-          fromY: tower.y - 44,
-          strikes,
+          type: 'ult_mage_storm',
+          x: stormTarget.x,
+          y: stormTarget.y,
+          radius: rad,
+          duration: dur,
         });
       }
     }
 
-    // 4b-5. Artillery Lv.4+ Active Spell: MOLTEN BARRAGE (7.5s CD: fires 3 incendiary siege shells!)
-    if (tower.type === 'artillery' && tower.level >= 4 && stats.spellCooldown && tower.secondaryCooldown <= 0) {
-      const salvoCount = stats.spellMaxTargets ?? 3;
-      const salvoTargets = selectTowerTargets(
-        state.enemies,
-        tower.x,
-        tower.y,
-        stats.range,
-        tower.targeting,
-        true,
-        salvoCount,
-        lanes,
-      );
-      if (salvoTargets.length > 0) {
+    // 4b-4b. Mage Lv.1-5 Secondary Skill: THUNDER SPEAR (7s -> 6s -> 5s CD: huge single-target lightning lance!)
+    if (tower.type === 'mage' && stats.spellCooldown && tower.secondaryCooldown <= 0) {
+      const spearTarget = selectTowerTarget(state.enemies, tower.x, tower.y, stats.range, 'strongest', true, lanes);
+      if (spearTarget) {
         tower.secondaryCooldown = stats.spellCooldown;
         tower.fireAnim = 1.0;
-        const primarySalvo = salvoTargets[0];
-        tower.aimAngle = Math.atan2(primarySalvo.y - tower.y, primarySalvo.x - tower.x);
-        const speed = (stats.projectileSpeed ?? 500) * 0.92;
-        const muzzleY = tower.y - 30;
+        tower.aimAngle = Math.atan2(spearTarget.y - tower.y, spearTarget.x - tower.x);
+        const sx = spearTarget.x;
+        const sy = spearTarget.y - (spearTarget.flying ? 26 : 10);
+        damageEnemy(state, spearTarget, stats.spellDamage ?? 8200, 'magic', true, undefined, effCrit, 'mage');
+        if (spearTarget.hp > 0 && stats.spellStunDuration) {
+          applyEnemyStun(state, spearTarget, stats.spellStunDuration);
+        }
+        state.events.push({
+          type: 'mage_thunder_spear',
+          fromX: tower.x,
+          fromY: tower.y - 44,
+          toX: sx,
+          toY: sy,
+        });
+      }
+    }
+
+    // 4b-5a. Artillery Lv.5 Ultimate: CARPET BOMBARDMENT (10s CD: 6 heavy shells raining down the road!)
+    if (tower.type === 'artillery' && tower.level >= 5 && stats.ultimateCooldown && tower.ultimateCooldown <= 0) {
+      const bombRange = stats.secondaryRange ?? stats.range;
+      const bombTargets = selectTowerTargets(state.enemies, tower.x, tower.y, bombRange, tower.targeting, true, 6, lanes);
+      if (bombTargets.length > 0) {
+        tower.ultimateCooldown = stats.ultimateCooldown;
+        tower.fireAnim = 1.0;
+        const lead = bombTargets[0];
+        tower.aimAngle = Math.atan2(lead.y - tower.y, lead.x - tower.x);
+        const shellCount = stats.ultimateCount ?? 6;
+        const shellRad = stats.ultimateRadius ?? 125;
+        const shellDmg = Math.round((stats.ultimateDamage ?? 18000) * getWarriorRallyMult(state, 'artillery'));
+        const stunDur = stats.ultimateDuration ?? 0.9;
+        const muzzleY = tower.y - 32;
         const targetPts: Vec2[] = [];
 
-        for (let idx = 0; idx < salvoCount; idx++) {
-          const target = salvoTargets[idx % salvoTargets.length];
-          const spreadOffset = idx < salvoTargets.length ? 0 : (idx === 1 ? -34 : 34);
-          const aimX = target.x + spreadOffset;
-          const aimY = target.y + (idx < salvoTargets.length ? 0 : (idx % 2 === 0 ? -16 : 16));
+        const lane = lanes[lead.laneIndex];
+        for (let idx = 0; idx < shellCount; idx++) {
+          let aimX: number;
+          let aimY: number;
+          if (idx < bombTargets.length) {
+            aimX = bombTargets[idx].x;
+            aimY = bombTargets[idx].y;
+          } else {
+            const offsetDist = Math.max(24, Math.min(lane.totalLength - 24, lead.pathDistance + (idx - 2.5) * 65));
+            const pt = samplePath(lane, offsetDist);
+            aimX = pt.x;
+            aimY = pt.y;
+          }
           targetPts.push({ x: aimX, y: aimY });
           const dist = Math.hypot(aimX - tower.x, aimY - muzzleY);
-          const flightDuration = Math.max(0.22, dist / speed) + idx * 0.08;
+          const speed = 520;
           state.projectiles.push({
             id: state.nextEntityId++,
             kind: 'shell',
-            variant: 'lv4',
+            variant: 'catapult',
             source: 'artillery',
-            fromX: tower.x + (idx - 1) * 10,
+            fromX: tower.x,
             fromY: muzzleY,
-            x: tower.x + (idx - 1) * 10,
+            x: tower.x,
             y: muzzleY,
             targetX: aimX,
             targetY: aimY,
             targetEnemyId: null,
-            damage: Math.round((stats.spellDamage ?? 10200) * getWarriorRallyMult(state, 'artillery')),
+            damage: shellDmg,
             damageType: 'explosive',
-            critChance: stats.critChance ?? CRIT_CHANCE,
-            splashRadius: stats.spellRadius ?? 96,
-            burnDps: Math.round((stats.burnDps ?? 2600) * 1.15 * getWarriorRallyMult(state, 'artillery')),
-            burnDuration: (stats.burnDuration ?? 3.6) + 0.4,
+            critChance: effCrit,
+            splashRadius: shellRad,
+            stunDuration: stunDur,
+            burnDps: Math.round(3200 * getWarriorRallyMult(state, 'artillery')),
+            burnDuration: 4.5,
             speed,
             progress: 0,
-            flightDuration,
+            flightDuration: Math.max(0.24, dist / speed) + idx * 0.1,
             elapsed: 0,
-            arcHeight: Math.min(72, 34 + dist * 0.14),
+            arcHeight: Math.min(95, 48 + dist * 0.16),
             angle: Math.atan2(aimY - muzzleY, aimX - tower.x),
           });
         }
 
         state.events.push({
-          type: 'artillery_barrage',
-          fromX: tower.x,
-          fromY: muzzleY,
+          type: 'ult_artillery_bombardment',
+          x: tower.x,
+          y: muzzleY,
           targets: targetPts,
+          radius: shellRad,
         });
       }
     }
 
-    // 4b-6. Artillery Lv.4+ Staggered 3-Shot Cannon Salvo follow-up shots!
+    // 4b-5b. Artillery Lv.1-5 Secondary Skill: LONG-RANGE CATAPULT (5s -> 4.5s CD!)
+    if (tower.type === 'artillery' && stats.spellCooldown && tower.secondaryCooldown <= 0) {
+      const catRange = stats.secondaryRange ?? stats.range;
+      const catTarget = selectTowerTarget(
+        state.enemies,
+        tower.x,
+        tower.y,
+        catRange,
+        tower.targeting,
+        stats.canHitFlying ?? true,
+        lanes,
+      );
+      if (catTarget) {
+        tower.secondaryCooldown = stats.spellCooldown;
+        tower.fireAnim = 1.0;
+        const speed = 420;
+        const muzzleY = tower.y - 30;
+        const dist = Math.hypot(catTarget.x - tower.x, catTarget.y - muzzleY);
+        const flightDuration = Math.max(0.26, dist / speed);
+        let aimX = catTarget.x;
+        let aimY = catTarget.y;
+        if (catTarget.engagedBySoldierId === null && !catTarget.engagedByHero) {
+          const effSpeed = catTarget.freezeTimer > 0 || catTarget.stunTimer > 0 ? 0 : catTarget.speed * (1 - catTarget.slowFactor);
+          const lane = lanes[catTarget.laneIndex];
+          const leadDist = Math.min(lane.totalLength, catTarget.pathDistance + effSpeed * flightDuration * 0.6);
+          const leadPt = samplePath(lane, leadDist);
+          aimX = leadPt.x;
+          aimY = leadPt.y;
+        }
+        tower.aimAngle = Math.atan2(aimY - tower.y, aimX - tower.x);
+        state.projectiles.push({
+          id: state.nextEntityId++,
+          kind: 'shell',
+          variant: 'catapult',
+          source: 'artillery',
+          fromX: tower.x,
+          fromY: muzzleY,
+          x: tower.x,
+          y: muzzleY,
+          targetX: aimX,
+          targetY: aimY,
+          targetEnemyId: null,
+          damage: Math.round((stats.spellDamage ?? 6200) * getWarriorRallyMult(state, 'artillery')),
+          damageType: 'explosive',
+          critChance: effCrit,
+          splashRadius: stats.spellRadius ?? 112,
+          stunDuration: tower.level >= 3 ? 0.5 : undefined,
+          burnDps: stats.burnDps ? Math.round(stats.burnDps * getWarriorRallyMult(state, 'artillery')) : undefined,
+          burnDuration: stats.burnDuration,
+          speed,
+          progress: 0,
+          flightDuration,
+          elapsed: 0,
+          arcHeight: Math.min(108, 52 + dist * 0.2),
+          angle: Math.atan2(aimY - muzzleY, aimX - tower.x),
+        });
+        state.events.push({
+          type: 'artillery_barrage',
+          fromX: tower.x,
+          fromY: muzzleY,
+          targets: [{ x: aimX, y: aimY }],
+        });
+      }
+    }
+
+    // 4b-6. Artillery Machine Cannon Staggered 3-Shot Rapid Salvo follow-up shots!
     if (tower.type === 'artillery' && (tower.burstRemaining ?? 0) > 0) {
-      tower.burstTimer = Math.max(0, (tower.burstTimer ?? 0) - dt);
+      tower.burstTimer = Math.max(0, (tower.burstTimer ?? 0) - lootAtkDt);
       if (tower.burstTimer <= 0) {
         const burstTarget = selectTowerTarget(
           state.enemies,
@@ -2090,12 +2525,12 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         );
         if (burstTarget) {
           tower.burstRemaining = (tower.burstRemaining ?? 1) - 1;
-          tower.burstTimer = 0.22;
+          tower.burstTimer = 0.15;
           tower.fireAnim = 1.0;
-          const speed = stats.projectileSpeed ?? 520;
+          const speed = stats.projectileSpeed ?? 560;
           const muzzleY = tower.y - 24;
           const dist = Math.hypot(burstTarget.x - tower.x, burstTarget.y - muzzleY);
-          const flightDuration = Math.max(0.16, dist / speed);
+          const flightDuration = Math.max(0.14, dist / speed);
           let aimX = burstTarget.x;
           let aimY = burstTarget.y;
           if (burstTarget.engagedBySoldierId === null && !burstTarget.engagedByHero) {
@@ -2113,7 +2548,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
           state.projectiles.push({
             id: state.nextEntityId++,
             kind: 'shell',
-            variant: 'lv4',
+            variant: 'machine',
             source: 'artillery',
             fromX: tower.x,
             fromY: muzzleY,
@@ -2124,24 +2559,24 @@ export function stepSimulation(state: GameState, rawDt: number): void {
             targetEnemyId: null,
             damage: Math.round(stats.damage * getWarriorRallyMult(state, 'artillery')),
             damageType: 'explosive',
-            critChance: stats.critChance ?? CRIT_CHANCE,
-            splashRadius: stats.splashRadius ?? 126,
+            critChance: effCrit,
+            splashRadius: stats.splashRadius ?? 72,
             burnDps: stats.burnDps ? Math.round(stats.burnDps * getWarriorRallyMult(state, 'artillery')) : undefined,
             burnDuration: stats.burnDuration,
             stunDuration: stats.stunDuration,
             bouncesRemaining: stats.bounceCount ?? 0,
             bounceRadius: stats.bounceRadius ?? 74,
-            bounceDamageMult: stats.bounceDamageMult ?? 0.68,
+            bounceDamageMult: stats.bounceDamageMult ?? 0.7,
             bounceLaneIndex: burstTarget.laneIndex,
             bouncePathDist: burstTarget.pathDistance,
             speed,
             progress: 0,
             flightDuration,
             elapsed: 0,
-            arcHeight: Math.min(34, 14 + dist * 0.08),
+            arcHeight: Math.min(26, 10 + dist * 0.06),
             angle: Math.atan2(aimY - muzzleY, aimX - tower.x),
           });
-          state.events.push({ type: 'projectile_fired', kind: 'shell', x: tower.x, y: muzzleY, isHeavy: true });
+          state.events.push({ type: 'projectile_fired', kind: 'shell', x: tower.x, y: muzzleY, isHeavy: false });
         } else {
           tower.burstRemaining = 0;
         }
@@ -2150,7 +2585,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
 
     if (tower.cooldown > 0) continue;
 
-    // 4c. Mage Tower — Chain Lightning (ignores armor, hops to 1/2/3/5 enemies, -10% dmg/hop, 10% stun!)
+    // 4c. Mage Tower — Basic Lightning (Lv.1-2 single target -> Lv.3 3-target Chain -> Lv.4-5 5-target Chain!)
     if (tower.type === 'mage') {
       const primary = selectTowerTarget(
         state.enemies,
@@ -2170,7 +2605,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
 
       const maxHops = stats.chainCount ?? 1;
       const chainRadius = stats.chainRadius ?? 140;
-      const falloff = stats.chainFalloff ?? 0.1;
+      const falloff = stats.chainFalloff ?? 0.72;
       const stunChance = stats.stunChance ?? 0.1;
       const baseStunDur = stats.stunDuration ?? 1.0;
       const hitIds = new Set<number>();
@@ -2182,17 +2617,15 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         const targetPos = { x: current.x, y: current.y - (current.flying ? 28 : 10) };
         points.push(targetPos);
 
-        const hopDamage = stats.damage * Math.pow(1 - falloff, hop);
+        const hopDamage = stats.damage * Math.pow(falloff, hop);
         const curX = current.x;
         const curY = current.y;
-        damageEnemy(state, current, hopDamage, 'magic', true, undefined, stats.critChance ?? CRIT_CHANCE, 'mage');
+        damageEnemy(state, current, hopDamage, 'magic', true, undefined, effCrit, 'mage');
 
-        // 10% chance to stun struck enemies!
         if (current.hp > 0 && stunChance > 0 && simulationRng() < stunChance) {
           applyEnemyStun(state, current, baseStunDur);
         }
 
-        // Find closest remaining enemy within chainRadius for next hop
         let nextTarget: EnemyEntity | null = null;
         let bestDistSq = chainRadius * chainRadius;
         for (const candidate of state.enemies) {
@@ -2209,7 +2642,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       }
 
       state.events.push({ type: 'chain_lightning', points, level: tower.level });
-      state.events.push({ type: 'projectile_fired', kind: 'magic', x: tower.x, y: tower.y - 44, isHeavy: tower.level >= 4 });
+      state.events.push({ type: 'projectile_fired', kind: 'magic', x: tower.x, y: tower.y - 44, isHeavy: tower.level >= 3 });
       continue;
     }
 
@@ -2234,7 +2667,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     tower.aimAngle = Math.atan2(primary.y - tower.y, primary.x - tower.x);
     if (tower.type === 'artillery' && (stats.burstCount ?? 1) > 1) {
       tower.burstRemaining = (stats.burstCount ?? 1) - 1;
-      tower.burstTimer = 0.22;
+      tower.burstTimer = 0.15;
     }
 
     const kind = tower.type === 'archer' ? 'arrow' : tower.type === 'hydra' ? 'fireball' : 'shell';
@@ -2245,17 +2678,26 @@ export function stepSimulation(state: GameState, rawDt: number): void {
           ? 'rapid'
           : tower.type === 'hydra' && tower.specialization === 'fireblast'
             ? 'fireblast'
-            : tower.level >= 4
-              ? 'lv4'
-              : 'normal';
+            : tower.type === 'artillery' && tower.level <= 2
+              ? 'stone'
+              : tower.type === 'artillery' && tower.specialization === 'machine_cannon'
+                ? 'machine'
+                : tower.type === 'artillery' && tower.specialization === 'tank_cannon'
+                  ? 'tank'
+                  : tower.level >= 4
+                    ? 'lv4'
+                    : 'normal';
     const speed = stats.projectileSpeed ?? 420;
     const muzzleY = tower.type === 'hydra' ? tower.y - 44 : tower.y - 24;
 
-    targets.forEach((target, idx) => {
-      const fanOffsetX = targets.length > 1 ? (idx - (targets.length - 1) / 2) * 8 : 0;
+    // For Archer Volley Bow (5-arrow fan), always fire a 5-arrow fan even if fewer than 5 unique enemies are in range
+    const volleyCount = tower.type === 'archer' && tower.specialization === 'multishot' ? maxTargets : targets.length;
+    for (let idx = 0; idx < volleyCount; idx++) {
+      const target = targets[idx % targets.length];
+      const fanOffsetX = volleyCount > 1 ? (idx - (volleyCount - 1) / 2) * 7 : 0;
       const fromX = tower.x + fanOffsetX;
       const dist = Math.hypot(target.x - fromX, target.y - muzzleY);
-      const flightDuration = Math.max(0.16, dist / speed);
+      const flightDuration = Math.max(0.15, dist / speed);
 
       let aimX = target.x;
       let aimY = target.y;
@@ -2269,9 +2711,13 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       }
 
       const shellArc =
-        variant === 'lv4'
-          ? Math.min(34, 14 + dist * 0.08) // Lv.4 Siege Cannon fires a fast, flatter heavy cannonball!
-          : Math.min(95, 42 + dist * 0.22);
+        variant === 'machine'
+          ? Math.min(26, 10 + dist * 0.06)
+          : variant === 'tank' || variant === 'lv4'
+            ? Math.min(34, 14 + dist * 0.08)
+            : variant === 'stone'
+              ? Math.min(46, 20 + dist * 0.14)
+              : Math.min(95, 42 + dist * 0.22);
 
       state.projectiles.push({
         id: state.nextEntityId++,
@@ -2287,14 +2733,14 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         targetEnemyId: kind === 'shell' ? null : target.id,
         damage: Math.round(stats.damage * getWarriorRallyMult(state, tower.type)),
         damageType: def.damageType,
-        critChance: stats.critChance ?? CRIT_CHANCE,
+        critChance: effCrit,
         splashRadius: stats.splashRadius ?? 0,
         burnDps: stats.burnDps ? Math.round(stats.burnDps * getWarriorRallyMult(state, tower.type)) : undefined,
         burnDuration: stats.burnDuration,
         stunDuration: kind === 'shell' ? stats.stunDuration : undefined,
         bouncesRemaining: kind === 'shell' ? (stats.bounceCount ?? 0) : 0,
         bounceRadius: kind === 'shell' ? (stats.bounceRadius ?? 74) : undefined,
-        bounceDamageMult: kind === 'shell' ? (stats.bounceDamageMult ?? 0.68) : undefined,
+        bounceDamageMult: kind === 'shell' ? (stats.bounceDamageMult ?? 0.7) : undefined,
         bounceLaneIndex: kind === 'shell' ? target.laneIndex : undefined,
         bouncePathDist: kind === 'shell' ? target.pathDistance : undefined,
         speed,
@@ -2304,14 +2750,14 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         arcHeight: kind === 'shell' ? shellArc : kind === 'arrow' ? Math.min(26, dist * 0.08) : 0,
         angle: Math.atan2(aimY - muzzleY, aimX - fromX),
       });
-    });
+    }
 
     state.events.push({
       type: 'projectile_fired',
       kind,
       x: tower.x,
       y: muzzleY,
-      isHeavy: variant === 'lv4' || variant === 'fireblast',
+      isHeavy: variant === 'tank' || variant === 'lv4' || variant === 'fireblast',
     });
   }
 
@@ -2338,9 +2784,12 @@ export function stepSimulation(state: GameState, rawDt: number): void {
           const d = Math.hypot(enemy.x - p.targetX, enemy.y - p.targetY);
           if (d <= p.splashRadius + enemy.radius) {
             const falloff = d <= p.splashRadius * 0.5 ? 1 : 0.7;
-            // Lv.4 Siege Cannon shells deal full blast damage to flying mobs; Lv.1-3 flak clips air for 60%
-            const airMult = enemy.flying ? (p.variant === 'lv4' ? 1.0 : 0.6) : 1.0;
+            // Machine/Tank/Catapult shells deal full blast damage to flying mobs; Lv.1-2 stone flak clips air for 60%
+            const airMult = enemy.flying ? (p.variant === 'stone' ? 0.6 : 1.0) : 1.0;
             damageEnemy(state, enemy, p.damage * falloff * airMult, p.damageType, true, undefined, p.critChance ?? CRIT_CHANCE, p.source ?? 'artillery');
+            if (enemy.hp > 0 && p.burnDps && p.burnDuration) {
+              applyEnemyBurn(enemy, p.burnDps * 0.6, p.burnDuration, p.source ?? 'artillery');
+            }
             if (enemy.hp > 0 && p.stunDuration && p.stunDuration > 0) {
               applyEnemyStun(state, enemy, p.stunDuration);
             }
@@ -2426,6 +2875,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         const impactY = target ? target.y : p.targetY;
         const splashR = p.splashRadius > 0 ? p.splashRadius : 36;
         const isLargeBlast = p.variant === 'fireblast';
+        const isInfernoBolt = p.variant === 'inferno_bolt';
         state.events.push({
           type: 'explosion',
           x: impactX,
@@ -2439,19 +2889,63 @@ export function stepSimulation(state: GameState, rawDt: number): void {
           const d = Math.hypot(enemy.x - impactX, enemy.y - impactY);
           if (d <= splashR + enemy.radius) {
             const falloff = target && enemy.id === target.id ? 1.0 : d <= splashR * 0.55 ? 1.0 : 0.72;
+            if (p.burnDps && p.burnDuration) {
+              applyEnemyBurn(enemy, p.burnDps, p.burnDuration, p.source ?? 'hydra');
+            }
             damageEnemy(state, enemy, p.damage * falloff, 'fire', true, undefined, p.critChance ?? CRIT_CHANCE, p.source ?? 'hydra');
           }
         }
-        if (p.burnDps && p.burnDuration) {
+        if (!isInfernoBolt && p.burnDps && p.burnDuration) {
           addBurnZone(
             state,
             p.source ?? 'hydra',
             impactX,
             impactY,
             isLargeBlast ? splashR * 0.72 : Math.max(24, splashR * 0.62),
-            p.burnDps,
+            Math.round(p.burnDps * 0.65),
             p.burnDuration,
           );
+        }
+        // Fire Lv.5 Inferno firebolts chain up to 3 enemies each, inflicting 5s burn!
+        if (isInfernoBolt && (p.bouncesRemaining ?? 0) > 0) {
+          const hitSet = new Set(p.hitEnemyIds ?? []);
+          if (target) hitSet.add(target.id);
+          const bounceR = p.bounceRadius ?? 185;
+          let nextTarget: EnemyEntity | null = null;
+          let bestDistSq = bounceR * bounceR;
+          for (const candidate of state.enemies) {
+            if (candidate.hp <= 0 || hitSet.has(candidate.id)) continue;
+            const bdx = candidate.x - impactX;
+            const bdy = candidate.y - impactY;
+            const dSq = bdx * bdx + bdy * bdy;
+            if (dSq <= bestDistSq) {
+              bestDistSq = dSq;
+              nextTarget = candidate;
+            }
+          }
+          if (nextTarget) {
+            const tx = nextTarget.x;
+            const ty = nextTarget.y - (nextTarget.flying ? 26 : 8);
+            const bDist = Math.hypot(tx - impactX, ty - impactY);
+            state.projectiles.push({
+              ...p,
+              id: state.nextEntityId++,
+              fromX: impactX,
+              fromY: impactY,
+              x: impactX,
+              y: impactY,
+              targetX: tx,
+              targetY: ty,
+              targetEnemyId: nextTarget.id,
+              damage: Math.round(p.damage * (p.bounceDamageMult ?? 0.82)),
+              bouncesRemaining: (p.bouncesRemaining ?? 1) - 1,
+              hitEnemyIds: Array.from(hitSet),
+              elapsed: 0,
+              progress: 0,
+              flightDuration: Math.max(0.08, bDist / p.speed),
+              angle: Math.atan2(ty - impactY, tx - impactX),
+            });
+          }
         }
       } else if (p.kind === 'magic' && p.splashRadius > 0) {
         const impactX = target ? target.x : p.targetX;
@@ -2726,6 +3220,21 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
     if (e.burnTimer > 0) {
       e.burnTimer = Math.max(0, e.burnTimer - dt);
+      if (e.burnDps > 0) {
+        e.burnTickTimer -= dt;
+        if (e.burnTickTimer <= 0) {
+          e.burnTickTimer += 0.5;
+          damageEnemy(state, e, e.burnDps * 0.5, 'fire', false, undefined, 0, e.burnSource ?? 'hydra');
+          if (e.hp <= 0) {
+            state.enemies.splice(i, 1);
+            continue;
+          }
+        }
+      }
+      if (e.burnTimer <= 0) {
+        e.burnDps = 0;
+        e.burnTickTimer = 0;
+      }
     }
     if (e.shockTimer > 0) {
       e.shockTimer = Math.max(0, e.shockTimer - dt);
@@ -3044,6 +3553,15 @@ function stepHero(state: GameState, dt: number): void {
     }
   }
 
+  // Shinobi Lv.5+ Map-Wide Shadow Tempo Aura timer (Crit Rate + Attack Speed for ALL towers including Mages!)
+  if (h.shadowAuraActiveTimer > 0) {
+    h.shadowAuraActiveTimer = Math.max(0, h.shadowAuraActiveTimer - dt);
+    if (h.shadowAuraActiveTimer <= 0) {
+      h.shadowAuraCritBonus = 0;
+      h.shadowAuraSpeedBonus = 0;
+    }
+  }
+
   if (!h.alive) {
     h.respawnTimer -= dt;
     if (h.respawnTimer <= 0) {
@@ -3098,6 +3616,25 @@ function stepHero(state: GameState, dt: number): void {
         y: h.y,
         bonusPct: Math.round(h.rallyDamageBonus * 100),
         duration: WARRIOR_RALLY_DURATION,
+      });
+    }
+  }
+
+  // Shinobi Lv.5+ Map-Wide Shadow Tempo Aura: boosts Crit Rate & Attack Speed of ALL towers (including Mages!)
+  if (h.heroId === 'ninja' && h.level >= SHINOBI_AURA_UNLOCK_LEVEL) {
+    h.shadowAuraCooldown = Math.max(0, h.shadowAuraCooldown - dt);
+    if (h.shadowAuraCooldown <= 0) {
+      h.shadowAuraCooldown = SHINOBI_AURA_COOLDOWN;
+      h.shadowAuraActiveTimer = SHINOBI_AURA_DURATION;
+      h.shadowAuraCritBonus = getShinobiCritBonus(h.level);
+      h.shadowAuraSpeedBonus = getShinobiSpeedBonus(h.level);
+      state.events.push({
+        type: 'hero_shinobi_aura',
+        x: h.x,
+        y: h.y,
+        critPct: Math.round(h.shadowAuraCritBonus * 100),
+        speedPct: Math.round(h.shadowAuraSpeedBonus * 100),
+        duration: SHINOBI_AURA_DURATION,
       });
     }
   }
