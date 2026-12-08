@@ -23,6 +23,13 @@ import {
 } from '../render/spriteManager.ts';
 import { soundEngine } from '../audio/soundEngine.ts';
 import { FONT_DISPLAY, FONT_UI, setupRetinaCamera, TEXT_RESOLUTION } from '../ui/typography.ts';
+import {
+  canToggleFullscreen,
+  getViewportMetrics,
+  subscribeViewportMetrics,
+  toggleLandscapeFullscreen,
+  type ViewportMetrics,
+} from '../ui/viewport.ts';
 
 interface EmberParticle {
   x: number;
@@ -43,12 +50,20 @@ const LOADING_STAGES = [
   'Summoning Realm Heroes...',
 ];
 
-const LOADING_GAMEPLAY_TIPS = [
-  'Tip: Combine Ice + Fire towers to trigger Thermal Shock (+22% burst & -25% armor shred).',
-  'Tip: Hit Frozen enemies with Archers or Artillery to trigger Shatter (+30% brittle damage).',
-  'Tip: Combine Ice + Mage Lightning for Superconduct (+25% damage & bonus conductive arc).',
+const LOADING_GAMEPLAY_TIPS_DESKTOP = [
+  'Tip: Combine Ice + Fire towers to trigger Thermal Shock (scalding steam burst & armor shred).',
+  'Tip: Hit Frozen enemies with Archers or Artillery to trigger Shatter brittle bonus damage.',
+  'Tip: Combine Ice + Mage Lightning for Superconduct bonus damage & conductive chain arc.',
   'Tip: Press F in battle to cycle 1x / 2x / 3x speed, or H to reposition your Hero.',
   'Tip: Click the red Skull (or press Space) early for bonus gold and faster spell cooldowns.',
+];
+
+const LOADING_GAMEPLAY_TIPS_TOUCH = [
+  'Tip: Tap a tower once to preview its attack range & stats, then tap again to build!',
+  'Tip: Pinch with two fingers (or use +/-) to zoom in and drag to pan across large maps.',
+  'Tip: Combine Ice + Fire for Thermal Shock, Ice + Archer/Cannon for Shatter, or Ice + Mage for Superconduct.',
+  'Tip: Tap your Hero on the map or bottom dock to reposition them anywhere during battle.',
+  'Tip: Tap the glowing red Skull early for bonus gold and faster spell cooldowns!',
 ];
 
 // Coordinates matching the 4 torchlit battlements & glowing gate on title-backdrop.jpg (1280x720 display space)
@@ -95,6 +110,8 @@ export class TitleScene extends Phaser.Scene {
   private selectedMap: MapId = 'highlands';
   private selectedDiff: DifficultyId = 'normal';
   private selectedHero: HeroId = 'gerald';
+  private vp: ViewportMetrics = getViewportMetrics();
+  private unsubscribeViewport?: () => void;
 
   constructor() {
     super('title');
@@ -102,6 +119,7 @@ export class TitleScene extends Phaser.Scene {
 
   init(): void {
     const saved = loadProgress();
+    this.vp = getViewportMetrics();
     this.selectedMap = saved.lastMapId;
     this.selectedDiff = saved.lastDifficulty;
     this.selectedHero = saved.lastHeroId;
@@ -110,7 +128,8 @@ export class TitleScene extends Phaser.Scene {
     this.assetsLoaded = false;
     this.introReady = false;
     this.loadStartTime = performance.now();
-    this.tipIndex = Math.floor(Math.random() * LOADING_GAMEPLAY_TIPS.length);
+    const tips = this.vp.isTouch ? LOADING_GAMEPLAY_TIPS_TOUCH : LOADING_GAMEPLAY_TIPS_DESKTOP;
+    this.tipIndex = Math.floor(Math.random() * tips.length);
     this.lightningTimer = 2.4;
     this.lightningAlpha = 0;
     this.backdropImage = undefined;
@@ -160,8 +179,31 @@ export class TitleScene extends Phaser.Scene {
     this.menuContainer = this.add.container(0, 0).setDepth(28).setAlpha(0).setVisible(false);
     this.buildTitleMenuUi();
 
-    this.heroModal = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(42).setVisible(false);
-    this.stageModal = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(48).setVisible(false);
+    const modalOffsetY = -Math.round(this.vp.safeBottomGame * 0.35);
+    this.heroModal = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2 + modalOffsetY).setDepth(42).setVisible(false);
+    this.stageModal = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2 + modalOffsetY).setDepth(48).setVisible(false);
+
+    this.unsubscribeViewport = subscribeViewportMetrics((next) => {
+      const prevBottom = this.vp.safeBottomGame;
+      const prevCompact = this.vp.isCompactMobile;
+      this.vp = next;
+      if (
+        (Math.abs(next.safeBottomGame - prevBottom) >= 4 || next.isCompactMobile !== prevCompact) &&
+        this.scene.isActive()
+      ) {
+        const nextModalY = GAME_HEIGHT / 2 - Math.round(next.safeBottomGame * 0.35);
+        this.heroModal.setY(nextModalY);
+        this.stageModal.setY(nextModalY);
+        this.loadContainer.setY(578 - Math.round(next.safeBottomGame * 0.75));
+        this.menuContainer.removeAll(true);
+        this.buildTitleMenuUi();
+      }
+    });
+
+    this.events.once('shutdown', () => {
+      this.unsubscribeViewport?.();
+      this.unsubscribeViewport = undefined;
+    });
 
     // Unlock audio and start soft title theme on first pointer interaction
     this.input.once('pointerdown', () => {
@@ -356,7 +398,9 @@ export class TitleScene extends Phaser.Scene {
   }
 
   private buildLoadingOverlay(): void {
-    this.loadContainer = this.add.container(GAME_WIDTH / 2, 578).setDepth(30);
+    this.loadContainer = this.add
+      .container(GAME_WIDTH / 2, 578 - Math.round(this.vp.safeBottomGame * 0.75))
+      .setDepth(30);
 
     const panelW = 640;
     const panelH = 122;
@@ -394,10 +438,11 @@ export class TitleScene extends Phaser.Scene {
       })
       .setOrigin(1, 0.5);
 
+    const tips = this.vp.isTouch ? LOADING_GAMEPLAY_TIPS_TOUCH : LOADING_GAMEPLAY_TIPS_DESKTOP;
     this.loadTipText = this.add
-      .text(0, 36, LOADING_GAMEPLAY_TIPS[this.tipIndex], {
+      .text(0, 36, tips[this.tipIndex % tips.length], {
         fontFamily: FONT_UI,
-        fontSize: '12px',
+        fontSize: this.vp.isCompactMobile ? '13px' : '12px',
         color: '#c9d4e2',
         align: 'center',
         wordWrap: { width: panelW - 56 },
@@ -484,12 +529,15 @@ export class TitleScene extends Phaser.Scene {
 
   private buildTitleMenuUi(): void {
     const cx = GAME_WIDTH / 2;
+    const compact = this.vp.isCompactMobile;
+    const safeB = this.vp.safeBottomGame;
+    const safeR = this.vp.safeRightGame;
 
-    // Subtle version stamp in the bottom-right corner
+    // Subtle version stamp in the bottom-right corner (lifted clear of iPhone Home Indicator)
     const verTxt = this.add
-      .text(GAME_WIDTH - 18, GAME_HEIGHT - 14, `v${GAME_VERSION}`, {
+      .text(GAME_WIDTH - 18 - safeR, GAME_HEIGHT - 14 - safeB, `v${GAME_VERSION}`, {
         fontFamily: FONT_UI,
-        fontSize: '12px',
+        fontSize: compact ? '13px' : '12px',
         color: '#b8aa8c',
         stroke: '#0a0c10',
         strokeThickness: 3,
@@ -498,9 +546,10 @@ export class TitleScene extends Phaser.Scene {
       .setOrigin(1, 1);
 
     // Primary PLAY button -> opens the dedicated Choose Your Hero screen!
-    const playY = 548;
-    const playW = 312;
-    const playH = 64;
+    const liftY = Math.round(safeB * 0.85);
+    const playY = 548 - liftY;
+    const playW = compact ? 336 : 312;
+    const playH = compact ? 68 : 64;
     const playG = this.add.graphics();
     const drawPlay = (hover: boolean) => {
       playG.clear();
@@ -518,7 +567,7 @@ export class TitleScene extends Phaser.Scene {
     const playTxt = this.add
       .text(cx, playY, 'PLAY', {
         fontFamily: FONT_DISPLAY,
-        fontSize: '26px',
+        fontSize: compact ? '28px' : '26px',
         fontStyle: '800',
         color: '#ffffff',
         stroke: '#102916',
@@ -528,7 +577,7 @@ export class TitleScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    const playZone = this.add.zone(cx, playY, playW, playH).setInteractive({ useHandCursor: true });
+    const playZone = this.add.zone(cx, playY, playW, playH + 6).setInteractive({ useHandCursor: true });
     playZone.on('pointerover', () => {
       drawPlay(true);
       playTxt.setScale(1.04);
@@ -542,15 +591,18 @@ export class TitleScene extends Phaser.Scene {
       this.openHeroSelectScreen();
     });
 
-    // Secondary Stage & Difficulty button (generously wide so longest stage+difficulty never clips!) + Wiki button
-    const stageY = 626;
-    const stageW = 376;
-    const stageH = 44;
-    const wikiW = 148;
+    // Secondary Stage & Difficulty button + Wiki button (+ optional Fullscreen button on supported touch devices)
+    const showFsBtn = this.vp.isTouch && canToggleFullscreen();
+    const stageY = 626 - liftY;
+    const stageW = compact ? 392 : 376;
+    const stageH = compact ? 48 : 44;
+    const wikiW = compact ? 156 : 148;
+    const fsW = showFsBtn ? 124 : 0;
     const gap = 14;
-    const totalRowW = stageW + gap + wikiW;
+    const totalRowW = stageW + gap + wikiW + (showFsBtn ? gap + fsW : 0);
     const stageX = cx - totalRowW / 2 + stageW / 2;
-    const wikiX = cx + totalRowW / 2 - wikiW / 2;
+    const wikiX = stageX + stageW / 2 + gap + wikiW / 2;
+    const fsX = wikiX + wikiW / 2 + gap + fsW / 2;
 
     const stageG = this.add.graphics();
     const drawStageBtn = (hover: boolean) => {
@@ -565,7 +617,7 @@ export class TitleScene extends Phaser.Scene {
     const stageTxt = this.add
       .text(stageX, stageY, this.formatStageButtonText(), {
         fontFamily: FONT_UI,
-        fontSize: '13px',
+        fontSize: compact ? '14.5px' : '13px',
         fontStyle: 'bold',
         color: '#eef3f9',
         resolution: TEXT_RESOLUTION,
@@ -573,7 +625,7 @@ export class TitleScene extends Phaser.Scene {
       .setOrigin(0.5);
     this.stageBtnLabel = stageTxt;
 
-    const stageZone = this.add.zone(stageX, stageY, stageW, stageH).setInteractive({ useHandCursor: true });
+    const stageZone = this.add.zone(stageX, stageY, stageW, stageH + 6).setInteractive({ useHandCursor: true });
     stageZone.on('pointerover', () => drawStageBtn(true));
     stageZone.on('pointerout', () => drawStageBtn(false));
     stageZone.on('pointerdown', () => {
@@ -581,8 +633,8 @@ export class TitleScene extends Phaser.Scene {
       this.openStageModal();
     });
 
-    // Wiki button (opens wiki.html in a new tab)
-    const wikiH = 44;
+    // Wiki button (opens wiki.html in a new tab or navigates cleanly if popups blocked on standalone mobile)
+    const wikiH = stageH;
     const wikiG = this.add.graphics();
     const drawWikiBtn = (hover: boolean) => {
       wikiG.clear();
@@ -595,25 +647,59 @@ export class TitleScene extends Phaser.Scene {
     const wikiTxt = this.add
       .text(wikiX, stageY, '📖 Tower Wiki', {
         fontFamily: FONT_UI,
-        fontSize: '13px',
+        fontSize: compact ? '14.5px' : '13px',
         fontStyle: 'bold',
         color: '#ede9fe',
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
-    const wikiZone = this.add.zone(wikiX, stageY, wikiW, wikiH).setInteractive({ useHandCursor: true });
+    const wikiZone = this.add.zone(wikiX, stageY, wikiW, wikiH + 6).setInteractive({ useHandCursor: true });
     wikiZone.on('pointerover', () => drawWikiBtn(true));
     wikiZone.on('pointerout', () => drawWikiBtn(false));
     wikiZone.on('pointerdown', () => {
       if (typeof window !== 'undefined') {
-        window.open('wiki.html', '_blank', 'noopener,noreferrer');
+        const opened = window.open('wiki.html', '_blank', 'noopener,noreferrer');
+        if (!opened) window.location.href = 'wiki.html';
       }
     });
 
+    const extraFsNodes: Phaser.GameObjects.GameObject[] = [];
+    if (showFsBtn) {
+      const fsG = this.add.graphics();
+      const drawFsBtn = (hover: boolean) => {
+        fsG.clear();
+        fsG.fillStyle(hover ? 0x234157 : 0x162735, 0.94);
+        fsG.fillRoundedRect(fsX - fsW / 2, stageY - stageH / 2, fsW, stageH, 11);
+        fsG.lineStyle(2, hover ? 0xffe478 : 0x38bdf8, 1);
+        fsG.strokeRoundedRect(fsX - fsW / 2, stageY - stageH / 2, fsW, stageH, 11);
+      };
+      drawFsBtn(false);
+      const fsTxt = this.add
+        .text(fsX, stageY, '⛶ Fullscreen', {
+          fontFamily: FONT_UI,
+          fontSize: '13.5px',
+          fontStyle: 'bold',
+          color: '#e0f2fe',
+          resolution: TEXT_RESOLUTION,
+        })
+        .setOrigin(0.5);
+      const fsZone = this.add.zone(fsX, stageY, fsW, stageH + 6).setInteractive({ useHandCursor: true });
+      fsZone.on('pointerover', () => drawFsBtn(true));
+      fsZone.on('pointerout', () => drawFsBtn(false));
+      fsZone.on('pointerdown', () => {
+        soundEngine.unlock();
+        void toggleLandscapeFullscreen();
+      });
+      extraFsNodes.push(fsG, fsTxt, fsZone);
+    }
+
+    const hintCopy = this.vp.isTouch
+      ? 'Tap PLAY to choose your hero  ·  7 Stages · 3 Heroes · Pinch to Zoom'
+      : 'Press Enter to choose your hero  ·  7 Stages · 3 Heroes · Elemental Combos';
     const hintTxt = this.add
-      .text(cx, 680, 'Press Enter to choose your hero  ·  7 Stages · 3 Heroes · Elemental Combos', {
+      .text(cx, 680 - liftY, hintCopy, {
         fontFamily: FONT_UI,
-        fontSize: '12px',
+        fontSize: compact ? '13px' : '12px',
         color: '#d8c79e',
         stroke: '#0b0c10',
         strokeThickness: 3,
@@ -632,6 +718,7 @@ export class TitleScene extends Phaser.Scene {
       wikiG,
       wikiTxt,
       wikiZone,
+      ...extraFsNodes,
       hintTxt,
     ]);
   }
@@ -678,7 +765,9 @@ export class TitleScene extends Phaser.Scene {
       .text(
         0,
         -194,
-        'Click your hero or press H during battle to move them anywhere. Fallen heroes respawn after 15 seconds.',
+        this.vp.isTouch
+          ? 'Tap your hero during battle to move them anywhere. Fallen heroes respawn after 15 seconds.'
+          : 'Click your hero or press H during battle to move them anywhere. Fallen heroes respawn after 15 seconds.',
         {
           fontFamily: FONT_UI,
           fontSize: '12px',

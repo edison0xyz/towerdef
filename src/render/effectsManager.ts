@@ -361,6 +361,9 @@ export class EffectsManager {
   private trauma = 0;
   private shakeTime = 0;
   private zoomPunch = 0;
+  private userZoom = 1;
+  private userScrollX: number | null = null;
+  private userScrollY: number | null = null;
   private shakeStrength = 1;
   private reduceFlashing = false;
   private qualityMult = 1;
@@ -375,6 +378,12 @@ export class EffectsManager {
     ensureDamageGlyphAtlas(scene);
     this.scorchGraphics = scene.add.graphics().setDepth(4.2);
     this.fxGraphics = scene.add.graphics().setDepth(35);
+  }
+
+  setCameraView(userZoom: number, scrollX: number, scrollY: number): void {
+    this.userZoom = Math.max(1, userZoom);
+    this.userScrollX = scrollX;
+    this.userScrollY = scrollY;
   }
 
   setAccessibilityOptions(shakeStrength: number, reduceFlashing: boolean, quality: 'high' | 'balanced' | 'low'): void {
@@ -2803,8 +2812,11 @@ export class EffectsManager {
     }
 
     const cam = this.scene.cameras.main;
-    const base = getCameraBaseScroll(this.worldScale);
-    const baseZoom = RENDER_DPR * this.worldScale;
+    const base =
+      this.userScrollX !== null && this.userScrollY !== null
+        ? { x: this.userScrollX, y: this.userScrollY }
+        : getCameraBaseScroll(this.worldScale);
+    const baseZoom = RENDER_DPR * this.worldScale * this.userZoom;
     if (this.zoomPunch > 0) {
       this.zoomPunch = Math.max(0, this.zoomPunch - 0.14 * realDt);
       cam.setZoom(baseZoom * (1 + this.zoomPunch));
@@ -2814,13 +2826,15 @@ export class EffectsManager {
     if (this.trauma > 0) {
       this.trauma = Math.max(0, this.trauma - 2.6 * realDt);
       this.shakeTime += realDt * 34;
-      const shake = (this.trauma * this.trauma) / this.worldScale;
+      const shake = (this.trauma * this.trauma) / (this.worldScale * this.userZoom);
       const ox = 5.5 * shake * Math.sin(this.shakeTime * 1.7);
       const oy = 4.0 * shake * Math.sin(this.shakeTime * 2.3);
       cam.setScroll(base.x + ox, base.y + oy);
       if (this.trauma <= 0) {
         cam.setScroll(base.x, base.y);
       }
+    } else if (Math.abs(cam.scrollX - base.x) > 0.25 || Math.abs(cam.scrollY - base.y) > 0.25) {
+      cam.setScroll(base.x, base.y);
     }
 
     for (const l of this.labelPool) {

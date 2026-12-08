@@ -2,7 +2,9 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#0e1219" />
     <title>Castle Rush — Tower Wiki, Heroes &amp; Changelog</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -51,12 +53,13 @@
       .header-inner {
         max-width: 1120px;
         margin: 0 auto;
-        padding: 14px 24px;
+        padding: calc(12px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-right, 0px)) 12px
+          calc(24px + env(safe-area-inset-left, 0px));
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
-        gap: 14px;
+        gap: 12px;
       }
       .brand {
         display: flex;
@@ -116,7 +119,8 @@
       main {
         max-width: 1120px;
         margin: 0 auto;
-        padding: 28px 24px 72px;
+        padding: 24px calc(24px + env(safe-area-inset-right, 0px)) calc(64px + env(safe-area-inset-bottom, 0px))
+          calc(24px + env(safe-area-inset-left, 0px));
       }
       .wiki-section {
         display: none;
@@ -325,6 +329,7 @@
       .table-scroll {
         width: 100%;
         overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
         border-radius: 10px;
         border: 1px solid #263144;
         background: var(--card-soft);
@@ -426,9 +431,40 @@
       footer {
         text-align: center;
         color: var(--muted);
-        padding: 24px;
+        padding: 20px calc(20px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px))
+          calc(20px + env(safe-area-inset-left, 0px));
         border-top: 1px solid var(--border);
         font-size: 13px;
+      }
+      @media (max-height: 520px), (max-width: 720px) {
+        .header-inner {
+          padding: calc(8px + env(safe-area-inset-top, 0px)) calc(14px + env(safe-area-inset-right, 0px)) 8px
+            calc(14px + env(safe-area-inset-left, 0px));
+          gap: 8px;
+        }
+        .brand h1 {
+          font-size: 16px;
+        }
+        .ver-pill {
+          font-size: 11px;
+          padding: 2px 8px;
+        }
+        .tab-btn,
+        .back-btn {
+          padding: 6px 11px;
+          font-size: 12.5px;
+          min-height: 36px;
+        }
+        main {
+          padding: 16px calc(14px + env(safe-area-inset-right, 0px)) calc(48px + env(safe-area-inset-bottom, 0px))
+            calc(14px + env(safe-area-inset-left, 0px));
+        }
+        .row-card {
+          padding: 16px;
+        }
+        .skills-list {
+          grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        }
       }
     </style>
   </head>
@@ -437,7 +473,7 @@
       <div class="header-inner">
         <div class="brand">
           <h1>CASTLE RUSH WIKI</h1>
-          <span class="ver-pill" id="game-version">v3.1.0</span>
+          <span class="ver-pill" id="game-version">v3.2.0</span>
         </div>
         <nav id="wiki-tabs">
           <button class="tab-btn active" data-tab="towers" type="button">Towers</button>
