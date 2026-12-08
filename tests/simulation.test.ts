@@ -36,7 +36,7 @@ import {
   upgradeTower,
 } from '../src/rules/simulation.ts';
 import { CRIT_CHANCE, CRIT_DAMAGE_MULT, DAMAGE_VARIANCE_SPREAD, DIFFICULTIES, ENEMY_DEFS, GAME_VERSION, getMapWaves, getShadowPartnerMult, getWarriorRallyBonus, getWaveHpMultiplier, HERO_ROSTER, REINFORCEMENTS_DURATION, ROAD_WIDTH, STAT_SCALE, TOWER_DEFS } from '../src/rules/config.ts';
-import { getMapDef, getMapLanes, MAP_ORDER } from '../src/rules/maps.ts';
+import { getMapDef, getMapLanes, getMapWorldHeight, getMapWorldScale, getMapWorldWidth, MAP_ORDER } from '../src/rules/maps.ts';
 import { closestPointOnPath } from '../src/rules/path.ts';
 
 test('fast enemy (10x speed) keeps total travel time within 1 tick along smooth Catmull-Rom spline', () => {
@@ -198,8 +198,8 @@ test('Orc Shaman heals wounded allies and Flying Bat Rider flies past Sir Gerald
   assert.ok(orc.hp > hpBeforeHeal, 'Orc Shaman should heal wounded nearby allies');
 });
 
-test('all 5 campaign maps, multi-cave spawning (Caldera/Shadowmire/Citadel), and Standard/Intermediate/Hell difficulty scaling work cleanly', () => {
-  assert.equal(MAP_ORDER.length, 5);
+test('all 7 campaign maps, multi-cave spawning (Caldera/Shadowmire/Citadel/Sunscorch/Stormspire), and Standard/Intermediate/Hell difficulty scaling work cleanly', () => {
+  assert.equal(MAP_ORDER.length, 7);
   for (const id of MAP_ORDER) {
     const lanes = getMapLanes(id);
     assert.ok(lanes.length >= 1 && lanes[0].totalLength > 1100);
@@ -250,6 +250,44 @@ test('all 5 campaign maps, multi-cave spawning (Caldera/Shadowmire/Citadel), and
   callNextWave(citadelSt);
   const citadelLanes = new Set(citadelSt.spawnQueue.map((t) => t.laneIndex));
   assert.deepEqual([...citadelLanes].sort(), [0, 1, 2], 'Wave on Obsidian Citadel should spawn from all 3 caves');
+
+  // Verify Grand-Scale Maps 6 & 7: zoomed-out world scale, longer lanes, higher enemy HP, and 3/4-cave spawning
+  const dunesDef = getMapDef('sunken_dunes');
+  const stormDef = getMapDef('stormspire');
+  assert.ok(getMapWorldScale('sunken_dunes') < 0.8, 'Sunscorch Labyrinth should use zoomed-out grand scale');
+  assert.ok(getMapWorldScale('stormspire') < 0.72, 'Stormspire Sanctum should use mega zoomed-out grand scale');
+  assert.ok(getMapWorldWidth('sunken_dunes') > 1700 && getMapWorldHeight('sunken_dunes') > 950);
+  assert.ok(getMapWorldWidth('stormspire') > 1850 && getMapWorldHeight('stormspire') > 1050);
+  assert.equal(getMapLanes('sunken_dunes').length, 3, 'Sunscorch Labyrinth must have 3 caves/lanes');
+  assert.equal(getMapLanes('stormspire').length, 4, 'Stormspire Sanctum must have 4 caves/lanes');
+  assert.ok(dunesDef.plots.length >= 24, 'Sunscorch Labyrinth should have >= 24 tactical plots');
+  assert.ok(stormDef.plots.length >= 28, 'Stormspire Sanctum should have >= 28 tactical plots');
+  for (const lane of getMapLanes('sunken_dunes')) {
+    assert.ok(lane.totalLength >= 2850, `Sunscorch lane should be >= 2850px long, got ${Math.round(lane.totalLength)}`);
+  }
+  for (const lane of getMapLanes('stormspire')) {
+    assert.ok(lane.totalLength >= 3000, `Stormspire lane should be >= 3000px long, got ${Math.round(lane.totalLength)}`);
+  }
+
+  // Higher enemy HP on grand maps + full world-bounds hero movement
+  const hlSt = createGameState('highlands', 'normal');
+  const dunesSt = createGameState('sunken_dunes', 'normal');
+  const stormSt = createGameState('stormspire', 'normal');
+  assert.equal(dunesSt.totalWaves, 10);
+  assert.equal(stormSt.totalWaves, 10);
+  const hlOrc = spawnEnemy(hlSt, 'orc', 0);
+  const dunesOrc = spawnEnemy(dunesSt, 'orc', 0);
+  const stormOrc = spawnEnemy(stormSt, 'orc', 0);
+  assert.ok(dunesOrc.maxHp > hlOrc.maxHp * 1.45, 'Sunscorch Labyrinth enemies must have substantially more HP');
+  assert.ok(stormOrc.maxHp > dunesOrc.maxHp * 1.12, 'Stormspire Sanctum enemies must have even higher HP');
+
+  callNextWave(dunesSt);
+  assert.deepEqual([...new Set(dunesSt.spawnQueue.map((t) => t.laneIndex))].sort(), [0, 1, 2], 'Sunscorch spawns from all 3 caves');
+  callNextWave(stormSt);
+  assert.deepEqual([...new Set(stormSt.spawnQueue.map((t) => t.laneIndex))].sort(), [0, 1, 2, 3], 'Stormspire spawns from all 4 caves');
+
+  const farMove = commandHeroMove(stormSt, 1720, 940);
+  assert.ok(farMove && farMove.x > 1650 && farMove.y > 900, 'Hero should move freely across expanded grand-map coordinates');
 });
 
 test('reinforcements expire after 12s, meteor blasts enemies, hero levels up, and early wave reduces cooldowns', () => {
@@ -1641,7 +1679,7 @@ test('Hero tuning (scaling crit, Radiant Cleave heal), 3-Hero Roster (Gerald/Lyr
     assert.equal(sRamp.rampageMode, true);
     for (let i = 0; i < 60; i++) stepSimulation(sRamp, 0.05);
     assert.ok(sRamp.enemies.length >= 2, 'Rampage Mode should continuously spawn mixed monsters');
-    assert.equal(GAME_VERSION, '2.1.0');
+    assert.equal(GAME_VERSION, '2.2.0');
 
     // 3d. Elemental visual state timers (burnTimer, shockTimer) & ice-shatter thaw/kill events
     const sFx = createGameState('highlands', 'normal', 'gerald');
