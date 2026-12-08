@@ -54,8 +54,11 @@ import {
   CRIT_DAMAGE_MULT,
   DAMAGE_VARIANCE_SPREAD,
   DIFFICULTIES,
+  DIFFICULTY_ORDER,
   ENEMY_DEFS,
   GAME_VERSION,
+  getCampaignEnemyDifficulty,
+  getCampaignEnemyHpMultiplier,
   getMapWaves,
   getShadowPartnerMult,
   getShinobiCritBonus,
@@ -271,7 +274,7 @@ test('all 7 campaign maps, multi-cave spawning (Caldera/Shadowmire/Citadel/Sunsc
   const nOrc = spawnEnemy(normalSt, 'orc', 0);
   const iOrc = spawnEnemy(intermediateSt, 'orc', 0);
   const hOrc = spawnEnemy(hellSt, 'orc', 1);
-  assert.ok(iOrc.maxHp > nOrc.maxHp * 1.14, 'Intermediate enemies should have +16% HP');
+  assert.ok(iOrc.maxHp > nOrc.maxHp * 1.13, 'Intermediate Caldera enemies should have at least 13% more HP');
   assert.ok(hOrc.maxHp > nOrc.maxHp * 1.25, 'Hell enemies should have +28% HP');
   assert.equal(hOrc.laneIndex, 1, 'Caldera should spawn onto lane 1 cleanly');
 
@@ -305,17 +308,13 @@ test('all 7 campaign maps, multi-cave spawning (Caldera/Shadowmire/Citadel/Sunsc
     assert.ok(lane.totalLength >= 3000, `Stormspire lane should be >= 3000px long, got ${Math.round(lane.totalLength)}`);
   }
 
-  // Higher enemy HP on grand maps + full world-bounds hero movement
-  const hlSt = createGameState('highlands', 'normal');
+  // Grand map geometry scaling is separate from campaign difficulty tuning.
   const dunesSt = createGameState('sunken_dunes', 'normal');
   const stormSt = createGameState('stormspire', 'normal');
   assert.equal(dunesSt.totalWaves, 10);
   assert.equal(stormSt.totalWaves, 10);
-  const hlOrc = spawnEnemy(hlSt, 'orc', 0);
-  const dunesOrc = spawnEnemy(dunesSt, 'orc', 0);
-  const stormOrc = spawnEnemy(stormSt, 'orc', 0);
-  assert.ok(dunesOrc.maxHp > hlOrc.maxHp * 1.25, 'Sunscorch Labyrinth enemies must have substantially more HP');
-  assert.ok(stormOrc.maxHp > dunesOrc.maxHp, 'Stormspire Sanctum enemies must have even higher HP');
+  assert.ok(dunesDef.enemyHpMult > getMapDef('highlands').enemyHpMult * 1.25, 'Sunscorch Labyrinth must have a higher base map HP multiplier');
+  assert.ok(stormDef.enemyHpMult > dunesDef.enemyHpMult, 'Stormspire Sanctum must have an even higher base map HP multiplier');
 
   callNextWave(dunesSt);
   assert.deepEqual([...new Set(dunesSt.spawnQueue.map((t) => t.laneIndex))].sort(), [0, 1, 2], 'Sunscorch spawns from all 3 caves');
@@ -324,6 +323,81 @@ test('all 7 campaign maps, multi-cave spawning (Caldera/Shadowmire/Citadel/Sunsc
 
   const farMove = commandHeroMove(stormSt, 1720, 940);
   assert.ok(farMove && farMove.x > 1650 && farMove.y > 900, 'Hero should move freely across expanded grand-map coordinates');
+});
+
+test('campaign enemy health and speed climb on every map while Rampage uses its own scaling', () => {
+  for (const mapId of MAP_ORDER) {
+    const map = getMapDef(mapId);
+    for (let wave = 1; wave <= 10; wave++) {
+      for (const isBoss of [false, true]) {
+        const [standard, intermediate, hell] = DIFFICULTY_ORDER.map((difficulty) =>
+          getCampaignEnemyHpMultiplier(mapId, difficulty, wave, isBoss),
+        );
+        assert.ok(standard < intermediate && intermediate < hell, `${mapId} wave ${wave}: HP must increase with difficulty`);
+      }
+    }
+    let lastHp = 0;
+    let lastSpeed = 0;
+    for (const difficulty of DIFFICULTY_ORDER) {
+      const state = createGameState(mapId, difficulty);
+      state.currentWave = 3;
+      const tuning = getCampaignEnemyDifficulty(mapId, difficulty);
+      const waveHp = ENEMY_DEFS.orc.maxHp * getWaveHpMultiplier(3) * map.enemyHpMult;
+      const orc = spawnEnemy(state, 'orc');
+      assert.equal(orc.maxHp, Math.round(waveHp * tuning.hpMult));
+      assert.equal(orc.speed, ENEMY_DEFS.orc.speed * tuning.speedMult);
+      assert.ok(orc.maxHp > lastHp && orc.speed > lastSpeed, `${mapId}: ${difficulty} must increase HP and speed`);
+      lastHp = orc.maxHp;
+      lastSpeed = orc.speed;
+
+      state.currentWave = 10;
+      const finale = spawnEnemy(state, 'orc');
+      const boss = spawnEnemy(state, 'golem');
+      assert.equal(finale.maxHp, Math.round(ENEMY_DEFS.orc.maxHp * getCampaignEnemyHpMultiplier(mapId, difficulty, 10, false) * map.enemyHpMult));
+      assert.equal(boss.maxHp, Math.round(ENEMY_DEFS.golem.maxHp * getCampaignEnemyHpMultiplier(mapId, difficulty, 10, true) * map.enemyHpMult));
+
+      state.status = 'victory';
+      assert.equal(enterRampageMode(state), true);
+      const rampageOrc = spawnEnemy(state, 'orc');
+      const rampageHp = ENEMY_DEFS.orc.maxHp * getWaveHpMultiplier(state.totalWaves + 1) * map.enemyHpMult;
+      assert.equal(rampageOrc.maxHp, Math.round(rampageHp * DIFFICULTIES[difficulty].hpMult));
+      assert.equal(rampageOrc.speed, ENEMY_DEFS.orc.speed * DIFFICULTIES[difficulty].speedMult * 1.025);
+    }
+  }
+});
+
+test('Standard finale leaks reward wounding the boss without changing earlier waves or higher difficulties', () => {
+  for (const [difficulty, wave, health, expected] of [
+    ['normal', 10, 0.5, 3],
+    ['normal', 10, 1, 20],
+    ['normal', 9, 0.5, 20],
+    ['veteran', 10, 0.5, 20],
+  ] as const) {
+    const state = createGameState('stormspire', difficulty);
+    state.currentWave = wave;
+    state.hero.alive = false;
+    state.hero.respawnTimer = 999;
+    const enemy = spawnEnemy(state, 'elderdragon');
+    const tuning = getCampaignEnemyDifficulty(state.mapId, difficulty);
+    const speedMult = wave === state.totalWaves ? tuning.finaleBossSpeedMult ?? 1 : 1;
+    assert.equal(enemy.speed, ENEMY_DEFS.elderdragon.speed * tuning.speedMult * speedMult);
+    enemy.hp = enemy.maxHp * health;
+    enemy.pathDistance = getMapLanes(state.mapId)[0].totalLength;
+    stepSimulation(state, 1 / 60);
+    assert.equal(state.lives, Math.max(0, state.maxLives - expected));
+    assert.ok(drainEvents(state).some(event => event.type === 'enemy_leaked' && event.livesLost === expected));
+  }
+});
+
+test('Sunscorch only reinforces Juggernaut armor in Standard campaign', () => {
+  const standard = createGameState('sunken_dunes', 'normal');
+  const intermediate = createGameState('sunken_dunes', 'veteran');
+  const normalJuggernaut = spawnEnemy(standard, 'juggernaut');
+  assert.ok(normalJuggernaut.armor > ENEMY_DEFS.juggernaut.armor);
+  assert.equal(spawnEnemy(intermediate, 'juggernaut').armor, ENEMY_DEFS.juggernaut.armor);
+  standard.status = 'victory';
+  assert.equal(enterRampageMode(standard), true);
+  assert.equal(spawnEnemy(standard, 'juggernaut').armor, ENEMY_DEFS.juggernaut.armor);
 });
 
 test('reinforcements expire after 12s, meteor blasts enemies, hero levels up, and early wave reduces cooldowns', () => {
@@ -2194,6 +2268,8 @@ test('v3.1.0: Endless Lv.6+ Overcharge tower upgrades scale gold steeply & boost
   assert.ok((barLv6.soldierHp ?? 0) > (barLv5.soldierHp ?? 0) * 1.25);
 
   // 2. Late-game Waves 8-10 and Rampage Mode mob HP & bounties scale steeply!
+  assert.equal(getWaveHpMultiplier(8), 3.165);
+  assert.equal(getWaveHpMultiplier(9), 6.4);
   assert.ok(getWaveHpMultiplier(10) >= 8.0, `Wave 10 HP mult (${getWaveHpMultiplier(10)}) must be >= 8.0x`);
   assert.ok(getWaveHpMultiplier(13) > getWaveHpMultiplier(10) * 2.5, 'Rampage HP must scale steeply past Wave 10');
   state.currentWave = 10;
