@@ -758,15 +758,18 @@ export class SpriteManager {
             : h.weaponSpec === 'polearm'
               ? 'ally-hero-polearm'
               : 'ally-hero';
-    let scale = h.heroId !== 'gerald' ? 0.56 : h.weaponSpec ? 0.57 : 0.52;
+    // Compact Hero scale (~22% smaller to blend cleanly with battlefield scale, normalized for 128px vs 160px textures)
+    const is128Tex = poseKey === 'ally-hero' || poseKey === 'ally-hero-walk' || poseKey === 'ally-hero-slash' || poseKey === 'ally-hero-cleave';
+    const baseScale = is128Tex ? 0.45 : 0.39;
+    let scale = baseScale;
     let offsetX = 0;
     let offsetY = 0;
     let extraRot = 0;
 
     if (h.cleaveAnim > 0) {
       if (h.heroId === 'gerald' && !h.weaponSpec) poseKey = 'ally-hero-cleave';
-      scale = 0.62;
-      const leap = Math.sin((h.cleaveAnim / 0.42) * Math.PI) * (h.heroId === 'gerald' ? 14 : 9);
+      scale = (poseKey === 'ally-hero-cleave' ? 0.51 : baseScale * 1.12);
+      const leap = Math.sin((h.cleaveAnim / 0.42) * Math.PI) * (h.heroId === 'gerald' ? 13 : 8);
       offsetY = -leap;
       if (h.heroId === 'gerald' && h.weaponSpec === 'greatsword') {
         // Giant Sword Storm tornado spin!
@@ -775,14 +778,14 @@ export class SpriteManager {
         offsetX = h.heroId === 'gerald' ? h.facing * 8 : 0;
       }
     } else if (h.sweepAnim > 0 && h.weaponSpec === 'polearm') {
-      scale = 0.61;
+      scale = baseScale * 1.1;
       const swing = Math.sin((h.sweepAnim / 0.3) * Math.PI);
-      offsetX = h.facing * swing * 12;
+      offsetX = h.facing * swing * 11;
       extraRot = h.facing * swing * 0.2;
     } else if (h.attackAnim > 0) {
       if (h.heroId === 'gerald' && !h.weaponSpec) poseKey = 'ally-hero-slash';
-      scale = h.heroId !== 'gerald' ? 0.59 : h.weaponSpec ? 0.6 : 0.58;
-      const lunge = Math.sin((h.attackAnim / 0.2) * Math.PI) * (h.heroId === 'gerald' ? 10 : 6);
+      scale = (poseKey === 'ally-hero-slash' ? 0.49 : baseScale * 1.07);
+      const lunge = Math.sin((h.attackAnim / 0.2) * Math.PI) * (h.heroId === 'gerald' ? 9 : 6);
       offsetX = h.facing * lunge;
       if (h.weaponSpec === 'dual_katana') {
         extraRot = h.facing * Math.sin(timeSec * 56) * 0.16;
@@ -791,11 +794,11 @@ export class SpriteManager {
       if (h.heroId === 'gerald' && !h.weaponSpec) {
         const stepFrame = Math.floor(h.walkPhase / 1.8) % 2;
         poseKey = stepFrame === 0 ? 'ally-hero' : 'ally-hero-walk';
-        scale = stepFrame === 0 ? 0.52 : 0.54;
+        scale = stepFrame === 0 ? 0.45 : 0.46;
       }
-      offsetY = -Math.abs(Math.sin(h.walkPhase)) * (h.heroId === 'ninja' ? 4.8 : 3.5);
+      offsetY = -Math.abs(Math.sin(h.walkPhase)) * (h.heroId === 'ninja' ? 4.2 : 3.2);
     } else {
-      scale = (h.heroId !== 'gerald' || h.weaponSpec ? 0.56 : 0.52) + Math.sin(timeSec * 3.2) * 0.008;
+      scale = baseScale + Math.sin(timeSec * 3.2) * 0.006;
     }
 
     if (this.heroSprite.texture.key !== poseKey) {
@@ -895,23 +898,74 @@ export class SpriteManager {
       this.unitHudGraphics.strokeCircle(h.x, h.y - 6, arcR);
     }
 
-    this.drawHealthBar(h.x, h.y - 56, 38, 5, h.hp / h.maxHp, 0x52f282);
+    // Health bar lifted cleanly ABOVE the Hero's head (never covering helmet/face!)
+    const barY = h.y - 59;
+    this.drawHealthBar(h.x, barY, 34, 4.5, h.hp / h.maxHp, 0x52f282);
     const displayPips = Math.min(5, h.level);
     for (let i = 0; i < displayPips; i++) {
-      const px = h.x - ((displayPips - 1) * 6) / 2 + i * 6;
+      const px = h.x - ((displayPips - 1) * 5.6) / 2 + i * 5.6;
       const isOvercharged = h.level > 5;
       this.unitHudGraphics.fillStyle(isOvercharged ? 0xff7b29 : 0xffd24c, 1);
-      this.unitHudGraphics.fillCircle(px, h.y - 62, isOvercharged ? 2.7 : 2.3);
+      this.unitHudGraphics.fillCircle(px, barY - 6, isOvercharged ? 2.5 : 2.1);
     }
+    let pointerBaseY = barY - 15;
     if (h.level > 5) {
       // Extra prestige pips above for continuous leveling beyond Lv.5!
       const extraPips = Math.min(5, h.level - 5);
       for (let i = 0; i < extraPips; i++) {
-        const px = h.x - ((extraPips - 1) * 6) / 2 + i * 6;
+        const px = h.x - ((extraPips - 1) * 5.6) / 2 + i * 5.6;
         this.unitHudGraphics.fillStyle(0xfff08a, 1);
-        this.unitHudGraphics.fillCircle(px, h.y - 67.5, 2.3);
+        this.unitHudGraphics.fillCircle(px, barY - 11.5, 2.1);
       }
+      pointerBaseY = barY - 20;
     }
+
+    // Iconic animated GOLDEN CURSOR / POINTER bobbing overhead so the Hero is always unmistakable!
+    const bob = Math.sin(timeSec * 5.2) * 3.2;
+    const tipY = pointerBaseY + bob;
+    const pScale = selected ? 1.2 : 1.0;
+    const ug = this.unitHudGraphics;
+
+    // Soft golden beacon halo behind the pointer
+    ug.fillStyle(0xffd24c, selected ? 0.34 : 0.2);
+    ug.fillCircle(h.x, tipY - 6 * pScale, 11 * pScale);
+
+    // Sculpted heraldic golden downward cursor chevron with dark outline & bright specular edge
+    const w = 8.5 * pScale;
+    const hTop = 12 * pScale;
+    const notch = 8.5 * pScale;
+    // Outer dark ink silhouette
+    ug.fillStyle(0x2b1905, 0.96);
+    ug.beginPath();
+    ug.moveTo(h.x, tipY + 1.5);
+    ug.lineTo(h.x - w - 1.8, tipY - hTop - 1.2);
+    ug.lineTo(h.x, tipY - notch - 1.2);
+    ug.lineTo(h.x + w + 1.8, tipY - hTop - 1.2);
+    ug.closePath();
+    ug.fillPath();
+
+    // Rich golden body
+    ug.fillStyle(0xf5b82e, 1);
+    ug.beginPath();
+    ug.moveTo(h.x, tipY);
+    ug.lineTo(h.x - w, tipY - hTop);
+    ug.lineTo(h.x, tipY - notch);
+    ug.lineTo(h.x + w, tipY - hTop);
+    ug.closePath();
+    ug.fillPath();
+
+    // Bright warm sunlight facet on top-left wing
+    ug.fillStyle(0xfff3a0, 0.92);
+    ug.beginPath();
+    ug.moveTo(h.x, tipY - 2.2 * pScale);
+    ug.lineTo(h.x - w * 0.78, tipY - hTop + 1.4 * pScale);
+    ug.lineTo(h.x, tipY - notch + 0.8 * pScale);
+    ug.closePath();
+    ug.fillPath();
+
+    // Tiny golden diamond crown sparkle right above the pointer notch
+    ug.fillStyle(0xfffbe0, 0.95);
+    ug.fillCircle(h.x, tipY - hTop - 2.2 * pScale, 2.0 * pScale);
   }
 
   private syncEnemy(e: EnemyEntity, timeSec: number): void {

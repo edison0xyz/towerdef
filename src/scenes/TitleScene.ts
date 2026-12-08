@@ -34,7 +34,9 @@ export class TitleScene extends Phaser.Scene {
   private loadContainer!: Phaser.GameObjects.Container;
   private menuContainer!: Phaser.GameObjects.Container;
   private showcaseContainer!: Phaser.GameObjects.Container;
+  private heroModal!: Phaser.GameObjects.Container;
   private stageModal!: Phaser.GameObjects.Container;
+  private stageBtnLabel?: Phaser.GameObjects.Text;
 
   private loadPctText!: Phaser.GameObjects.Text;
   private loadStatusText!: Phaser.GameObjects.Text;
@@ -101,16 +103,24 @@ export class TitleScene extends Phaser.Scene {
     this.menuContainer = this.add.container(0, 0).setDepth(28).setAlpha(0).setVisible(false);
     this.buildTitleMenuUi();
 
-    this.stageModal = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(45).setVisible(false);
+    this.heroModal = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(42).setVisible(false);
+    this.stageModal = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(48).setVisible(false);
 
-    this.input.keyboard?.on('keydown-ENTER', () => {
-      if (this.introReady && !this.stageModal.visible) {
+    const handleConfirm = () => {
+      if (!this.introReady || this.stageModal.visible) return;
+      if (this.heroModal.visible) {
         this.launchBattle();
+      } else {
+        this.openHeroSelectScreen();
       }
-    });
-    this.input.keyboard?.on('keydown-SPACE', () => {
-      if (this.introReady && !this.stageModal.visible) {
-        this.launchBattle();
+    };
+    this.input.keyboard?.on('keydown-ENTER', handleConfirm);
+    this.input.keyboard?.on('keydown-SPACE', handleConfirm);
+    this.input.keyboard?.on('keydown-ESC', () => {
+      if (this.stageModal.visible) {
+        this.stageModal.setVisible(false);
+      } else if (this.heroModal.visible) {
+        this.heroModal.setVisible(false);
       }
     });
   }
@@ -301,12 +311,12 @@ export class TitleScene extends Phaser.Scene {
       .setDepth(22);
 
     this.add
-      .text(cx, cy + 60, 'HOLD THE WALL  •  CRUSH THE SIEGE', {
+      .text(cx, cy + 60, 'DEFEND THE REALM', {
         fontFamily: FONT_DISPLAY,
         fontSize: '14px',
         fontStyle: '700',
         color: '#f2d9a0',
-        letterSpacing: 4,
+        letterSpacing: 5,
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5)
@@ -487,32 +497,29 @@ export class TitleScene extends Phaser.Scene {
     this.showcaseContainer.add(items);
   }
 
+  private formatStageButtonText(): string {
+    const m = MAPS[this.selectedMap];
+    const d = DIFFICULTIES[this.selectedDiff];
+    return `Stage ${m.stageNumber}: ${m.name} (${d.name})`;
+  }
+
   private buildTitleMenuUi(): void {
     const cx = GAME_WIDTH / 2;
 
-    // Showcase feature ribbon
-    const ribbonG = this.add.graphics();
-    ribbonG.fillStyle(0x11151d, 0.84);
-    ribbonG.fillRoundedRect(cx - 320, 266, 640, 34, 17);
-    ribbonG.lineStyle(1.4, 0xc79d46, 0.72);
-    ribbonG.strokeRoundedRect(cx - 320, 266, 640, 34, 17);
-
-    const ribbonTxt = this.add
-      .text(cx, 283, `v${GAME_VERSION}  •  6 TOWERS  •  WARRIOR / RANGER / NINJA  •  10 WAVES + RAMPAGE MODE`, {
+    // Subtle version stamp in the bottom-right corner
+    const verTxt = this.add
+      .text(GAME_WIDTH - 18, GAME_HEIGHT - 14, `v${GAME_VERSION}`, {
         fontFamily: FONT_UI,
-        fontSize: '12px',
-        fontStyle: 'bold',
-        color: '#f2e4c2',
+        fontSize: '11px',
+        color: '#9e9278',
         resolution: TEXT_RESOLUTION,
       })
-      .setOrigin(0.5);
+      .setOrigin(1, 1);
 
-    this.menuContainer.add([ribbonG, ribbonTxt]);
-
-    // Primary PLAY BATTLE golden war-banner button
-    const playY = 556;
-    const playW = 292;
-    const playH = 62;
+    // Primary PLAY button -> opens the dedicated Choose Your Hero screen!
+    const playY = 552;
+    const playW = 296;
+    const playH = 64;
     const playG = this.add.graphics();
     const drawPlay = (hover: boolean) => {
       playG.clear();
@@ -528,13 +535,14 @@ export class TitleScene extends Phaser.Scene {
     drawPlay(false);
 
     const playTxt = this.add
-      .text(cx, playY, '⚔  PLAY BATTLE', {
+      .text(cx, playY, 'PLAY', {
         fontFamily: FONT_DISPLAY,
-        fontSize: '24px',
+        fontSize: '26px',
         fontStyle: '800',
         color: '#ffffff',
         stroke: '#102916',
         strokeThickness: 4,
+        letterSpacing: 3,
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
@@ -548,26 +556,43 @@ export class TitleScene extends Phaser.Scene {
       drawPlay(false);
       playTxt.setScale(1.0);
     });
-    playZone.on('pointerdown', () => this.launchBattle());
+    playZone.on('pointerdown', () => this.openHeroSelectScreen());
 
-    // Secondary STAGE & DIFFICULTY selector button + standalone HTML WIKI button
-    const stageY = 632;
-    const stageW = 292;
+    // Secondary Stage & Difficulty button + Wiki button
+    const stageY = 630;
+    const stageW = 300;
     const stageH = 44;
+    const stageX = cx - 78;
     const stageG = this.add.graphics();
     const drawStageBtn = (hover: boolean) => {
       stageG.clear();
       stageG.fillStyle(hover ? 0x2f3a4a : 0x1b222d, 0.95);
-      stageG.fillRoundedRect(cx - stageW / 2, stageY - stageH / 2, stageW, stageH, 11);
+      stageG.fillRoundedRect(stageX - stageW / 2, stageY - stageH / 2, stageW, stageH, 11);
       stageG.lineStyle(2, hover ? 0xffe478 : 0x6f7f94, 1);
-      stageG.strokeRoundedRect(cx - stageW / 2, stageY - stageH / 2, stageW, stageH, 11);
+      stageG.strokeRoundedRect(stageX - stageW / 2, stageY - stageH / 2, stageW, stageH, 11);
     };
     drawStageBtn(false);
 
-    // Wiki & Changelog button (opens wiki.html in a new tab!)
-    const wikiX = cx + 244;
-    const wikiY = 632;
-    const wikiW = 164;
+    const stageTxt = this.add
+      .text(stageX, stageY, this.formatStageButtonText(), {
+        fontFamily: FONT_UI,
+        fontSize: '13px',
+        fontStyle: 'bold',
+        color: '#e6edf5',
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+    this.stageBtnLabel = stageTxt;
+
+    const stageZone = this.add.zone(stageX, stageY, stageW, stageH).setInteractive({ useHandCursor: true });
+    stageZone.on('pointerover', () => drawStageBtn(true));
+    stageZone.on('pointerout', () => drawStageBtn(false));
+    stageZone.on('pointerdown', () => this.openStageModal());
+
+    // Wiki button (opens wiki.html in a new tab)
+    const wikiX = cx + 156;
+    const wikiY = stageY;
+    const wikiW = 140;
     const wikiH = 44;
     const wikiG = this.add.graphics();
     const drawWikiBtn = (hover: boolean) => {
@@ -579,9 +604,9 @@ export class TitleScene extends Phaser.Scene {
     };
     drawWikiBtn(false);
     const wikiTxt = this.add
-      .text(wikiX, wikiY, '📖 WIKI & LOG ↗', {
+      .text(wikiX, wikiY, 'Tower Wiki', {
         fontFamily: FONT_UI,
-        fontSize: '12px',
+        fontSize: '13px',
         fontStyle: 'bold',
         color: '#ede9fe',
         resolution: TEXT_RESOLUTION,
@@ -596,80 +621,8 @@ export class TitleScene extends Phaser.Scene {
       }
     });
 
-    const mapName = MAPS[this.selectedMap].name;
-    const diffName = DIFFICULTIES[this.selectedDiff].name;
-    const heroName = HERO_ROSTER[this.selectedHero].name;
-    const stageTxt = this.add
-      .text(cx, stageY, `S${MAPS[this.selectedMap].stageNumber}: ${mapName} • ${diffName} • ${heroName} ▾`, {
-        fontFamily: FONT_UI,
-        fontSize: '12px',
-        fontStyle: 'bold',
-        color: '#e6edf5',
-        resolution: TEXT_RESOLUTION,
-      })
-      .setOrigin(0.5);
-
-    const stageZone = this.add.zone(cx, stageY, stageW, stageH).setInteractive({ useHandCursor: true });
-    stageZone.on('pointerover', () => drawStageBtn(true));
-    stageZone.on('pointerout', () => drawStageBtn(false));
-    stageZone.on('pointerdown', () => this.openStageModal(stageTxt));
-
-    // Compact 3-Hero quick-select dock right on the Title Screen!
-    const heroDockY = 472;
-    const heroG = this.add.graphics();
-    const heroZones: Phaser.GameObjects.GameObject[] = [heroG];
-    const redrawHeroDock = () => {
-      heroG.clear();
-      HERO_ORDER.forEach((hId, idx) => {
-        const hDef = HERO_ROSTER[hId];
-        const hx = cx + (idx - 1) * 144;
-        const isSel = this.selectedHero === hId;
-        heroG.fillStyle(isSel ? 0x263242 : 0x161b23, 0.94);
-        heroG.fillRoundedRect(hx - 64, heroDockY - 30, 128, 60, 11);
-        heroG.lineStyle(isSel ? 2.8 : 1.5, isSel ? 0xffe478 : hDef.accentColor, isSel ? 1 : 0.72);
-        heroG.strokeRoundedRect(hx - 64, heroDockY - 30, 128, 60, 11);
-      });
-    };
-    redrawHeroDock();
-
-    HERO_ORDER.forEach((hId, idx) => {
-      const hDef = HERO_ROSTER[hId];
-      const hx = cx + (idx - 1) * 144;
-      const spr = this.add.image(hx - 36, heroDockY, hDef.spriteKey).setScale(0.32);
-      const nm = this.add
-        .text(hx + 16, heroDockY - 9, hDef.name, {
-          fontFamily: FONT_UI,
-          fontSize: '12px',
-          fontStyle: 'bold',
-          color: '#f8fafc',
-          resolution: TEXT_RESOLUTION,
-        })
-        .setOrigin(0.5);
-      const rl = this.add
-        .text(hx + 16, heroDockY + 9, hDef.role.split(' ')[0], {
-          fontFamily: FONT_UI,
-          fontSize: '10px',
-          color: '#cbd5e1',
-          resolution: TEXT_RESOLUTION,
-        })
-        .setOrigin(0.5);
-      const hz = this.add.zone(hx, heroDockY, 128, 60).setInteractive({ useHandCursor: true });
-      hz.on('pointerdown', () => {
-        this.selectedHero = hId;
-        saveSelection(this.selectedMap, this.selectedDiff, this.selectedHero);
-        redrawHeroDock();
-        if (this.heroSprite && this.textures.exists(hDef.spriteKey)) {
-          this.heroSprite.setTexture(hDef.spriteKey);
-        }
-        stageTxt.setText(
-          `S${MAPS[this.selectedMap].stageNumber}: ${MAPS[this.selectedMap].name} • ${DIFFICULTIES[this.selectedDiff].name} • ${hDef.name} ▾`,
-        );
-      });
-      heroZones.push(spr, nm, rl, hz);
-    });
-
     const hintTxt = this.add
-      .text(cx, 682, 'Select your Hero above  •  Press ENTER or click PLAY BATTLE', {
+      .text(cx, 682, 'Press Enter to choose your hero', {
         fontFamily: FONT_UI,
         fontSize: '12px',
         color: '#cbb98e',
@@ -680,7 +633,7 @@ export class TitleScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     this.menuContainer.add([
-      ...heroZones,
+      verTxt,
       playG,
       playTxt,
       playZone,
@@ -694,7 +647,245 @@ export class TitleScene extends Phaser.Scene {
     ]);
   }
 
-  private openStageModal(labelToSync: Phaser.GameObjects.Text): void {
+  private openHeroSelectScreen(): void {
+    this.heroModal.removeAll(true);
+
+    const bg = this.add.graphics();
+    bg.fillStyle(0x090c12, 0.92);
+    bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT);
+
+    const panelW = 1040;
+    const panelH = 612;
+    bg.fillStyle(0x151a24, 0.98);
+    bg.fillRoundedRect(-panelW / 2, -panelH / 2, panelW, panelH, 18);
+    bg.lineStyle(3, 0xd4a64a, 0.95);
+    bg.strokeRoundedRect(-panelW / 2, -panelH / 2, panelW, panelH, 18);
+
+    const blocker = this.add.zone(0, 0, GAME_WIDTH, GAME_HEIGHT).setInteractive();
+
+    const title = this.add
+      .text(0, -258, 'CHOOSE YOUR HERO', {
+        fontFamily: FONT_DISPLAY,
+        fontSize: '30px',
+        fontStyle: '800',
+        color: '#ffe478',
+        stroke: '#160f08',
+        strokeThickness: 4,
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+
+    const lead = this.add
+      .text(0, -216, 'Heroes are mobile and deal more damage than any tower.', {
+        fontFamily: FONT_UI,
+        fontSize: '16px',
+        fontStyle: 'bold',
+        color: '#f5efe0',
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+
+    const subLead = this.add
+      .text(0, -191, 'Click your hero or press H during battle to move them anywhere on the map. Fallen heroes respawn after 15 seconds.', {
+        fontFamily: FONT_UI,
+        fontSize: '12px',
+        color: '#aeb9c7',
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+
+    this.heroModal.add([blocker, bg, title, lead, subLead]);
+
+    const heroCopy: Record<HeroId, { className: string; summary: string; pathNote: string; portraitScale: number }> = {
+      gerald: {
+        className: 'WARRIOR',
+        summary: 'Does big damage with a giant greatsword or polearm. At Lv. 5, rallies your archers, artillery, and barracks across the map.',
+        pathNote: 'Lv. 3 weapons: Greatsword or Polearm',
+        portraitScale: 0.96,
+      },
+      lyra: {
+        className: 'RANGER',
+        summary: 'Attacks rapidly from long range and calls down a rain of arrows. Excels at picking off flying enemies and distant bosses.',
+        pathNote: 'Lv. 3 weapons: Twin Bow or Greatbow',
+        portraitScale: 0.78,
+      },
+      ninja: {
+        className: 'NINJA',
+        summary: 'Fast and swift. Moves and attacks twice as fast as a warrior. Fight at short range with dual katanas or use throwing stars.',
+        pathNote: 'Lv. 3 weapons: Dual Katana or Throwing Stars',
+        portraitScale: 0.78,
+      },
+    };
+
+    HERO_ORDER.forEach((hId, idx) => {
+      const hDef = HERO_ROSTER[hId];
+      const info = heroCopy[hId];
+      const cx = (idx - 1) * 324;
+      const cy = 14;
+      const w = 300;
+      const h = 352;
+      const isSel = this.selectedHero === hId;
+
+      const cardG = this.add.graphics();
+      const drawCard = (hover: boolean) => {
+        cardG.clear();
+        cardG.fillStyle(isSel ? 0x243042 : hover ? 0x202938 : 0x1a202b, 1);
+        cardG.fillRoundedRect(cx - w / 2, cy - h / 2, w, h, 14);
+        // Subtle portrait backdrop crest
+        cardG.fillStyle(hDef.accentColor, isSel ? 0.16 : 0.08);
+        cardG.fillCircle(cx, cy - 66, 72);
+        cardG.lineStyle(1.6, hDef.accentColor, isSel ? 0.65 : 0.3);
+        cardG.strokeCircle(cx, cy - 66, 72);
+
+        cardG.lineStyle(isSel ? 3.2 : hover ? 2.2 : 1.5, isSel ? 0xffe478 : hover ? 0xd4c59e : 0x455060, 1);
+        cardG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 14);
+
+        if (isSel) {
+          cardG.fillStyle(0xe5b94c, 1);
+          cardG.fillRoundedRect(cx - 52, cy - h / 2 - 12, 104, 24, 12);
+        }
+      };
+      drawCard(false);
+
+      const selTag = this.add
+        .text(cx, cy - h / 2, isSel ? 'SELECTED' : '', {
+          fontFamily: FONT_DISPLAY,
+          fontSize: '11px',
+          fontStyle: '800',
+          color: '#1b1408',
+          resolution: TEXT_RESOLUTION,
+        })
+        .setOrigin(0.5);
+
+      const spr = this.add.image(cx, cy - 66, hDef.spriteKey).setScale(info.portraitScale);
+
+      const clsTxt = this.add
+        .text(cx, cy + 28, info.className, {
+          fontFamily: FONT_DISPLAY,
+          fontSize: '20px',
+          fontStyle: '800',
+          color: isSel ? '#ffe478' : '#f8fafc',
+          resolution: TEXT_RESOLUTION,
+        })
+        .setOrigin(0.5);
+
+      const nameTxt = this.add
+        .text(cx, cy + 50, hDef.name, {
+          fontFamily: FONT_UI,
+          fontSize: '13px',
+          fontStyle: 'bold',
+          color: '#93c5fd',
+          resolution: TEXT_RESOLUTION,
+        })
+        .setOrigin(0.5);
+
+      const descTxt = this.add
+        .text(cx, cy + 104, info.summary, {
+          fontFamily: FONT_UI,
+          fontSize: '12.5px',
+          color: '#dde5ee',
+          align: 'center',
+          lineSpacing: 4,
+          wordWrap: { width: w - 34 },
+          resolution: TEXT_RESOLUTION,
+        })
+        .setOrigin(0.5);
+
+      const pathTxt = this.add
+        .text(cx, cy + 154, info.pathNote, {
+          fontFamily: FONT_UI,
+          fontSize: '11px',
+          fontStyle: 'bold',
+          color: '#cbb98e',
+          resolution: TEXT_RESOLUTION,
+        })
+        .setOrigin(0.5);
+
+      const zone = this.add.zone(cx, cy, w, h).setInteractive({ useHandCursor: true });
+      zone.on('pointerover', () => {
+        if (!isSel) drawCard(true);
+        spr.setScale(info.portraitScale * 1.05);
+      });
+      zone.on('pointerout', () => {
+        drawCard(false);
+        spr.setScale(info.portraitScale);
+      });
+      zone.on('pointerdown', () => {
+        this.selectedHero = hId;
+        saveSelection(this.selectedMap, this.selectedDiff, this.selectedHero);
+        if (this.heroSprite && this.textures.exists(hDef.spriteKey)) {
+          this.heroSprite.setTexture(hDef.spriteKey);
+        }
+        this.openHeroSelectScreen();
+      });
+
+      this.heroModal.add([cardG, selTag, spr, clsTxt, nameTxt, descTxt, pathTxt, zone]);
+    });
+
+    // Bottom Action Bar: Back | Change Stage | Start Battle
+    const barY = 246;
+    const barG = this.add.graphics();
+    // Back button
+    barG.fillStyle(0x28313e, 1);
+    barG.fillRoundedRect(-470, barY - 24, 128, 48, 10);
+    barG.lineStyle(1.6, 0x627082, 1);
+    barG.strokeRoundedRect(-470, barY - 24, 128, 48, 10);
+
+    // Stage switcher pill
+    barG.fillStyle(0x1f2733, 1);
+    barG.fillRoundedRect(-200, barY - 24, 360, 48, 10);
+    barG.lineStyle(1.6, 0x5c6b7e, 1);
+    barG.strokeRoundedRect(-200, barY - 24, 360, 48, 10);
+
+    // Primary Start Battle button
+    barG.fillStyle(0x2b7a3f, 1);
+    barG.fillRoundedRect(216, barY - 26, 254, 52, 12);
+    barG.lineStyle(2.5, 0xffe478, 1);
+    barG.strokeRoundedRect(216, barY - 26, 254, 52, 12);
+
+    const backTxt = this.add
+      .text(-406, barY, 'Back', {
+        fontFamily: FONT_UI,
+        fontSize: '15px',
+        fontStyle: 'bold',
+        color: '#e2e8f0',
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+    const backZone = this.add.zone(-406, barY, 128, 48).setInteractive({ useHandCursor: true });
+    backZone.on('pointerdown', () => this.heroModal.setVisible(false));
+
+    const stageSummary = this.add
+      .text(-20, barY, `${this.formatStageButtonText()}   (Change)`, {
+        fontFamily: FONT_UI,
+        fontSize: '13px',
+        fontStyle: 'bold',
+        color: '#dce5f0',
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+    const stageSwitchZone = this.add.zone(-20, barY, 360, 48).setInteractive({ useHandCursor: true });
+    stageSwitchZone.on('pointerdown', () => this.openStageModal());
+
+    const startTxt = this.add
+      .text(343, barY, 'START BATTLE', {
+        fontFamily: FONT_DISPLAY,
+        fontSize: '18px',
+        fontStyle: '800',
+        color: '#ffffff',
+        stroke: '#102916',
+        strokeThickness: 3,
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+    const startZone = this.add.zone(343, barY, 254, 52).setInteractive({ useHandCursor: true });
+    startZone.on('pointerdown', () => this.launchBattle());
+
+    this.heroModal.add([barG, backTxt, backZone, stageSummary, stageSwitchZone, startTxt, startZone]);
+    this.heroModal.setVisible(true);
+  }
+
+  private openStageModal(): void {
     this.stageModal.removeAll(true);
     const saved = loadProgress();
 
@@ -711,7 +902,7 @@ export class TitleScene extends Phaser.Scene {
 
     const blocker = this.add.zone(0, 0, GAME_WIDTH, GAME_HEIGHT).setInteractive();
     const title = this.add
-      .text(0, -240, 'CASTLE RUSH — CAMPAIGN & DIFFICULTY', {
+      .text(0, -240, 'SELECT STAGE & DIFFICULTY', {
         fontFamily: FONT_DISPLAY,
         fontSize: '22px',
         fontStyle: '800',
@@ -741,20 +932,20 @@ export class TitleScene extends Phaser.Scene {
       const w = inTop ? 208 : 230;
       const h = 126;
       const isSel = this.selectedMap === id;
-      const isGrand = (m.worldScale ?? 1) < 0.9;
+      const isLarge = (m.worldScale ?? 1) < 0.9;
 
       const cardG = this.add.graphics();
       cardG.fillStyle(isSel ? 0x2a3444 : 0x1e242e, 1);
       cardG.fillRoundedRect(cx - w / 2, cy - h / 2, w, h, 10);
       cardG.fillStyle(swatches[id], 0.92);
       cardG.fillRoundedRect(cx - w / 2 + 8, cy - h / 2 + 8, w - 16, 32, 6);
-      cardG.lineStyle(isSel ? 3 : 1.5, isSel ? 0xffe478 : isGrand ? 0x38bdf8 : 0x4f5a68, 1);
+      cardG.lineStyle(isSel ? 3 : 1.5, isSel ? 0xffe478 : isLarge ? 0x38bdf8 : 0x4f5a68, 1);
       cardG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 10);
 
       const st = this.add
-        .text(cx, cy - 39, `S${m.stageNumber} • ${getMapWaves(id).length}W${isGrand ? ' • GRAND' : ''}`, {
+        .text(cx, cy - 39, `Stage ${m.stageNumber}${isLarge ? ' (Large)' : ''}`, {
           fontFamily: FONT_DISPLAY,
-          fontSize: '11px',
+          fontSize: '12px',
           fontStyle: '800',
           color: '#ffffff',
           resolution: TEXT_RESOLUTION,
@@ -772,12 +963,19 @@ export class TitleScene extends Phaser.Scene {
         .setOrigin(0.5);
 
       const sub = this.add
-        .text(cx, cy + 14, isGrand ? `${m.caves.length} Caves • ${Math.round(m.enemyHpMult * 100)}% HP` : `${m.caves.length} Lane${m.caves.length > 1 ? 's' : ''}`, {
-          fontFamily: FONT_UI,
-          fontSize: '10px',
-          color: isGrand ? '#7dd3fc' : '#94a3b8',
-          resolution: TEXT_RESOLUTION,
-        })
+        .text(
+          cx,
+          cy + 14,
+          isLarge
+            ? `${m.caves.length} caves, ${Math.round(m.enemyHpMult * 100)}% enemy HP`
+            : `${m.caves.length} ${m.caves.length > 1 ? 'caves' : 'lane'}, ${getMapWaves(id).length} waves`,
+          {
+            fontFamily: FONT_UI,
+            fontSize: '10px',
+            color: isLarge ? '#7dd3fc' : '#94a3b8',
+            resolution: TEXT_RESOLUTION,
+          },
+        )
         .setOrigin(0.5);
 
       const stars = rec.bestStars > 0 ? '★'.repeat(rec.bestStars) + '☆'.repeat(3 - rec.bestStars) : '☆☆☆';
@@ -795,10 +993,9 @@ export class TitleScene extends Phaser.Scene {
       z.on('pointerdown', () => {
         this.selectedMap = id;
         saveSelection(this.selectedMap, this.selectedDiff, this.selectedHero);
-        labelToSync.setText(
-          `S${MAPS[this.selectedMap].stageNumber}: ${MAPS[this.selectedMap].name} • ${DIFFICULTIES[this.selectedDiff].name} • ${HERO_ROSTER[this.selectedHero].name} ▾`,
-        );
-        this.openStageModal(labelToSync);
+        this.stageBtnLabel?.setText(this.formatStageButtonText());
+        if (this.heroModal.visible) this.openHeroSelectScreen();
+        this.openStageModal();
       });
 
       this.stageModal.add([cardG, st, nm, sub, rc, z]);
@@ -840,10 +1037,9 @@ export class TitleScene extends Phaser.Scene {
       z.on('pointerdown', () => {
         this.selectedDiff = dId;
         saveSelection(this.selectedMap, this.selectedDiff, this.selectedHero);
-        labelToSync.setText(
-          `S${MAPS[this.selectedMap].stageNumber}: ${MAPS[this.selectedMap].name} • ${DIFFICULTIES[this.selectedDiff].name} • ${HERO_ROSTER[this.selectedHero].name} ▾`,
-        );
-        this.openStageModal(labelToSync);
+        this.stageBtnLabel?.setText(this.formatStageButtonText());
+        if (this.heroModal.visible) this.openHeroSelectScreen();
+        this.openStageModal();
       });
 
       this.stageModal.add([dG, dt, ds, z]);
@@ -851,28 +1047,33 @@ export class TitleScene extends Phaser.Scene {
 
     const btnG = this.add.graphics();
     btnG.fillStyle(0x2b7a3f, 1);
-    btnG.fillRoundedRect(-124, 190, 198, 46, 10);
+    btnG.fillRoundedRect(-132, 190, 214, 46, 10);
     btnG.lineStyle(2, 0x8ef29e, 1);
-    btnG.strokeRoundedRect(-124, 190, 198, 46, 10);
+    btnG.strokeRoundedRect(-132, 190, 214, 46, 10);
     btnG.fillStyle(0x323a46, 1);
-    btnG.fillRoundedRect(88, 190, 108, 46, 10);
+    btnG.fillRoundedRect(96, 190, 108, 46, 10);
     btnG.lineStyle(1.5, 0x6b7785, 1);
-    btnG.strokeRoundedRect(88, 190, 108, 46, 10);
+    btnG.strokeRoundedRect(96, 190, 108, 46, 10);
 
     const goTxt = this.add
-      .text(-25, 213, 'PLAY NOW', {
+      .text(-25, 213, this.heroModal.visible ? 'CONFIRM' : 'CHOOSE HERO', {
         fontFamily: FONT_DISPLAY,
-        fontSize: '16px',
+        fontSize: '15px',
         fontStyle: '800',
         color: '#ffffff',
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
-    const goZone = this.add.zone(-25, 213, 198, 46).setInteractive({ useHandCursor: true });
-    goZone.on('pointerdown', () => this.launchBattle());
+    const goZone = this.add.zone(-25, 213, 214, 46).setInteractive({ useHandCursor: true });
+    goZone.on('pointerdown', () => {
+      this.stageModal.setVisible(false);
+      if (!this.heroModal.visible) {
+        this.openHeroSelectScreen();
+      }
+    });
 
     const backTxt = this.add
-      .text(142, 213, 'Back', {
+      .text(150, 213, 'Back', {
         fontFamily: FONT_UI,
         fontSize: '15px',
         fontStyle: 'bold',
@@ -880,7 +1081,7 @@ export class TitleScene extends Phaser.Scene {
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
-    const backZone = this.add.zone(142, 213, 108, 46).setInteractive({ useHandCursor: true });
+    const backZone = this.add.zone(150, 213, 108, 46).setInteractive({ useHandCursor: true });
     backZone.on('pointerdown', () => this.stageModal.setVisible(false));
 
     this.stageModal.add([btnG, goTxt, goZone, backTxt, backZone]);

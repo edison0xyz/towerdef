@@ -55,7 +55,7 @@ import {
   WARRIOR_RALLY_UNLOCK_LEVEL,
 } from './config.ts';
 import { getMapDef, getMapLanes, getMapWorldHeight, getMapWorldScale, getMapWorldWidth } from './maps.ts';
-import { closestPointOnAnyLane, samplePath } from './path.ts';
+import { closestPointOnAnyLane, closestPointOnPath, samplePath } from './path.ts';
 import type {
   ArcherSpecialization,
   DamageSourceKey,
@@ -487,7 +487,7 @@ function applyEnemyStun(state: GameState, enemy: EnemyEntity, rawDuration: numbe
 function getSoldierFormationOffset(slotIndex: number, count: number): Vec2 {
   if (count <= 1) return { x: 0, y: 0 };
   if (count === 2) {
-    return slotIndex === 0 ? { x: -13, y: -7 } : { x: 13, y: 7 };
+    return slotIndex === 0 ? { x: -13, y: -6 } : { x: 13, y: 6 };
   }
   if (count === 3) {
     const pts = [
@@ -499,22 +499,22 @@ function getSoldierFormationOffset(slotIndex: number, count: number): Vec2 {
   }
   if (count === 4) {
     const pts = [
-      { x: -15, y: -11 },
-      { x: 15, y: -11 },
-      { x: -15, y: 11 },
-      { x: 15, y: 11 },
+      { x: -15, y: -10 },
+      { x: 15, y: -10 },
+      { x: -15, y: 10 },
+      { x: 15, y: 10 },
     ];
     return pts[slotIndex % 4];
   }
-  // 5-soldier Royal Citadel shield wall across the wide lane
-  const pts = [
-    { x: 0, y: -16 },
-    { x: -20, y: -4 },
-    { x: 20, y: -4 },
-    { x: -13, y: 13 },
-    { x: 13, y: 13 },
-  ];
-  return pts[slotIndex % 5];
+  // 2-rank phalanx shield wall for 5..10 soldiers across the road
+  const perRow = Math.ceil(count / 2);
+  const row = Math.floor(slotIndex / perRow);
+  const col = slotIndex % perRow;
+  const rowCount = row === 0 ? perRow : count - perRow;
+  const spacingX = rowCount >= 5 ? 14 : 16;
+  const x = (col - (rowCount - 1) / 2) * spacingX + (row === 1 ? 5 : -5);
+  const y = row === 0 ? -12 : 12;
+  return { x, y };
 }
 
 function spawnBarracksSoldier(
@@ -524,7 +524,7 @@ function spawnBarracksSoldier(
   spawnAtGate: boolean,
 ): SoldierEntity {
   const stats = getTowerStats(tower);
-  const count = stats.soldierCount ?? tower.level;
+  const count = stats.soldierCount ?? tower.level * 2;
   const offset = getSoldierFormationOffset(slotIndex, count);
   const rx = (tower.rallyX ?? tower.x) + offset.x;
   const ry = (tower.rallyY ?? tower.y + 32) + offset.y;
@@ -583,7 +583,7 @@ export function setBarracksRally(state: GameState, towerId: number, clickX: numb
 
   tower.rallyX = tx;
   tower.rallyY = ty;
-  const count = stats.soldierCount ?? tower.level;
+  const count = stats.soldierCount ?? tower.level * 2;
   for (const s of state.soldiers) {
     if (s.towerId !== tower.id) continue;
     releaseSoldierEngagement(state, s);
@@ -668,7 +668,7 @@ export function upgradeTower(state: GameState, towerId: number): boolean {
   }
 
   if (tower.type === 'barracks') {
-    const newCount = nextStats.soldierCount ?? Math.min(5, tower.level);
+    const newCount = nextStats.soldierCount ?? Math.min(10, tower.level * 2);
     const timers = tower.respawnTimers ?? [];
     while (timers.length < newCount) timers.push(0);
     tower.respawnTimers = timers;
@@ -1339,7 +1339,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
 
     // 4-0. Barracks — respawns fallen infantry up to Lv.1 (1) .. Lv.5 (5)
     if (tower.type === 'barracks') {
-      const maxTroops = stats.soldierCount ?? tower.level;
+      const maxTroops = stats.soldierCount ?? tower.level * 2;
       if (!tower.respawnTimers) {
         tower.respawnTimers = Array.from({ length: maxTroops }, () => 0);
       }
@@ -1433,7 +1433,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         }
       }
 
-      // 4b. Frost Bolt ranged projectile (unlocked at higher levels Lv.2+, Twin Bolts at Lv.4!)
+      // 4b. Frost Bolt ranged projectile (available from Lv.1; bounces up to 5 enemies from Lv.4+!)
       if (tower.secondaryCooldown <= 0 && stats.icicleDamage && stats.icicleFireRate) {
         const icicleCount = stats.icicleTargetCount ?? 1;
         const icicleTargets = selectTowerTargets(
@@ -1471,8 +1471,12 @@ export function stepSimulation(state: GameState, rawDt: number): void {
               damageType: 'frost',
               critChance: stats.critChance ?? CRIT_CHANCE,
               splashRadius: 0,
-              slowFactor: (stats.slowFactor ?? 0.38) * 0.7,
-              slowDuration: (stats.slowDuration ?? 3.0) * 0.65,
+              slowFactor: (stats.slowFactor ?? 0.42) * 0.78,
+              slowDuration: (stats.slowDuration ?? 3.4) * 0.72,
+              bouncesRemaining: stats.bounceCount ?? 0,
+              bounceRadius: stats.bounceRadius ?? 155,
+              bounceDamageMult: stats.bounceDamageMult ?? 0.88,
+              hitEnemyIds: [],
               speed,
               progress: 0,
               flightDuration: Math.max(0.14, dist / speed),
@@ -1752,6 +1756,79 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       }
     }
 
+    // 4b-6. Artillery Lv.4+ Staggered 3-Shot Cannon Salvo follow-up shots!
+    if (tower.type === 'artillery' && (tower.burstRemaining ?? 0) > 0) {
+      tower.burstTimer = Math.max(0, (tower.burstTimer ?? 0) - dt);
+      if (tower.burstTimer <= 0) {
+        const burstTarget = selectTowerTarget(
+          state.enemies,
+          tower.x,
+          tower.y,
+          stats.range,
+          tower.targeting,
+          stats.canHitFlying ?? def.canHitFlying,
+          lanes,
+        );
+        if (burstTarget) {
+          tower.burstRemaining = (tower.burstRemaining ?? 1) - 1;
+          tower.burstTimer = 0.22;
+          tower.fireAnim = 1.0;
+          const speed = stats.projectileSpeed ?? 520;
+          const muzzleY = tower.y - 24;
+          const dist = Math.hypot(burstTarget.x - tower.x, burstTarget.y - muzzleY);
+          const flightDuration = Math.max(0.16, dist / speed);
+          let aimX = burstTarget.x;
+          let aimY = burstTarget.y;
+          if (burstTarget.engagedBySoldierId === null && !burstTarget.engagedByHero) {
+            const effSpeed =
+              burstTarget.freezeTimer > 0 || burstTarget.stunTimer > 0
+                ? 0
+                : burstTarget.speed * (1 - burstTarget.slowFactor);
+            const lane = lanes[burstTarget.laneIndex];
+            const leadDist = Math.min(lane.totalLength, burstTarget.pathDistance + effSpeed * flightDuration * 0.65);
+            const leadPt = samplePath(lane, leadDist);
+            aimX = leadPt.x;
+            aimY = leadPt.y;
+          }
+          tower.aimAngle = Math.atan2(aimY - tower.y, aimX - tower.x);
+          state.projectiles.push({
+            id: state.nextEntityId++,
+            kind: 'shell',
+            variant: 'lv4',
+            source: 'artillery',
+            fromX: tower.x,
+            fromY: muzzleY,
+            x: tower.x,
+            y: muzzleY,
+            targetX: aimX,
+            targetY: aimY,
+            targetEnemyId: null,
+            damage: Math.round(stats.damage * getWarriorRallyMult(state, 'artillery')),
+            damageType: 'explosive',
+            critChance: stats.critChance ?? CRIT_CHANCE,
+            splashRadius: stats.splashRadius ?? 126,
+            burnDps: stats.burnDps ? Math.round(stats.burnDps * getWarriorRallyMult(state, 'artillery')) : undefined,
+            burnDuration: stats.burnDuration,
+            stunDuration: stats.stunDuration,
+            bouncesRemaining: stats.bounceCount ?? 0,
+            bounceRadius: stats.bounceRadius ?? 74,
+            bounceDamageMult: stats.bounceDamageMult ?? 0.68,
+            bounceLaneIndex: burstTarget.laneIndex,
+            bouncePathDist: burstTarget.pathDistance,
+            speed,
+            progress: 0,
+            flightDuration,
+            elapsed: 0,
+            arcHeight: Math.min(34, 14 + dist * 0.08),
+            angle: Math.atan2(aimY - muzzleY, aimX - tower.x),
+          });
+          state.events.push({ type: 'projectile_fired', kind: 'shell', x: tower.x, y: muzzleY, isHeavy: true });
+        } else {
+          tower.burstRemaining = 0;
+        }
+      }
+    }
+
     if (tower.cooldown > 0) continue;
 
     // 4c. Mage Tower — Chain Lightning (ignores armor, hops to 1/2/3/5 enemies, -10% dmg/hop, 10% stun!)
@@ -1836,6 +1913,10 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     tower.cooldown = tower.maxCooldown;
     tower.fireAnim = 1.0;
     tower.aimAngle = Math.atan2(primary.y - tower.y, primary.x - tower.x);
+    if (tower.type === 'artillery' && (stats.burstCount ?? 1) > 1) {
+      tower.burstRemaining = (stats.burstCount ?? 1) - 1;
+      tower.burstTimer = 0.22;
+    }
 
     const kind = tower.type === 'archer' ? 'arrow' : tower.type === 'hydra' ? 'fireball' : 'shell';
     const variant =
@@ -1891,6 +1972,12 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         splashRadius: stats.splashRadius ?? 0,
         burnDps: stats.burnDps ? Math.round(stats.burnDps * getWarriorRallyMult(state, tower.type)) : undefined,
         burnDuration: stats.burnDuration,
+        stunDuration: kind === 'shell' ? stats.stunDuration : undefined,
+        bouncesRemaining: kind === 'shell' ? (stats.bounceCount ?? 0) : 0,
+        bounceRadius: kind === 'shell' ? (stats.bounceRadius ?? 74) : undefined,
+        bounceDamageMult: kind === 'shell' ? (stats.bounceDamageMult ?? 0.68) : undefined,
+        bounceLaneIndex: kind === 'shell' ? target.laneIndex : undefined,
+        bouncePathDist: kind === 'shell' ? target.pathDistance : undefined,
         speed,
         progress: 0,
         flightDuration,
@@ -1926,20 +2013,76 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       p.angle = Math.atan2(p.y - prevY, p.x - prevX);
 
       if (p.progress >= 1) {
-        state.projectiles.splice(i, 1);
         state.events.push({ type: 'explosion', x: p.targetX, y: p.targetY, radius: p.splashRadius, isMeteor: false });
         for (const enemy of state.enemies) {
           if (enemy.hp <= 0) continue;
           const d = Math.hypot(enemy.x - p.targetX, enemy.y - p.targetY);
           if (d <= p.splashRadius + enemy.radius) {
             const falloff = d <= p.splashRadius * 0.5 ? 1 : 0.7;
-            // Lv.4 Colossus Mortar Flak Shells deal full blast damage to flying mobs; Lv.1-3 flak clips air for 60%
+            // Lv.4 Siege Cannon shells deal full blast damage to flying mobs; Lv.1-3 flak clips air for 60%
             const airMult = enemy.flying ? (p.variant === 'lv4' ? 1.0 : 0.6) : 1.0;
             damageEnemy(state, enemy, p.damage * falloff * airMult, p.damageType, true, undefined, p.critChance ?? CRIT_CHANCE, p.source ?? 'artillery');
+            if (enemy.hp > 0 && p.stunDuration && p.stunDuration > 0) {
+              applyEnemyStun(state, enemy, p.stunDuration);
+            }
           }
         }
         if (p.burnDps && p.burnDuration) {
           addBurnZone(state, p.source ?? 'artillery', p.targetX, p.targetY, p.splashRadius * 0.68, p.burnDps, p.burnDuration);
+        }
+
+        // Lv.4+ Bouncing Artillery Cannonball skips along the road, exploding and stunning on each bounce!
+        if ((p.bouncesRemaining ?? 0) > 0) {
+          const nearLane =
+            p.bounceLaneIndex !== undefined && lanes[p.bounceLaneIndex]
+              ? {
+                  lane: lanes[p.bounceLaneIndex],
+                  dist:
+                    p.bouncePathDist !== undefined
+                      ? p.bouncePathDist
+                      : closestPointOnPath(lanes[p.bounceLaneIndex], p.targetX, p.targetY).distance,
+                }
+              : (() => {
+                  const hit = closestPointOnAnyLane(lanes, p.targetX, p.targetY);
+                  return { lane: lanes[hit.laneIndex], dist: hit.distance };
+                })();
+          const stepDist = p.bounceRadius ?? 74;
+          // Bounce toward the densest oncoming enemies along the road (defaulting backward into incoming wave)
+          const backDist = Math.max(24, nearLane.dist - stepDist);
+          const fwdDist = Math.min(nearLane.lane.totalLength - 24, nearLane.dist + stepDist);
+          const backPt = samplePath(nearLane.lane, backDist);
+          const fwdPt = samplePath(nearLane.lane, fwdDist);
+          let backScore = 0;
+          let fwdScore = 0;
+          for (const e of state.enemies) {
+            if (e.hp <= 0) continue;
+            if (Math.hypot(e.x - backPt.x, e.y - backPt.y) <= p.splashRadius + 30) backScore++;
+            if (Math.hypot(e.x - fwdPt.x, e.y - fwdPt.y) <= p.splashRadius + 30) fwdScore++;
+          }
+          const canGoBack = nearLane.dist - stepDist >= 24;
+          const canGoFwd = nearLane.dist + stepDist < nearLane.lane.totalLength - 20;
+          const chooseFwd = canGoFwd && (!canGoBack || fwdScore > backScore);
+          const nextDist = chooseFwd ? fwdDist : backDist;
+          const nextPt = chooseFwd ? fwdPt : backPt;
+
+          p.bouncesRemaining = (p.bouncesRemaining ?? 1) - 1;
+          p.fromX = p.targetX;
+          p.fromY = p.targetY;
+          p.x = p.targetX;
+          p.y = p.targetY;
+          p.targetX = nextPt.x;
+          p.targetY = nextPt.y;
+          p.bouncePathDist = nextDist;
+          p.damage = Math.round(p.damage * (p.bounceDamageMult ?? 0.68));
+          p.splashRadius = Math.max(64, Math.round(p.splashRadius * 0.85));
+          p.burnDps = undefined; // only primary impact leaves a lava crater
+          p.progress = 0;
+          p.elapsed = 0;
+          p.flightDuration = 0.22;
+          p.arcHeight = 28;
+          p.angle = Math.atan2(nextPt.y - p.fromY, nextPt.x - p.fromX);
+        } else {
+          state.projectiles.splice(i, 1);
         }
       }
       continue;
@@ -2031,6 +2174,50 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         );
         if (p.source === 'hero' && wasAlive && target.hp <= 0) {
           awardHeroXp(state, target.bounty * 2 + 5);
+        }
+
+        // Lv.4+ Ice Bolt bounces to up to 5 distinct enemies, slowing every enemy it hits!
+        if (p.kind === 'icicle' && (p.bouncesRemaining ?? 0) > 0) {
+          const hitSet = new Set(p.hitEnemyIds ?? []);
+          hitSet.add(target.id);
+          const bounceR = p.bounceRadius ?? 155;
+          let nextTarget: EnemyEntity | null = null;
+          let bestDistSq = bounceR * bounceR;
+          for (const candidate of state.enemies) {
+            if (candidate.hp <= 0 || hitSet.has(candidate.id)) continue;
+            const bdx = candidate.x - target.x;
+            const bdy = candidate.y - target.y;
+            const dSq = bdx * bdx + bdy * bdy;
+            if (dSq <= bestDistSq) {
+              bestDistSq = dSq;
+              nextTarget = candidate;
+            }
+          }
+          if (nextTarget) {
+            const tx = nextTarget.x;
+            const ty = nextTarget.y - (nextTarget.flying ? 26 : 6);
+            const curX = target.x;
+            const curY = target.y - (target.flying ? 26 : 6);
+            const bDist = Math.hypot(tx - curX, ty - curY);
+            state.projectiles.push({
+              ...p,
+              id: state.nextEntityId++,
+              fromX: curX,
+              fromY: curY,
+              x: curX,
+              y: curY,
+              targetX: tx,
+              targetY: ty,
+              targetEnemyId: nextTarget.id,
+              damage: Math.round(p.damage * (p.bounceDamageMult ?? 0.88)),
+              bouncesRemaining: (p.bouncesRemaining ?? 1) - 1,
+              hitEnemyIds: Array.from(hitSet),
+              elapsed: 0,
+              progress: 0,
+              flightDuration: Math.max(0.08, bDist / p.speed),
+              angle: Math.atan2(ty - curY, tx - curX),
+            });
+          }
         }
       }
     } else {

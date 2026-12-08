@@ -17,7 +17,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
     id: 'highlands',
     stageNumber: 1,
     name: 'Emerald Highlands',
-    subtitle: 'Winding Valley • 1 Lane • Classic',
+    subtitle: 'Winding valley road (1 lane)',
     biome: 'meadow',
     startingGold: 245,
     enemyHpMult: 0.92,
@@ -94,7 +94,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
     id: 'frostpeak',
     stageNumber: 2,
     name: 'Frostpeak Pass',
-    subtitle: 'Tighter Alpine Switchback • Faster Pace',
+    subtitle: 'Tight mountain switchbacks (1 lane)',
     biome: 'snow',
     startingGold: 265,
     enemyHpMult: 0.94,
@@ -169,7 +169,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
     id: 'caldera',
     stageNumber: 3,
     name: 'Ashen Caldera',
-    subtitle: '2 Converging Caves • Volcanic Gauntlet',
+    subtitle: 'Two converging volcanic paths (2 caves)',
     biome: 'volcanic',
     startingGold: 290,
     enemyHpMult: 0.96,
@@ -253,10 +253,10 @@ export const MAPS: Record<MapId, MapDefinition> = {
     id: 'shadowmire',
     stageNumber: 4,
     name: 'Shadowmire Crypt',
-    subtitle: 'Braided Dual-Loop Marsh • 10 Hard Waves',
+    subtitle: 'Braided marshland loops (2 caves)',
     biome: 'swamp',
-    startingGold: 400,
-    enemyHpMult: 1.06,
+    startingGold: 420,
+    enemyHpMult: 1.02,
     controlLanes: [
       // North lane: sweeps down to central crossroads (545, 360), splits UP around crypt island, rejoins at (945, 365)
       [
@@ -351,10 +351,10 @@ export const MAPS: Record<MapId, MapDefinition> = {
     id: 'citadel',
     stageNumber: 5,
     name: 'Obsidian Citadel',
-    subtitle: '3-Cave Abyssal Labyrinth • 10 Brutal Waves',
+    subtitle: 'Three-way fortress labyrinth (3 caves)',
     biome: 'abyss',
-    startingGold: 460,
-    enemyHpMult: 1.1,
+    startingGold: 500,
+    enemyHpMult: 1.03,
     controlLanes: [
       // Lane 0 (North Abyss): sweeping upper switchback converging at central nexus (775, 365), then looping north to the gate
       [
@@ -454,10 +454,10 @@ export const MAPS: Record<MapId, MapDefinition> = {
     id: 'sunken_dunes',
     stageNumber: 6,
     name: 'Sunscorch Labyrinth',
-    subtitle: 'GRAND • 3 Caves • Dual-Crossroads Desert Maze',
+    subtitle: 'Large desert canyon maze (3 caves, high HP)',
     biome: 'desert',
-    startingGold: 580,
-    enemyHpMult: 1.48,
+    startingGold: 620,
+    enemyHpMult: 1.2,
     worldScale: 0.72,
     controlLanes: [
       // Lane 0 (North Canyon Switchback): 1778x1000 grand battlefield
@@ -579,10 +579,10 @@ export const MAPS: Record<MapId, MapDefinition> = {
     id: 'stormspire',
     stageNumber: 7,
     name: 'Stormspire Sanctum',
-    subtitle: 'GRAND • 4 Caves • Triple-Nexus Spiral Fortress',
+    subtitle: 'Massive highland citadel (4 caves, highest HP)',
     biome: 'storm',
-    startingGold: 620,
-    enemyHpMult: 1.72,
+    startingGold: 720,
+    enemyHpMult: 1.28,
     worldScale: 0.66,
     controlLanes: [
       // Lane 0 (Far North Cliff): 1939x1091 mega grand battlefield

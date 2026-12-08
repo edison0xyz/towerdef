@@ -37,18 +37,31 @@ function renderTowersSection(): string {
     const def = TOWER_DEFS[type];
     const rows = def.levels
       .map((lv, idx) => {
-        const dmg = type === 'barracks' ? `${(lv.soldierCount ?? 1)}× ${(lv.soldierDamage ?? 0).toLocaleString()}` : lv.damage.toLocaleString();
+        const dmg =
+          type === 'barracks'
+            ? `${(lv.soldierCount ?? 1)}× ${(lv.soldierDamage ?? 0).toLocaleString()}`
+            : type === 'artillery' && (lv.burstCount ?? 1) > 1
+              ? `${lv.burstCount}× ${lv.damage.toLocaleString()}`
+              : type === 'ice' && (lv.icicleDamage ?? 0) > 0
+                ? `${lv.damage.toLocaleString()} Nova / ${(lv.icicleDamage ?? 0).toLocaleString()} Bolt`
+                : lv.damage.toLocaleString();
         const rate = type === 'barracks' ? `${(lv.soldierAttackRate ?? 1).toFixed(2)}/s` : `${lv.fireRate.toFixed(2)}/s`;
         const extra =
-          lv.spellName
-            ? `${lv.spellName} (${lv.spellCooldown}s)`
-            : lv.chainCount
-              ? `${lv.chainCount} chain`
-              : lv.splashRadius
-                ? `${lv.splashRadius}px AoE`
-                : lv.soldierHp
-                  ? `${lv.soldierHp.toLocaleString()} HP`
-                  : '—';
+          type === 'artillery' && (lv.bounceCount ?? 0) > 0
+            ? `${lv.burstCount ?? 1}-shot salvo, ${lv.bounceCount} road bounces + stun`
+            : type === 'ice' && (lv.bounceCount ?? 0) > 0
+              ? `Frost Bolt bounces up to ${(lv.bounceCount ?? 0) + 1} enemies, ${lv.spellName ?? 'Frost Nova'}`
+              : type === 'ice' && (lv.icicleDamage ?? 0) > 0
+                ? `Frost Bolt + ${Math.round((lv.slowFactor ?? 0) * 100)}% slow Nova`
+                : lv.spellName
+                  ? `${lv.spellName} (${lv.spellCooldown}s)`
+                  : lv.chainCount
+                    ? `${lv.chainCount} chain`
+                    : lv.splashRadius
+                      ? `${lv.splashRadius}px AoE`
+                      : lv.soldierHp
+                        ? `${lv.soldierHp.toLocaleString()} HP`
+                        : '—';
         return `<tr><td>Lv.${idx + 1}</td><td>${lv.cost}g</td><td>${dmg}</td><td>${rate}</td><td>${lv.range}</td><td>${extra}</td></tr>`;
       })
       .join('');
