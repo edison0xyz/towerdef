@@ -28,6 +28,7 @@ import type {
   DamageSourceKey,
   DifficultyId,
   GameState,
+  GraphicsQuality,
   HeroId,
   HeroWeaponSpec,
   MapId,
@@ -37,6 +38,7 @@ import type {
   TowerType,
 } from '../rules/types.ts';
 import type { BattleScene } from './BattleScene.ts';
+import { soundEngine } from '../audio/soundEngine.ts';
 import { FONT_DISPLAY, FONT_UI, setupRetinaCamera, TEXT_RESOLUTION } from '../ui/typography.ts';
 import { addGameSprite, setGameSpriteFrame } from '../render/spriteManager.ts';
 
@@ -1794,8 +1796,10 @@ export class HudScene extends Phaser.Scene {
 
   private openSettingsModal(): void {
     this.settingsOverlay.removeAll(true);
+    const saved = loadProgress();
     const curMode = this.battle.getDamageBubbleMode();
-    const curMuted = this.isMuted;
+    const vols = soundEngine.getVolumes();
+    const curMuted = soundEngine.isMuted();
 
     const blocker = this.add
       .zone(0, 0, GAME_WIDTH, GAME_HEIGHT)
@@ -1806,17 +1810,16 @@ export class HudScene extends Phaser.Scene {
         this.settingsOverlay.setVisible(false);
       });
 
-    const panelW = 540;
-    const panelH = 310;
+    const panelW = 640;
+    const panelH = 540;
     const bg = this.add.graphics();
-    bg.fillStyle(0x090b10, 0.68);
+    bg.fillStyle(0x090b10, 0.72);
     bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT);
     bg.fillStyle(0x161b23, 0.98);
     bg.fillRoundedRect(-panelW / 2, -panelH / 2, panelW, panelH, 16);
     bg.lineStyle(2.5, 0xd9ae4c, 1);
     bg.strokeRoundedRect(-panelW / 2, -panelH / 2, panelW, panelH, 16);
 
-    // Stop clicks on panel itself from dismissing modal
     const panelHit = this.add
       .zone(0, 0, panelW, panelH)
       .setInteractive()
@@ -1826,73 +1829,76 @@ export class HudScene extends Phaser.Scene {
       });
 
     const title = this.add
-      .text(0, -118, '⚙ SETTINGS', {
+      .text(0, -236, '⚙ SETTINGS', {
         fontFamily: FONT_DISPLAY,
         resolution: TEXT_RESOLUTION,
-        fontSize: '26px',
+        fontSize: '25px',
         fontStyle: '800',
         color: '#ffe478',
       })
       .setOrigin(0.5);
 
+    this.settingsOverlay.add([blocker, bg, panelHit, title]);
+
+    const leftX = -286;
+
+    // 1. Damage Bubble Mode
     const dmgLabel = this.add
-      .text(-230, -68, 'Damage Bubble', {
+      .text(leftX, -190, 'Damage Numbers', {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
-        fontSize: '15px',
+        fontSize: '14px',
         fontStyle: 'bold',
         color: '#f5efe0',
       })
       .setOrigin(0, 0.5);
 
     const modeDescMap: Record<DamageBubbleMode, string> = {
-      graphical: 'Bold stacked hits — Hero stacks up to 8 layers, towers/others cap at 3 layers.',
-      minimal: 'Compact, much smaller numbers so towers and enemies stay completely clear.',
-      disable: 'Hide all floating damage numbers on the battlefield.',
+      graphical: 'Bold MapleStory-style numbers (Hero stacks 8x, towers cap 3x).',
+      minimal: 'Compact unobtrusive digits so towers & units stay crystal clear.',
+      disable: 'Hide floating damage numbers for maximum clarity.',
     };
-
     const dmgDesc = this.add
-      .text(-230, 8, modeDescMap[curMode], {
+      .text(leftX, -128, modeDescMap[curMode], {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
-        fontSize: '12px',
+        fontSize: '11.5px',
         color: '#9fb0c2',
-        wordWrap: { width: 460 },
+        wordWrap: { width: 572 },
       })
       .setOrigin(0, 0.5);
-
-    this.settingsOverlay.add([blocker, bg, panelHit, title, dmgLabel, dmgDesc]);
+    this.settingsOverlay.add([dmgLabel, dmgDesc]);
 
     const modes: { id: DamageBubbleMode; label: string }[] = [
       { id: 'graphical', label: 'Graphical' },
       { id: 'minimal', label: 'Minimal' },
       { id: 'disable', label: 'Disable' },
     ];
-    const btnW = 144;
-    const btnH = 38;
     modes.forEach((m, idx) => {
-      const bx = -156 + idx * 156;
-      const by = -32;
+      const bx = -194 + idx * 194;
+      const by = -158;
+      const w = 180;
+      const h = 32;
       const active = curMode === m.id;
       const bG = this.add.graphics();
       const drawB = (hover: boolean) => {
         bG.clear();
         bG.fillStyle(active ? 0x2d4a3a : hover ? 0x2e3744 : 0x202630, 1);
-        bG.fillRoundedRect(bx - btnW / 2, by - btnH / 2, btnW, btnH, 9);
-        bG.lineStyle(active ? 2.5 : 1.5, active ? 0x6ee7b7 : hover ? 0xf2cb6c : 0x566270, 1);
-        bG.strokeRoundedRect(bx - btnW / 2, by - btnH / 2, btnW, btnH, 9);
+        bG.fillRoundedRect(bx - w / 2, by - h / 2, w, h, 8);
+        bG.lineStyle(active ? 2.2 : 1.4, active ? 0x6ee7b7 : hover ? 0xf2cb6c : 0x566270, 1);
+        bG.strokeRoundedRect(bx - w / 2, by - h / 2, w, h, 8);
       };
       drawB(false);
       const bTxt = this.add
         .text(bx, by, active ? `✓ ${m.label}` : m.label, {
           fontFamily: FONT_UI,
           resolution: TEXT_RESOLUTION,
-          fontSize: '14px',
+          fontSize: '13px',
           fontStyle: 'bold',
           color: active ? '#a7f3d0' : '#e2e8f0',
         })
         .setOrigin(0.5);
-      const bZone = this.add.zone(bx, by, btnW, btnH).setInteractive({ useHandCursor: true });
+      const bZone = this.add.zone(bx, by, w, h).setInteractive({ useHandCursor: true });
       bZone.on('pointerover', () => drawB(true));
       bZone.on('pointerout', () => drawB(false));
       bZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
@@ -1904,55 +1910,203 @@ export class HudScene extends Phaser.Scene {
       this.settingsOverlay.add([bG, bTxt, bZone]);
     });
 
-    // Sound FX toggle row inside Settings
-    const sfxLabel = this.add
-      .text(-230, 62, 'Sound Effects (SFX)', {
+    // Helper for crisp horizontal stepper/slider rows
+    const addSliderRow = (
+      rowY: number,
+      label: string,
+      value01: number,
+      accentHex: number,
+      onChange: (next: number) => void,
+    ) => {
+      const lbl = this.add
+        .text(leftX, rowY, label, {
+          fontFamily: FONT_UI,
+          resolution: TEXT_RESOLUTION,
+          fontSize: '13.5px',
+          fontStyle: 'bold',
+          color: '#f5efe0',
+        })
+        .setOrigin(0, 0.5);
+
+      const steps = [0, 0.25, 0.5, 0.75, 1.0];
+      const trackX = -82;
+      const stepW = 60;
+      const stepGap = 8;
+
+      const pctTxt = this.add
+        .text(286, rowY, `${Math.round(value01 * 100)}%`, {
+          fontFamily: FONT_UI,
+          resolution: TEXT_RESOLUTION,
+          fontSize: '12.5px',
+          fontStyle: 'bold',
+          color: '#ffe478',
+        })
+        .setOrigin(1, 0.5);
+
+      this.settingsOverlay.add([lbl, pctTxt]);
+
+      steps.forEach((stepVal, sIdx) => {
+        const sx = trackX + sIdx * (stepW + stepGap) + stepW / 2;
+        const selected = Math.abs(value01 - stepVal) < 0.08;
+        const filled = stepVal > 0 && value01 >= stepVal - 0.05;
+        const sG = this.add.graphics();
+        const drawStep = (hover: boolean) => {
+          sG.clear();
+          sG.fillStyle(selected ? accentHex : filled ? 0x2d3c4e : hover ? 0x2f3846 : 0x1e242e, selected ? 0.95 : 1);
+          sG.fillRoundedRect(sx - stepW / 2, rowY - 13, stepW, 26, 6);
+          sG.lineStyle(selected ? 2 : 1.2, selected ? 0xffffff : hover ? 0xf2cb6c : 0x4b5563, 1);
+          sG.strokeRoundedRect(sx - stepW / 2, rowY - 13, stepW, 26, 6);
+        };
+        drawStep(false);
+        const sTxt = this.add
+          .text(sx, rowY, `${Math.round(stepVal * 100)}%`, {
+            fontFamily: FONT_UI,
+            resolution: TEXT_RESOLUTION,
+            fontSize: '11px',
+            fontStyle: 'bold',
+            color: selected ? '#0f172a' : '#dbe5f0',
+          })
+          .setOrigin(0.5);
+        const sZone = this.add.zone(sx, rowY, stepW, 26).setInteractive({ useHandCursor: true });
+        sZone.on('pointerover', () => drawStep(true));
+        sZone.on('pointerout', () => drawStep(false));
+        sZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+          ev.stopPropagation();
+          this.battle.consumeUiClick();
+          onChange(stepVal);
+          this.openSettingsModal();
+        });
+        this.settingsOverlay.add([sG, sTxt, sZone]);
+      });
+    };
+
+    // 2. Audio Mixer Bus Sliders (Master, Music, SFX)
+    addSliderRow(-84, 'Master Volume', curMuted ? 0 : vols.master, 0xf2cb6c, (v) => {
+      soundEngine.unlock();
+      if (v <= 0) {
+        soundEngine.setMuted(true);
+      } else {
+        soundEngine.setMasterVolume(v);
+        soundEngine.playCoinChime();
+      }
+      this.battle.events.emit('mute-changed', soundEngine.isMuted());
+    });
+    addSliderRow(-44, 'Music Volume', vols.music, 0x38bdf8, (v) => {
+      soundEngine.unlock();
+      soundEngine.setMusicVolume(v);
+    });
+    addSliderRow(-4, 'SFX Volume', vols.sfx, 0x4ade80, (v) => {
+      soundEngine.unlock();
+      soundEngine.setSfxVolume(v);
+      if (v > 0) soundEngine.playCoinChime();
+    });
+
+    // 3. Screen Shake & Game Feel
+    addSliderRow(40, 'Screen Shake', saved.shakeStrength, 0xff9f43, (v) => {
+      this.battle.applyUserSettings({ shakeStrength: v });
+    });
+
+    // 4. Graphics Quality (High / Balanced / Low)
+    const qualLabel = this.add
+      .text(leftX, 86, 'Graphics Quality', {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
-        fontSize: '15px',
+        fontSize: '13.5px',
         fontStyle: 'bold',
         color: '#f5efe0',
       })
       .setOrigin(0, 0.5);
-    const sfxG = this.add.graphics();
-    const sfxX = 148;
-    const sfxY = 62;
-    const drawSfx = (hover: boolean) => {
-      sfxG.clear();
-      sfxG.fillStyle(curMuted ? 0x3f2424 : 0x264435, 1);
-      sfxG.fillRoundedRect(sfxX - 78, sfxY - 17, 156, 34, 9);
-      sfxG.lineStyle(hover ? 2.5 : 1.5, curMuted ? 0xf87171 : 0x6ee7b7, 1);
-      sfxG.strokeRoundedRect(sfxX - 78, sfxY - 17, 156, 34, 9);
+    this.settingsOverlay.add(qualLabel);
+
+    const qualities: { id: GraphicsQuality; label: string }[] = [
+      { id: 'high', label: 'High' },
+      { id: 'balanced', label: 'Balanced' },
+      { id: 'low', label: 'Performance' },
+    ];
+    qualities.forEach((q, idx) => {
+      const qx = -24 + idx * 124;
+      const qy = 86;
+      const qw = 114;
+      const qh = 28;
+      const active = saved.graphicsQuality === q.id;
+      const qG = this.add.graphics();
+      const drawQ = (hover: boolean) => {
+        qG.clear();
+        qG.fillStyle(active ? 0x264653 : hover ? 0x2e3744 : 0x1e242e, 1);
+        qG.fillRoundedRect(qx - qw / 2, qy - qh / 2, qw, qh, 7);
+        qG.lineStyle(active ? 2.2 : 1.3, active ? 0x38bdf8 : hover ? 0xf2cb6c : 0x4b5563, 1);
+        qG.strokeRoundedRect(qx - qw / 2, qy - qh / 2, qw, qh, 7);
+      };
+      drawQ(false);
+      const qTxt = this.add
+        .text(qx, qy, active ? `✓ ${q.label}` : q.label, {
+          fontFamily: FONT_UI,
+          resolution: TEXT_RESOLUTION,
+          fontSize: '12px',
+          fontStyle: 'bold',
+          color: active ? '#bae6fd' : '#e2e8f0',
+        })
+        .setOrigin(0.5);
+      const qZone = this.add.zone(qx, qy, qw, qh).setInteractive({ useHandCursor: true });
+      qZone.on('pointerover', () => drawQ(true));
+      qZone.on('pointerout', () => drawQ(false));
+      qZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+        ev.stopPropagation();
+        this.battle.consumeUiClick();
+        this.battle.applyUserSettings({ graphicsQuality: q.id });
+        this.openSettingsModal();
+      });
+      this.settingsOverlay.add([qG, qTxt, qZone]);
+    });
+
+    // 5. Two clean bottom toggle switches: Reduce Flashing & Auto-Next Wave
+    const addTogglePill = (cx: number, cy: number, w: number, label: string, enabled: boolean, onToggle: () => void) => {
+      const tG = this.add.graphics();
+      const drawT = (hover: boolean) => {
+        tG.clear();
+        tG.fillStyle(enabled ? 0x264435 : hover ? 0x2e3744 : 0x1f252e, 1);
+        tG.fillRoundedRect(cx - w / 2, cy - 17, w, 34, 9);
+        tG.lineStyle(hover ? 2.2 : 1.5, enabled ? 0x6ee7b7 : 0x5c6878, 1);
+        tG.strokeRoundedRect(cx - w / 2, cy - 17, w, 34, 9);
+      };
+      drawT(false);
+      const tTxt = this.add
+        .text(cx, cy, `${label}: ${enabled ? 'ON' : 'OFF'}`, {
+          fontFamily: FONT_UI,
+          resolution: TEXT_RESOLUTION,
+          fontSize: '13px',
+          fontStyle: 'bold',
+          color: enabled ? '#a7f3d0' : '#cbd5e1',
+        })
+        .setOrigin(0.5);
+      const tZone = this.add.zone(cx, cy, w, 34).setInteractive({ useHandCursor: true });
+      tZone.on('pointerover', () => drawT(true));
+      tZone.on('pointerout', () => drawT(false));
+      tZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+        ev.stopPropagation();
+        this.battle.consumeUiClick();
+        onToggle();
+        this.openSettingsModal();
+      });
+      this.settingsOverlay.add([tG, tTxt, tZone]);
     };
-    drawSfx(false);
-    const sfxTxt = this.add
-      .text(sfxX, sfxY, curMuted ? '🔇 Muted' : '🔊 SFX On', {
-        fontFamily: FONT_UI,
-        resolution: TEXT_RESOLUTION,
-        fontSize: '14px',
-        fontStyle: 'bold',
-        color: curMuted ? '#fca5a5' : '#a7f3d0',
-      })
-      .setOrigin(0.5);
-    const sfxZone = this.add.zone(sfxX, sfxY, 156, 34).setInteractive({ useHandCursor: true });
-    sfxZone.on('pointerover', () => drawSfx(true));
-    sfxZone.on('pointerout', () => drawSfx(false));
-    sfxZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
-      ev.stopPropagation();
-      this.battle.consumeUiClick();
-      this.battle.toggleMute();
-      this.openSettingsModal();
+
+    addTogglePill(-146, 140, 276, 'Reduce Flashing', saved.reduceFlashing, () => {
+      this.battle.applyUserSettings({ reduceFlashing: !saved.reduceFlashing });
+    });
+    addTogglePill(146, 140, 276, 'Auto-Next Wave', saved.autoCallWave, () => {
+      this.battle.applyUserSettings({ autoCallWave: !saved.autoCallWave });
     });
 
     // Close / Done button
     const doneG = this.add.graphics();
-    const doneY = 118;
+    const doneY = 216;
     const drawDone = (hover: boolean) => {
       doneG.clear();
       doneG.fillStyle(hover ? 0x4a5568 : 0x2b3340, 1);
-      doneG.fillRoundedRect(-74, doneY - 18, 148, 36, 9);
+      doneG.fillRoundedRect(-84, doneY - 19, 168, 38, 10);
       doneG.lineStyle(2, hover ? 0xffe478 : 0x94a3b8, 1);
-      doneG.strokeRoundedRect(-74, doneY - 18, 148, 36, 9);
+      doneG.strokeRoundedRect(-84, doneY - 19, 168, 38, 10);
     };
     drawDone(false);
     const doneTxt = this.add
@@ -1964,7 +2118,7 @@ export class HudScene extends Phaser.Scene {
         color: '#ffe478',
       })
       .setOrigin(0.5);
-    const doneZone = this.add.zone(0, doneY, 148, 36).setInteractive({ useHandCursor: true });
+    const doneZone = this.add.zone(0, doneY, 168, 38).setInteractive({ useHandCursor: true });
     doneZone.on('pointerover', () => drawDone(true));
     doneZone.on('pointerout', () => drawDone(false));
     doneZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
@@ -1973,7 +2127,7 @@ export class HudScene extends Phaser.Scene {
       this.settingsOverlay.setVisible(false);
     });
 
-    this.settingsOverlay.add([sfxLabel, sfxG, sfxTxt, sfxZone, doneG, doneTxt, doneZone]);
+    this.settingsOverlay.add([doneG, doneTxt, doneZone]);
     this.settingsOverlay.setVisible(true);
   }
 

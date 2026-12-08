@@ -34,6 +34,7 @@ import type {
   DamageBubbleMode,
   DifficultyId,
   GameState,
+  GraphicsQuality,
   HeroId,
   HeroWeaponSpec,
   MapId,
@@ -50,7 +51,7 @@ import { ProjectileRenderer } from '../render/entityRenderer.ts';
 import { preloadGameSprites, SpriteManager } from '../render/spriteManager.ts';
 import { EffectsManager } from '../render/effectsManager.ts';
 import { soundEngine } from '../audio/soundEngine.ts';
-import { loadProgress, recordRunResult, saveDamageBubbleMode, saveSelection } from '../rules/storage.ts';
+import { loadProgress, recordRunResult, saveDamageBubbleMode, saveSelection, saveUserSettings } from '../rules/storage.ts';
 import { setupRetinaCamera } from '../ui/typography.ts';
 
 export type InteractionMode =
@@ -77,6 +78,11 @@ export class BattleScene extends Phaser.Scene {
   private getTowerPopScaleBound!: (id: number) => number;
   private pointerWorld = { x: GAME_WIDTH / 2, y: GAME_HEIGHT / 2 };
   private uiClickConsumedAt = -1;
+  // Real-time micro hit-stop (only scales simDt; camera shake, VFX & UI stay real-time!)
+  private hitStopRemaining = 0;
+  private hitStopScale = 1;
+  private hitStopCooldown = 0;
+  private reduceFlashing = false;
 
   constructor() {
     super('battle');
@@ -93,6 +99,9 @@ export class BattleScene extends Phaser.Scene {
     this.hoveredPlotId = null;
     this.previewRange = null;
     this.castleDamageFlash = 0;
+    this.hitStopRemaining = 0;
+    this.hitStopScale = 1;
+    this.hitStopCooldown = 0;
   }
 
   preload(): void {
@@ -112,8 +121,13 @@ export class BattleScene extends Phaser.Scene {
     this.spriteManager = new SpriteManager(this, this.state.mapId);
     this.projectileRenderer = new ProjectileRenderer(this);
     this.reticleGraphics = this.add.graphics().setDepth(30);
-    this.effects = new EffectsManager(this, worldScale, loadProgress().damageBubbleMode);
+    const saved = loadProgress();
+    this.reduceFlashing = saved.reduceFlashing;
+    this.effects = new EffectsManager(this, worldScale, saved.damageBubbleMode);
+    this.effects.setAccessibilityOptions(saved.shakeStrength, saved.reduceFlashing, saved.graphicsQuality);
     this.getTowerPopScaleBound = (id: number) => this.effects.getTowerPopScale(id);
+    soundEngine.setMusicIntensity('calm');
+    soundEngine.setMusicPaused(false);
 
     this.setupWorldInput();
     if (!this.scene.isActive('hud')) {
@@ -127,6 +141,7 @@ export class BattleScene extends Phaser.Scene {
       this.spriteManager.destroy();
       this.projectileRenderer.destroy();
       this.effects.destroy();
+      soundEngine.setMusicPaused(false);
     });
   }
 
@@ -406,6 +421,7 @@ export class BattleScene extends Phaser.Scene {
   public togglePause(): void {
     if (this.state.status !== 'playing') return;
     this.state.paused = !this.state.paused;
+    soundEngine.setMusicPaused(this.state.paused);
     this.events.emit('ui-changed');
   }
 
@@ -424,6 +440,27 @@ export class BattleScene extends Phaser.Scene {
     this.events.emit('damage-bubble-changed', mode);
   }
 
+  public applyUserSettings(patch: {
+    shakeStrength?: number;
+    reduceFlashing?: boolean;
+    graphicsQuality?: GraphicsQuality;
+    autoCallWave?: boolean;
+  }): void {
+    const next = saveUserSettings(patch);
+    this.reduceFlashing = next.reduceFlashing;
+    this.state.autoCallWave = next.autoCallWave;
+    this.effects.setAccessibilityOptions(next.shakeStrength, next.reduceFlashing, next.graphicsQuality);
+  }
+
+  private triggerHitStop(durationSec: number, slowScale = 0.06): void {
+    // Skip overlapping multi-hits or when screen-shake/motion reduction is at 0%
+    if (this.hitStopCooldown > 0 || this.hitStopRemaining > 0) return;
+    if (loadProgress().shakeStrength <= 0.01) return;
+    this.hitStopRemaining = Math.min(0.12, durationSec);
+    this.hitStopScale = slowScale;
+    this.hitStopCooldown = 0.42;
+  }
+
   public restartGame(): void {
     const { mapId, difficulty } = this.state;
     const heroId = this.state.hero.heroId;
@@ -437,7 +474,35 @@ export class BattleScene extends Phaser.Scene {
     const realDt = Math.min(delta / 1000, 0.05);
     const timeSec = time / 1000;
 
-    stepSimulation(this.state, realDt);
+    // Advance micro hit-stop in REAL time so camera shake, VFX & input never stall
+    if (this.hitStopCooldown > 0) {
+      this.hitStopCooldown = Math.max(0, this.hitStopCooldown - realDt);
+    }
+    let simDt = realDt;
+    if (this.hitStopRemaining > 0) {
+      this.hitStopRemaining = Math.max(0, this.hitStopRemaining - realDt);
+      simDt = realDt * this.hitStopScale;
+      if (this.hitStopRemaining <= 0) {
+        this.hitStopScale = 1;
+      }
+    }
+
+    stepSimulation(this.state, simDt);
+
+    // Sync adaptive soundtrack intensity with battlefield tension
+    if (this.state.status !== 'playing') {
+      soundEngine.setMusicIntensity('calm');
+    } else if (
+      this.state.rampageMode ||
+      this.state.lives <= Math.max(2, Math.ceil(this.state.maxLives * 0.25)) ||
+      this.state.enemies.some((e) => e.isBoss && e.hp > 0)
+    ) {
+      soundEngine.setMusicIntensity('boss');
+    } else if (this.state.waveInProgress || this.state.enemies.length > 0) {
+      soundEngine.setMusicIntensity('combat');
+    } else {
+      soundEngine.setMusicIntensity('calm');
+    }
 
     // Process emitted gameplay events for visual feedback & audio
     const events = drainEvents(this.state);
@@ -527,6 +592,9 @@ export class BattleScene extends Phaser.Scene {
       case 'ult_mage_storm':
         this.effects.spawnUltimateLightningStorm(ev.x, ev.y, ev.radius, ev.duration);
         soundEngine.playUltimateLightningStorm();
+        soundEngine.duckMusic(0.45, 0.25, 0.45);
+        this.triggerHitStop(0.045, 0.08);
+        this.effects.addZoomPunch(0.012);
         break;
       case 'ult_mage_storm_bolt':
         this.effects.spawnUltimateStormBolt(ev.x, ev.y, ev.targetX, ev.targetY);
@@ -535,22 +603,33 @@ export class BattleScene extends Phaser.Scene {
       case 'ult_ice_avalanche':
         this.effects.spawnUltimateAvalanche(ev.x, ev.y, ev.angle, ev.maxDistance, ev.radius);
         soundEngine.playUltimateAvalanche();
+        soundEngine.duckMusic(0.45, 0.25, 0.45);
+        this.triggerHitStop(0.045, 0.08);
+        this.effects.addZoomPunch(0.012);
         break;
       case 'ult_archer_rain':
         this.effects.spawnUltimateArrowRain(ev.x, ev.y, ev.radius, ev.arrowCount);
         soundEngine.playUltimateArrowRain();
+        soundEngine.duckMusic(0.48, 0.2, 0.4);
         break;
       case 'ult_fire_inferno':
         this.effects.spawnUltimateFireInferno(ev.x, ev.y, ev.mapRadius);
         soundEngine.playUltimateInferno();
+        soundEngine.duckMusic(0.4, 0.28, 0.5);
+        this.triggerHitStop(0.055, 0.07);
+        this.effects.addZoomPunch(0.015);
         break;
       case 'ult_artillery_bombardment':
         this.effects.spawnUltimateBombardment(ev.x, ev.y, ev.targets, ev.radius);
         soundEngine.playUltimateBombardment();
+        soundEngine.duckMusic(0.44, 0.25, 0.45);
+        this.triggerHitStop(0.05, 0.08);
+        this.effects.addZoomPunch(0.013);
         break;
       case 'ult_barracks_charge':
         this.effects.spawnUltimateRoyalCharge(ev.x, ev.y, ev.radius);
         soundEngine.playUltimateRoyalCharge();
+        soundEngine.duckMusic(0.46, 0.22, 0.42);
         break;
       case 'hero_shinobi_aura':
         this.effects.spawnShinobiAura(ev.x, ev.y, ev.critPct, ev.speedPct);
@@ -599,13 +678,23 @@ export class BattleScene extends Phaser.Scene {
         this.effects.spawnEnemyDeath(ev.x, ev.y, ev.enemyType, ev.facing);
         this.effects.spawnSparks(ev.x, ev.y, isBoss ? bossSparkCol : 0xffd56b, isBoss ? 26 : 5);
         soundEngine.playCoinChime();
-        if (isBoss) this.effects.addTrauma(0.42);
+        if (isBoss) {
+          this.effects.addTrauma(0.55);
+          this.effects.addZoomPunch(0.022);
+          this.triggerHitStop(0.085, 0.05);
+          soundEngine.duckMusic(0.32, 0.3, 0.5);
+        }
         break;
       }
       case 'explosion':
         this.effects.spawnExplosion(ev.x, ev.y, ev.radius, ev.isMeteor, Boolean(ev.isFireblast));
         if (ev.isFireblast) soundEngine.playFireblastImpact(ev.radius >= 85);
         else soundEngine.playExplosion(ev.isMeteor);
+        if (ev.isMeteor) {
+          this.triggerHitStop(0.06, 0.06);
+          this.effects.addZoomPunch(0.016);
+          soundEngine.duckMusic(0.4, 0.24, 0.45);
+        }
         break;
       case 'melee_clash':
         this.effects.spawnSparks(ev.x, ev.y, ev.heavy ? 0xffa64d : 0xe8eff5, ev.heavy ? 12 : 5);
@@ -619,7 +708,7 @@ export class BattleScene extends Phaser.Scene {
         soundEngine.playCoinChime();
         break;
       case 'enemy_leaked':
-        this.castleDamageFlash = 0.48;
+        this.castleDamageFlash = this.reduceFlashing ? 0.2 : 0.48;
         this.effects.spawnFloatingText(ev.x - 24, ev.y - 20, `-${ev.livesLost} ❤`, '#ff5c5c', 18, 34);
         this.effects.addTrauma(0.3);
         soundEngine.playLeakAlarm();
@@ -774,6 +863,7 @@ export class BattleScene extends Phaser.Scene {
         break;
       case 'game_ended': {
         const won = ev.status === 'victory';
+        soundEngine.duckMusic(0.25, 0.6, 0.6);
         if (won) soundEngine.playVictory();
         else soundEngine.playDefeat();
         const result = recordRunResult(

@@ -1,4 +1,5 @@
-import { loadProgress, saveProgress } from '../rules/storage.ts';
+import { loadProgress, saveUserSettings } from '../rules/storage.ts';
+import { AdaptiveMusicEngine, type MusicIntensity } from './adaptiveMusic.ts';
 
 type SfxKey =
   | 'arrow'
@@ -49,32 +50,106 @@ type SfxKey =
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private musicBus: GainNode | null = null;
+  private musicDuckBus: GainNode | null = null;
   private sfxBus: GainNode | null = null;
   private uiBus: GainNode | null = null;
+  private music = new AdaptiveMusicEngine();
   private whiteNoiseBuffer: AudioBuffer | null = null;
   private brownNoiseBuffer: AudioBuffer | null = null;
   private gritCurve: Float32Array<ArrayBuffer> | null = null;
   private realSwordClashBuffers: AudioBuffer[] = [];
   private realSwordSlashBuffers: AudioBuffer[] = [];
+  private lastSampleIndex = new WeakMap<AudioBuffer[], number>();
   private swordSamplesRequested = false;
   private muted: boolean;
+  private masterVolume: number;
+  private musicVolume: number;
+  private sfxVolume: number;
   private lastPlayed = new Map<SfxKey, number>();
 
   constructor() {
-    this.muted = loadProgress().muted;
+    const saved = loadProgress();
+    this.muted = saved.muted;
+    this.masterVolume = saved.masterVolume;
+    this.musicVolume = saved.musicVolume;
+    this.sfxVolume = saved.sfxVolume;
+  }
+
+  private perceptualGain(slider01: number): number {
+    const clamped = Math.max(0, Math.min(1, slider01));
+    return clamped <= 0.001 ? 0 : clamped * clamped;
+  }
+
+  private applyBusVolumes(): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.masterGain) {
+      const target = this.muted ? 0 : this.perceptualGain(this.masterVolume) * 0.86;
+      this.masterGain.gain.setTargetAtTime(target, now, 0.015);
+    }
+    if (this.musicBus) {
+      this.musicBus.gain.setTargetAtTime(this.perceptualGain(this.musicVolume) * 0.62, now, 0.025);
+    }
+    if (this.sfxBus) {
+      this.sfxBus.gain.setTargetAtTime(this.perceptualGain(this.sfxVolume) * 0.9, now, 0.015);
+    }
+    if (this.uiBus) {
+      this.uiBus.gain.setTargetAtTime(this.perceptualGain(this.sfxVolume) * 0.88, now, 0.015);
+    }
   }
 
   public isMuted(): boolean {
     return this.muted;
   }
 
+  public getVolumes(): { master: number; music: number; sfx: number } {
+    return { master: this.masterVolume, music: this.musicVolume, sfx: this.sfxVolume };
+  }
+
+  public setMasterVolume(val: number): void {
+    this.masterVolume = Math.max(0, Math.min(1, val));
+    if (this.masterVolume > 0 && this.muted) this.muted = false;
+    this.applyBusVolumes();
+    saveUserSettings({ masterVolume: this.masterVolume, muted: this.muted });
+  }
+
+  public setMusicVolume(val: number): void {
+    this.musicVolume = Math.max(0, Math.min(1, val));
+    this.applyBusVolumes();
+    saveUserSettings({ musicVolume: this.musicVolume });
+  }
+
+  public setSfxVolume(val: number): void {
+    this.sfxVolume = Math.max(0, Math.min(1, val));
+    this.applyBusVolumes();
+    saveUserSettings({ sfxVolume: this.sfxVolume });
+  }
+
+  public setMusicIntensity(intensity: MusicIntensity): void {
+    this.music.setIntensity(intensity);
+  }
+
+  public setMusicPaused(paused: boolean): void {
+    this.music.setPaused(paused);
+  }
+
+  /** Smoothly ducks music bus under big impacts/ultimates without touching the player's slider */
+  public duckMusic(dipLinear = 0.36, holdSec = 0.24, releaseSec = 0.42): void {
+    if (!this.ctx || !this.musicDuckBus || this.muted || this.musicVolume <= 0.01) return;
+    const now = this.ctx.currentTime;
+    const g = this.musicDuckBus.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(Math.max(0.05, g.value), now);
+    g.linearRampToValueAtTime(Math.max(0.12, Math.min(1, dipLinear)), now + 0.03);
+    g.setValueAtTime(Math.max(0.12, Math.min(1, dipLinear)), now + 0.03 + holdSec);
+    g.linearRampToValueAtTime(1.0, now + 0.03 + holdSec + releaseSec);
+  }
+
   public setMuted(next: boolean): void {
     this.muted = next;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(next ? 0 : 0.78, this.ctx.currentTime, 0.015);
-    }
-    const progress = loadProgress();
-    saveProgress({ ...progress, muted: next });
+    this.applyBusVolumes();
+    saveUserSettings({ muted: next });
   }
 
   public toggleMute(): boolean {
@@ -108,15 +183,24 @@ export class SoundEngine {
       limiter.connect(this.ctx.destination);
 
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.78;
+      this.masterGain.gain.value = this.muted ? 0 : this.perceptualGain(this.masterVolume) * 0.86;
       this.masterGain.connect(limiter);
 
+      // Master <- MusicDuck <- Music (so ducking never overwrites the player's music slider)
+      this.musicDuckBus = this.ctx.createGain();
+      this.musicDuckBus.gain.value = 1.0;
+      this.musicDuckBus.connect(this.masterGain);
+
+      this.musicBus = this.ctx.createGain();
+      this.musicBus.gain.value = this.perceptualGain(this.musicVolume) * 0.62;
+      this.musicBus.connect(this.musicDuckBus);
+
       this.sfxBus = this.ctx.createGain();
-      this.sfxBus.gain.value = 0.82;
+      this.sfxBus.gain.value = this.perceptualGain(this.sfxVolume) * 0.9;
       this.sfxBus.connect(this.masterGain);
 
       this.uiBus = this.ctx.createGain();
-      this.uiBus.gain.value = 0.84;
+      this.uiBus.gain.value = this.perceptualGain(this.sfxVolume) * 0.88;
       this.uiBus.connect(this.masterGain);
 
       // 1.5s white noise buffer (sharp transients, steel scrapes, lightning cracks)
@@ -151,6 +235,7 @@ export class SoundEngine {
         curve[i] = Math.tanh(x * 2.8);
       }
       this.gritCurve = curve;
+      this.music.attach(this.ctx, this.musicBus, this.whiteNoiseBuffer);
       this.loadRealSwordSamples(this.ctx);
     }
     if (this.ctx.state === 'suspended') {
@@ -562,7 +647,14 @@ export class SoundEngine {
     rate: number,
   ): boolean {
     if (pool.length === 0) return false;
-    const buf = pool[Math.floor(Math.random() * pool.length)];
+    // Avoid repeating the exact same take twice in a row (kills the "machine gun" repeat!)
+    const prevIdx = this.lastSampleIndex.get(pool) ?? -1;
+    let pickIdx = Math.floor(Math.random() * pool.length);
+    if (pool.length > 1 && pickIdx === prevIdx) {
+      pickIdx = (pickIdx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
+    }
+    this.lastSampleIndex.set(pool, pickIdx);
+    const buf = pool[pickIdx];
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.setValueAtTime(rate, when);
