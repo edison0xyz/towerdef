@@ -1865,7 +1865,7 @@ test('Hero tuning (scaling crit, Radiant Cleave heal), 3-Hero Roster (Gerald/Lyr
     assert.ok(art1v1 * 4 > mage1v1 * 2.0, 'Artillery Tank Cannon Lv.5 4-mob AoE DPS must outclass Mage primary DPS');
     assert.ok(ice1v1 < mage1v1 * 0.55, 'Ice Lv.5 raw DPS should stay modest while compensating with stronger Freeze/Slow CC');
     assert.ok((iceLv5.freezeDuration ?? 0) >= 2.0 && (iceLv5.slowFactor ?? 0) >= 0.7, 'Ice Lv.5 should deliver strong freeze & slow CC');
-    assert.equal(GAME_VERSION, '3.1.0');
+    assert.equal(GAME_VERSION, '3.2.0');
 
     // 3f. Artillery Catapult & Lv.3-5 Cannons have the longest range; Tank Cannon Lv.4 bounces 3x + stuns + burns; Machine Cannon fires 3-shot rotary!
     for (let lv = 0; lv < 2; lv++) {

@@ -1,9 +1,26 @@
 import Phaser from 'phaser';
-import { DIFFICULTIES, DIFFICULTY_ORDER, GAME_HEIGHT, GAME_VERSION, GAME_WIDTH, getMapWaves, HERO_ORDER, HERO_ROSTER } from '../rules/config.ts';
+import {
+  DIFFICULTIES,
+  DIFFICULTY_ORDER,
+  GAME_HEIGHT,
+  GAME_VERSION,
+  GAME_WIDTH,
+  getMapWaves,
+  HERO_ORDER,
+  HERO_ROSTER,
+} from '../rules/config.ts';
 import { MAP_ORDER, MAPS } from '../rules/maps.ts';
 import { loadProgress, saveSelection } from '../rules/storage.ts';
 import type { DifficultyId, HeroId, MapId } from '../rules/types.ts';
-import { addGameSprite, hasGameSprite, preloadGameSprites, setGameSpriteFrame } from '../render/spriteManager.ts';
+import {
+  addGameSprite,
+  hasGameSprite,
+  preloadGameSprites,
+  preloadTitleUiAssets,
+  setGameSpriteFrame,
+  UI_BACKDROP_KEY,
+  UI_LOGO_KEY,
+} from '../render/spriteManager.ts';
 import { soundEngine } from '../audio/soundEngine.ts';
 import { FONT_DISPLAY, FONT_UI, setupRetinaCamera, TEXT_RESOLUTION } from '../ui/typography.ts';
 
@@ -18,17 +35,37 @@ interface EmberParticle {
   phase: number;
 }
 
-const LOADING_TIPS = [
-  'Forging Siege Cannons...',
-  'Summoning Sir Gerald...',
-  'Igniting Hydra Braziers...',
-  'Charging Storm Archmage Spires...',
-  'Tempering Glacial Frost Novas...',
-  'Manning the Castle Battlements...',
+const LOADING_STAGES = [
+  'Loading War Atlas & Painted Sprites...',
+  'Charting 7 Campaign Battlefields...',
+  'Forging Lv.5 Ultimate Siege Towers...',
+  'Tuning Adaptive Medieval Orchestra...',
+  'Summoning Realm Heroes...',
+];
+
+const LOADING_GAMEPLAY_TIPS = [
+  'Tip: Combine Ice + Fire towers to trigger Thermal Shock (+22% burst & -25% armor shred).',
+  'Tip: Hit Frozen enemies with Archers or Artillery to trigger Shatter (+30% brittle damage).',
+  'Tip: Combine Ice + Mage Lightning for Superconduct (+25% damage & bonus conductive arc).',
+  'Tip: Press F in battle to cycle 1x / 2x / 3x speed, or H to reposition your Hero.',
+  'Tip: Click the red Skull (or press Space) early for bonus gold and faster spell cooldowns.',
+];
+
+// Coordinates matching the 4 torchlit battlements & glowing gate on title-backdrop.jpg (1280x720 display space)
+const CASTLE_TORCH_POINTS: { x: number; y: number; r: number }[] = [
+  { x: 842, y: 274, r: 34 },
+  { x: 922, y: 278, r: 38 },
+  { x: 998, y: 266, r: 42 },
+  { x: 1094, y: 262, r: 38 },
+  { x: 956, y: 360, r: 54 }, // Warm glowing castle gate
 ];
 
 export class TitleScene extends Phaser.Scene {
-  private bgGraphics!: Phaser.GameObjects.Graphics;
+  private bgFallbackGraphics!: Phaser.GameObjects.Graphics;
+  private backdropImage?: Phaser.GameObjects.Image;
+  private vignetteGraphics!: Phaser.GameObjects.Graphics;
+  private logoContainer!: Phaser.GameObjects.Container;
+  private logoCrestImg?: Phaser.GameObjects.Image;
   private fxGraphics!: Phaser.GameObjects.Graphics;
   private loadBarGraphics!: Phaser.GameObjects.Graphics;
   private loadContainer!: Phaser.GameObjects.Container;
@@ -40,14 +77,16 @@ export class TitleScene extends Phaser.Scene {
 
   private loadPctText!: Phaser.GameObjects.Text;
   private loadStatusText!: Phaser.GameObjects.Text;
+  private loadTipText!: Phaser.GameObjects.Text;
 
   private rawLoadProgress = 0;
   private displayProgress = 0;
   private assetsLoaded = false;
   private introReady = false;
   private loadStartTime = 0;
+  private tipIndex = 0;
   private embers: EmberParticle[] = [];
-  private lightningTimer = 1.6;
+  private lightningTimer = 2.8;
   private lightningAlpha = 0;
   private lightningPts: { x: number; y: number }[] = [];
   private dragonSprite?: Phaser.GameObjects.Image;
@@ -71,15 +110,29 @@ export class TitleScene extends Phaser.Scene {
     this.assetsLoaded = false;
     this.introReady = false;
     this.loadStartTime = performance.now();
-    this.lightningTimer = 1.4;
+    this.tipIndex = Math.floor(Math.random() * LOADING_GAMEPLAY_TIPS.length);
+    this.lightningTimer = 2.4;
     this.lightningAlpha = 0;
+    this.backdropImage = undefined;
+    this.logoCrestImg = undefined;
+    this.dragonSprite = undefined;
+    this.heroSprite = undefined;
   }
 
   preload(): void {
     setupRetinaCamera(this);
-    this.buildPaintedBackdrop();
+    this.buildFallbackBackdrop();
+    this.buildLogoHeader();
     this.initEmbers();
     this.buildLoadingOverlay();
+
+    // Immediately show painted key-art backdrop & heraldic logo crest as soon as they stream in!
+    this.load.on(`filecomplete-image-${UI_BACKDROP_KEY}`, () => {
+      this.attachBackdropImage();
+    });
+    this.load.on(`filecomplete-image-${UI_LOGO_KEY}`, () => {
+      this.attachLogoCrestImage();
+    });
 
     this.load.on('progress', (val: number) => {
       this.rawLoadProgress = Math.max(this.rawLoadProgress, val);
@@ -89,13 +142,17 @@ export class TitleScene extends Phaser.Scene {
       this.assetsLoaded = true;
     });
 
+    preloadTitleUiAssets(this);
     preloadGameSprites(this);
   }
 
   create(): void {
-    // Ensure progress completes even if textures were already cached on scene restart
     this.assetsLoaded = true;
     this.rawLoadProgress = 1;
+
+    // Ensure painted art attaches even when already cached on scene restart
+    this.attachBackdropImage();
+    this.attachLogoCrestImage();
 
     this.showcaseContainer = this.add.container(0, 0).setDepth(12).setAlpha(0);
     this.buildBattlefieldShowcase();
@@ -106,8 +163,15 @@ export class TitleScene extends Phaser.Scene {
     this.heroModal = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(42).setVisible(false);
     this.stageModal = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(48).setVisible(false);
 
+    // Unlock audio and start soft title theme on first pointer interaction
+    this.input.once('pointerdown', () => {
+      soundEngine.unlock();
+      soundEngine.setMusicIntensity('title');
+    });
+
     const handleConfirm = () => {
       if (!this.introReady || this.stageModal.visible) return;
+      soundEngine.unlock();
       if (this.heroModal.visible) {
         this.launchBattle();
       } else {
@@ -125,218 +189,166 @@ export class TitleScene extends Phaser.Scene {
     });
   }
 
-  private buildPaintedBackdrop(): void {
-    this.bgGraphics = this.add.graphics().setDepth(1);
-    const g = this.bgGraphics;
+  private buildFallbackBackdrop(): void {
+    // Deep twilight canvas fallback visible only for the first ~20ms before title-backdrop.jpg loads
+    this.bgFallbackGraphics = this.add.graphics().setDepth(0);
+    this.bgFallbackGraphics.fillGradientStyle(0x0c1020, 0x0c1020, 0x2a1c28, 0x2a1c28, 1);
+    this.bgFallbackGraphics.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
 
-    // 1. Dramatic Twilight-to-War-Sunset Sky bands
-    const skyBands: { y: number; h: number; col: number }[] = [
-      { y: 0, h: 110, col: 0x0e1320 },
-      { y: 110, h: 95, col: 0x192033 },
-      { y: 205, h: 85, col: 0x2c263b },
-      { y: 290, h: 75, col: 0x522c38 },
-      { y: 365, h: 65, col: 0x873b2d },
-      { y: 430, h: 55, col: 0xc25c2b },
-      { y: 485, h: 235, col: 0x1c1e1c },
-    ];
-    for (const band of skyBands) {
-      g.fillStyle(band.col, 1);
-      g.fillRect(0, band.y, GAME_WIDTH, band.h);
-    }
+    // Subtle top & bottom atmospheric framing vignette so logo and buttons always pop cleanly
+    this.vignetteGraphics = this.add.graphics().setDepth(4);
+    this.vignetteGraphics.fillGradientStyle(0x090c16, 0x090c16, 0x090c16, 0x090c16, 0.72, 0.72, 0, 0);
+    this.vignetteGraphics.fillRect(0, 0, GAME_WIDTH, 185);
+    this.vignetteGraphics.fillGradientStyle(0x07090e, 0x07090e, 0x07090e, 0x07090e, 0, 0, 0.82, 0.82);
+    this.vignetteGraphics.fillRect(0, GAME_HEIGHT - 230, GAME_WIDTH, 230);
 
-    // 2. Warm setting sun / firelight horizon halo behind the fortress valley
-    const sunX = GAME_WIDTH * 0.52;
-    const sunY = 448;
-    const halos = [
-      { r: 360, c: 0xd95b26, a: 0.14 },
-      { r: 250, c: 0xf48c32, a: 0.22 },
-      { r: 155, c: 0xffc65c, a: 0.32 },
-      { r: 85, c: 0xfff0ad, a: 0.48 },
-    ];
-    for (const h of halos) {
-      g.fillStyle(h.c, h.a);
-      g.fillCircle(sunX, sunY, h.r);
-    }
+    // Dynamic atmospheric FX layer (torch glow, drifting embers, distant lightning)
+    this.fxGraphics = this.add.graphics().setDepth(18);
+  }
 
-    // 3. Distant jagged war-torn mountain silhouettes
-    g.fillStyle(0x1b1929, 0.92);
-    g.beginPath();
-    g.moveTo(0, 485);
-    g.lineTo(130, 325);
-    g.lineTo(255, 392);
-    g.lineTo(410, 295);
-    g.lineTo(545, 396);
-    g.lineTo(680, 342);
-    g.lineTo(835, 286);
-    g.lineTo(985, 372);
-    g.lineTo(1140, 275);
-    g.lineTo(GAME_WIDTH, 348);
-    g.lineTo(GAME_WIDTH, 485);
-    g.closePath();
-    g.fillPath();
+  private attachBackdropImage(): void {
+    if (this.backdropImage || !this.textures.exists(UI_BACKDROP_KEY)) return;
+    this.backdropImage = this.add
+      .image(GAME_WIDTH / 2, GAME_HEIGHT / 2, UI_BACKDROP_KEY)
+      .setDisplaySize(GAME_WIDTH, GAME_HEIGHT)
+      .setDepth(2)
+      .setAlpha(0);
+    this.tweens.add({
+      targets: this.backdropImage,
+      alpha: 1,
+      duration: 380,
+      ease: 'Sine.easeOut',
+    });
+  }
 
-    // 4. Midground ridge & fortified hillside road
-    g.fillStyle(0x1f281f, 1);
-    g.beginPath();
-    g.moveTo(0, 505);
-    g.lineTo(190, 448);
-    g.lineTo(420, 466);
-    g.lineTo(670, 442);
-    g.lineTo(930, 412);
-    g.lineTo(1140, 395);
-    g.lineTo(GAME_WIDTH, 418);
-    g.lineTo(GAME_WIDTH, GAME_HEIGHT);
-    g.lineTo(0, GAME_HEIGHT);
-    g.closePath();
-    g.fillPath();
-
-    // 5. Winding warm-lit cobblestone battle road leading up to the Castle
-    g.lineStyle(54, 0x3b2f24, 0.92);
-    g.beginPath();
-    g.moveTo(-20, 650);
-    g.lineTo(260, 588);
-    g.lineTo(560, 594);
-    g.lineTo(840, 535);
-    g.lineTo(1080, 492);
-    g.strokePath();
-
-    g.lineStyle(38, 0x624d38, 0.85);
-    g.beginPath();
-    g.moveTo(-20, 650);
-    g.lineTo(260, 588);
-    g.lineTo(560, 594);
-    g.lineTo(840, 535);
-    g.lineTo(1080, 492);
-    g.strokePath();
-
-    // 7. Foreground dark rocky grass vignette hills
-    g.fillStyle(0x141b14, 0.96);
-    g.fillEllipse(180, 710, 520, 175);
-    g.fillEllipse(1120, 710, 540, 190);
-    g.fillStyle(0x0c0f12, 0.55);
-    g.fillRect(0, 0, GAME_WIDTH, 92);
-
-    // 8. Ornate Top-Center Heraldic Crest & Crossed Swords behind Title
+  private buildLogoHeader(): void {
     const cx = GAME_WIDTH / 2;
-    const cy = 152;
-    // Crossed steel greatswords behind shield
-    g.lineStyle(9, 0x201c1a, 1);
-    g.beginPath();
-    g.moveTo(cx - 195, cy + 56);
-    g.lineTo(cx + 195, cy - 68);
-    g.moveTo(cx + 195, cy + 56);
-    g.lineTo(cx - 195, cy - 68);
-    g.strokePath();
+    this.logoContainer = this.add.container(cx, 178).setDepth(24);
 
-    g.lineStyle(4.5, 0xd9e4f0, 0.92);
-    g.beginPath();
-    g.moveTo(cx - 190, cy + 54);
-    g.lineTo(cx + 190, cy - 66);
-    g.moveTo(cx + 190, cy + 54);
-    g.lineTo(cx - 190, cy - 66);
-    g.strokePath();
+    // Sculpted heraldic banner ribbon backing behind title text (sits neatly over lower crest ribbons)
+    const bannerG = this.add.graphics();
+    // Soft warm glow behind crest
+    bannerG.fillStyle(0xffaa33, 0.08);
+    bannerG.fillCircle(0, -28, 165);
 
-    // Sword hilts & golden crossguards
-    for (const dir of [-1, 1]) {
-      const hx = cx + dir * 165;
-      const hy = cy + 46;
-      g.fillStyle(0xe8b948, 1);
-      g.fillCircle(hx + dir * 24, hy + 8, 7);
-      g.lineStyle(5, 0xe8b948, 1);
-      g.beginPath();
-      g.moveTo(hx - 10, hy - 14);
-      g.lineTo(hx + 10, hy + 14);
-      g.strokePath();
-    }
+    // Tapered heraldic title plaque (sleek angled medieval banner instead of a flat box)
+    const drawBanner = (yCenter: number) => {
+      const halfW = 296;
+      const halfH = 44;
+      // Drop shadow
+      bannerG.fillStyle(0x07080c, 0.76);
+      bannerG.beginPath();
+      bannerG.moveTo(-halfW - 18, yCenter + 6);
+      bannerG.lineTo(-halfW + 14, yCenter - halfH + 6);
+      bannerG.lineTo(halfW - 14, yCenter - halfH + 6);
+      bannerG.lineTo(halfW + 18, yCenter + 6);
+      bannerG.lineTo(halfW - 14, yCenter + halfH + 6);
+      bannerG.lineTo(-halfW + 14, yCenter + halfH + 6);
+      bannerG.closePath();
+      bannerG.fillPath();
 
-    // Center crimson & gold royal castle shield emblem
-    g.fillStyle(0x161214, 0.94);
-    g.beginPath();
-    g.moveTo(cx - 72, cy - 72);
-    g.lineTo(cx + 72, cy - 72);
-    g.lineTo(cx + 72, cy + 10);
-    g.lineTo(cx, cy + 68);
-    g.lineTo(cx - 72, cy + 10);
-    g.closePath();
-    g.fillPath();
+      // Deep dark royal velvet-slate body
+      bannerG.fillStyle(0x141118, 0.9);
+      bannerG.beginPath();
+      bannerG.moveTo(-halfW - 18, yCenter);
+      bannerG.lineTo(-halfW + 14, yCenter - halfH);
+      bannerG.lineTo(halfW - 14, yCenter - halfH);
+      bannerG.lineTo(halfW + 18, yCenter);
+      bannerG.lineTo(halfW - 14, yCenter + halfH);
+      bannerG.lineTo(-halfW + 14, yCenter + halfH);
+      bannerG.closePath();
+      bannerG.fillPath();
 
-    g.fillStyle(0x8c1d24, 0.96);
-    g.beginPath();
-    g.moveTo(cx - 62, cy - 62);
-    g.lineTo(cx + 62, cy - 62);
-    g.lineTo(cx + 62, cy + 6);
-    g.lineTo(cx, cy + 56);
-    g.lineTo(cx - 62, cy + 6);
-    g.closePath();
-    g.fillPath();
+      // Burnished gold outer trim
+      bannerG.lineStyle(2.8, 0xe2b24a, 0.98);
+      bannerG.beginPath();
+      bannerG.moveTo(-halfW - 18, yCenter);
+      bannerG.lineTo(-halfW + 14, yCenter - halfH);
+      bannerG.lineTo(halfW - 14, yCenter - halfH);
+      bannerG.lineTo(halfW + 18, yCenter);
+      bannerG.lineTo(halfW - 14, yCenter + halfH);
+      bannerG.lineTo(-halfW + 14, yCenter + halfH);
+      bannerG.closePath();
+      bannerG.strokePath();
 
-    g.lineStyle(4, 0xf2c95c, 1);
-    g.beginPath();
-    g.moveTo(cx - 66, cy - 66);
-    g.lineTo(cx + 66, cy - 66);
-    g.lineTo(cx + 66, cy + 8);
-    g.lineTo(cx, cy + 61);
-    g.lineTo(cx - 66, cy + 8);
-    g.closePath();
-    g.strokePath();
+      // Fine warm inner gold hairline
+      bannerG.lineStyle(1.1, 0xfff0b2, 0.55);
+      bannerG.beginPath();
+      bannerG.moveTo(-halfW - 9, yCenter);
+      bannerG.lineTo(-halfW + 18, yCenter - halfH + 6);
+      bannerG.lineTo(halfW - 18, yCenter - halfH + 6);
+      bannerG.lineTo(halfW + 9, yCenter);
+      bannerG.lineTo(halfW - 18, yCenter + halfH - 6);
+      bannerG.lineTo(-halfW + 18, yCenter + halfH - 6);
+      bannerG.closePath();
+      bannerG.strokePath();
 
-    // Golden castle battlement crown icon inside shield
-    g.fillStyle(0xffde73, 0.92);
-    g.fillRect(cx - 26, cy - 42, 52, 22);
-    g.fillRect(cx - 26, cy - 52, 11, 12);
-    g.fillRect(cx - 5.5, cy - 52, 11, 12);
-    g.fillRect(cx + 15, cy - 52, 11, 12);
+      // Twin decorative gold corner rivets
+      bannerG.fillStyle(0xffe074, 0.95);
+      bannerG.fillCircle(-halfW + 2, yCenter, 3.4);
+      bannerG.fillCircle(halfW - 2, yCenter, 3.4);
+    };
+    drawBanner(58);
 
-    // Subtle dark crimson-gold banner backing behind title text
-    g.fillStyle(0x161216, 0.86);
-    g.fillRoundedRect(cx - 295, cy - 18, 590, 96, 14);
-    g.lineStyle(2.8, 0xd8a846, 0.95);
-    g.strokeRoundedRect(cx - 295, cy - 18, 590, 96, 14);
-    g.lineStyle(1.2, 0xffe89e, 0.55);
-    g.strokeRoundedRect(cx - 289, cy - 12, 578, 84, 10);
-
-    // Embossed CASTLE RUSH Title
-    this.add
-      .text(cx, cy + 16, 'CASTLE RUSH', {
+    // Richly embossed metallic gold CASTLE RUSH wordmark
+    const titleMain = this.add
+      .text(0, 44, 'CASTLE RUSH', {
         fontFamily: FONT_DISPLAY,
-        fontSize: '58px',
+        fontSize: '56px',
         fontStyle: '800',
-        color: '#ffe074',
-        stroke: '#1c1008',
-        strokeThickness: 8,
+        color: '#ffe37a',
+        stroke: '#1e1007',
+        strokeThickness: 9,
         shadow: { offsetX: 0, offsetY: 5, color: '#000000', blur: 10, fill: true },
         resolution: TEXT_RESOLUTION,
       })
-      .setOrigin(0.5)
-      .setDepth(22);
+      .setOrigin(0.5);
 
-    this.add
-      .text(cx, cy + 60, 'DEFEND THE REALM', {
+    const subTitle = this.add
+      .text(0, 84, '—  DEFEND THE REALM  —', {
         fontFamily: FONT_DISPLAY,
-        fontSize: '14px',
+        fontSize: '13px',
         fontStyle: '700',
-        color: '#f2d9a0',
-        letterSpacing: 5,
+        color: '#f2dba4',
+        letterSpacing: 4,
+        stroke: '#120b07',
+        strokeThickness: 3,
         resolution: TEXT_RESOLUTION,
       })
-      .setOrigin(0.5)
-      .setDepth(22);
+      .setOrigin(0.5);
 
-    // Dynamic atmospheric FX layer (embers, lightning flashes, torch shimmer)
-    this.fxGraphics = this.add.graphics().setDepth(18);
+    this.logoContainer.add([bannerG, titleMain, subTitle]);
+  }
+
+  private attachLogoCrestImage(): void {
+    if (this.logoCrestImg || !this.textures.exists(UI_LOGO_KEY)) return;
+    // Place the hand-painted Heraldic Shield & Crossed Greatswords crest right above/behind the banner!
+    this.logoCrestImg = this.add
+      .image(0, -48, UI_LOGO_KEY)
+      .setOrigin(0.5)
+      .setScale(0.54)
+      .setAlpha(0);
+    // Insert behind the banner & text inside logoContainer so the swords & castle shield crown the title!
+    this.logoContainer.addAt(this.logoCrestImg, 0);
+    this.tweens.add({
+      targets: this.logoCrestImg,
+      alpha: 1,
+      duration: 420,
+      ease: 'Sine.easeOut',
+    });
   }
 
   private initEmbers(): void {
     this.embers = [];
     const palette = [0xffb703, 0xfb8500, 0xff5a1f, 0xffe478];
-    for (let i = 0; i < 42; i++) {
+    for (let i = 0; i < 38; i++) {
       this.embers.push({
         x: Math.random() * GAME_WIDTH,
-        y: 260 + Math.random() * (GAME_HEIGHT - 240),
-        vx: -14 + Math.random() * 28,
-        vy: -(18 + Math.random() * 44),
-        size: 1.5 + Math.random() * 3.0,
-        alpha: 0.35 + Math.random() * 0.6,
+        y: 240 + Math.random() * (GAME_HEIGHT - 220),
+        vx: -12 + Math.random() * 24,
+        vy: -(16 + Math.random() * 40),
+        size: 1.4 + Math.random() * 2.8,
+        alpha: 0.35 + Math.random() * 0.58,
         color: palette[i % palette.length],
         phase: Math.random() * Math.PI * 2,
       });
@@ -344,28 +356,36 @@ export class TitleScene extends Phaser.Scene {
   }
 
   private buildLoadingOverlay(): void {
-    this.loadContainer = this.add.container(GAME_WIDTH / 2, 560).setDepth(30);
+    this.loadContainer = this.add.container(GAME_WIDTH / 2, 578).setDepth(30);
 
+    const panelW = 640;
+    const panelH = 122;
     const frameG = this.add.graphics();
-    frameG.fillStyle(0x12151c, 0.92);
-    frameG.fillRoundedRect(-270, -44, 540, 96, 14);
-    frameG.lineStyle(2.5, 0xd4a64a, 0.95);
-    frameG.strokeRoundedRect(-270, -44, 540, 96, 14);
+    // Soft shadow
+    frameG.fillStyle(0x06080c, 0.65);
+    frameG.fillRoundedRect(-panelW / 2, -panelH / 2 + 5, panelW, panelH, 16);
+    // Forged dark-slate glass card
+    frameG.fillStyle(0x10141d, 0.9);
+    frameG.fillRoundedRect(-panelW / 2, -panelH / 2, panelW, panelH, 16);
+    frameG.lineStyle(2.4, 0xd4a64a, 0.95);
+    frameG.strokeRoundedRect(-panelW / 2, -panelH / 2, panelW, panelH, 16);
+    frameG.lineStyle(1, 0xffe89e, 0.35);
+    frameG.strokeRoundedRect(-panelW / 2 + 5, -panelH / 2 + 5, panelW - 10, panelH - 10, 12);
 
     this.loadBarGraphics = this.add.graphics();
 
     this.loadStatusText = this.add
-      .text(-236, -24, LOADING_TIPS[0], {
+      .text(-286, -34, LOADING_STAGES[0], {
         fontFamily: FONT_UI,
         fontSize: '14px',
         fontStyle: 'bold',
-        color: '#e8dfc8',
+        color: '#f5efe0',
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0, 0.5);
 
     this.loadPctText = this.add
-      .text(236, -24, '0%', {
+      .text(286, -34, '0%', {
         fontFamily: FONT_DISPLAY,
         fontSize: '15px',
         fontStyle: '800',
@@ -374,131 +394,91 @@ export class TitleScene extends Phaser.Scene {
       })
       .setOrigin(1, 0.5);
 
-    const subTip = this.add
-      .text(0, 31, 'Preparing war defenses, towers & Sir Gerald...', {
+    this.loadTipText = this.add
+      .text(0, 36, LOADING_GAMEPLAY_TIPS[this.tipIndex], {
         fontFamily: FONT_UI,
         fontSize: '12px',
-        color: '#9aa8b8',
+        color: '#c9d4e2',
+        align: 'center',
+        wordWrap: { width: panelW - 56 },
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
 
-    this.loadContainer.add([frameG, this.loadBarGraphics, this.loadStatusText, this.loadPctText, subTip]);
+    this.loadContainer.add([frameG, this.loadBarGraphics, this.loadStatusText, this.loadPctText, this.loadTipText]);
     this.redrawLoadBar(0);
   }
 
   private redrawLoadBar(progress: number): void {
     const g = this.loadBarGraphics;
     const clamped = Math.max(0, Math.min(1, progress));
-    const bx = -238;
-    const by = -6;
-    const bw = 476;
+    const bx = -286;
+    const by = -12;
+    const bw = 572;
     const bh = 22;
 
     g.clear();
-    // Iron forged track
-    g.fillStyle(0x1f242e, 1);
+    // Recessed forged-iron channel
+    g.fillStyle(0x1b212c, 1);
     g.fillRoundedRect(bx, by, bw, bh, 8);
-    g.lineStyle(1.6, 0x566070, 1);
+    g.lineStyle(1.6, 0x566275, 0.95);
     g.strokeRoundedRect(bx, by, bw, bh, 8);
 
-    // Molten gold-to-ember progress fill
+    // Molten crimson-amber-gold fill bar
     const fillW = Math.max(12, Math.round((bw - 4) * clamped));
     if (clamped > 0.01) {
-      g.fillStyle(0xd96b1f, 1);
+      g.fillStyle(0xc85518, 1);
       g.fillRoundedRect(bx + 2, by + 2, fillW, bh - 4, 6);
-      g.fillStyle(0xffc947, 0.95);
-      g.fillRoundedRect(bx + 2, by + 2, fillW, (bh - 4) * 0.52, 5);
-      // Glowing leading spark tip
-      g.fillStyle(0xfff6c2, 0.95);
-      g.fillCircle(bx + 2 + fillW - 3, by + bh / 2, 7);
+      g.fillStyle(0xf5a623, 0.96);
+      g.fillRoundedRect(bx + 2, by + 2, fillW, (bh - 4) * 0.62, 5);
+      g.fillStyle(0xfff1a8, 0.6);
+      g.fillRoundedRect(bx + 3, by + 3, Math.max(8, fillW - 2), 4, 3);
+      // Glowing ember spark at leading tip
+      g.fillStyle(0xfff8cc, 0.95);
+      g.fillCircle(bx + 2 + fillW - 3, by + bh / 2, 6.5);
     }
 
-    const tipIdx = Math.min(LOADING_TIPS.length - 1, Math.floor(clamped * LOADING_TIPS.length));
-    this.loadStatusText.setText(clamped >= 0.99 ? 'Battlefield Ready!' : LOADING_TIPS[tipIdx]);
+    const stageIdx = Math.min(LOADING_STAGES.length - 1, Math.floor(clamped * LOADING_STAGES.length));
+    this.loadStatusText.setText(clamped >= 0.99 ? 'Battlefield Ready!' : LOADING_STAGES[stageIdx]);
     this.loadPctText.setText(`${Math.round(clamped * 100)}%`);
   }
 
   private buildBattlefieldShowcase(): void {
-    // Stage the actual hand-painted game sprites into an epic live battlefield diorama!
+    // Tasteful live sprites integrated naturally into the painted key-art landscape
     const items: Phaser.GameObjects.GameObject[] = [];
 
-    // Ground contact shadows
     const shadows = this.add.graphics();
-    const shadowSpots: [number, number, number, number][] = [
-      [1082, 478, 175, 58], // Castle
-      [890, 442, 76, 32],   // Storm Archmage
-      [755, 470, 76, 32],   // Siege Cannon
-      [965, 560, 82, 34],   // Tri-Head Hydra
-      [182, 492, 76, 32],   // Ice Tower Lv4
-      [322, 466, 72, 30],   // Archer Lv4
-      [608, 494, 76, 32],   // Barracks Lv5
-      [412, 582, 56, 22],   // Sir Gerald Hero
-      [256, 616, 48, 18],   // Orc Berserker
-      [166, 632, 52, 20],   // Armored Knight
-      [104, 594, 58, 22],   // Troll Boss
-    ];
-    shadows.fillStyle(0x090b0a, 0.52);
-    for (const [sx, sy, rw, rh] of shadowSpots) {
-      shadows.fillEllipse(sx, sy, rw, rh);
-    }
+    shadows.fillStyle(0x090b0a, 0.5);
+    shadows.fillEllipse(252, 616, 62, 22); // Selected Hero shadow on cobblestone road
     items.push(shadows);
 
-    // Fortress Castle on right highland cliff
-    if (hasGameSprite(this, 'landmark-castle')) {
-      items.push(addGameSprite(this, 1082, 474, 'landmark-castle').setOrigin(0.5, 0.88).setScale(1.12));
-    }
-
-    // Five showcase Lv.4 Towers defending the valley
-    const towers: [string, number, number, number][] = [
-      ['tower-mage-4', 890, 446, 0.72],
-      ['tower-artillery-4', 755, 472, 0.76],
-      ['tower-hydra-4-tri_hydra', 965, 562, 0.82],
-      ['tower-ice-4', 182, 494, 0.74],
-      ['tower-archer-4-multishot', 322, 468, 0.7],
-      ['tower-barracks-5', 608, 496, 0.74],
-    ];
-    for (const [key, x, y, sc] of towers) {
-      if (hasGameSprite(this, key)) {
-        items.push(addGameSprite(this, x, y, key).setOrigin(0.5, 0.9).setScale(sc));
-      }
-    }
-
-    // Advancing enemy siege warband on left road
-    const foes: [string, number, number, number][] = [
-      ['enemy-troll', 102, 596, 0.82],
-      ['enemy-deathknight', 176, 634, 0.68],
-      ['enemy-berserker', 258, 618, 0.64],
-    ];
-    for (const [key, x, y, sc] of foes) {
-      if (hasGameSprite(this, key)) {
-        items.push(addGameSprite(this, x, y, key).setOrigin(0.5, 0.92).setScale(sc));
-      }
-    }
-
-    // Soaring Crimson Dragon in the dusk sky (left-mid)
+    // Soaring Crimson Dragon patrolling the left twilight sky
     if (hasGameSprite(this, 'enemy-dragon')) {
-      this.dragonSprite = addGameSprite(this, 232, 248, 'enemy-dragon').setScale(0.95);
+      this.dragonSprite = addGameSprite(this, 214, 214, 'enemy-dragon').setScale(0.92);
       items.push(this.dragonSprite);
     }
 
-    // Selected Hero standing on the road ready for battle!
+    // Selected Hero standing watch on the winding cobblestone battle road
     const initHeroKey =
       this.selectedHero === 'gerald' ? 'ally-hero-slash' : HERO_ROSTER[this.selectedHero].spriteKey;
     if (hasGameSprite(this, initHeroKey)) {
-      this.heroSprite = addGameSprite(this, 412, 582, initHeroKey)
+      this.heroSprite = addGameSprite(this, 252, 614, initHeroKey)
         .setOrigin(0.5, 0.92)
-        .setScale(0.76)
-        .setFlipX(true);
+        .setScale(0.84)
+        .setFlipX(false);
       items.push(this.heroSprite);
     }
 
     this.showcaseContainer.add(items);
   }
 
-  private formatStageButtonText(): string {
+  private formatStageButtonText(compact = false): string {
     const m = MAPS[this.selectedMap];
     const d = DIFFICULTIES[this.selectedDiff];
+    if (compact) {
+      const shortDiff = d.id === 'veteran' ? 'Interm.' : d.name;
+      return `Stage ${m.stageNumber}: ${m.name} (${shortDiff})`;
+    }
     return `Stage ${m.stageNumber}: ${m.name} (${d.name})`;
   }
 
@@ -509,24 +489,26 @@ export class TitleScene extends Phaser.Scene {
     const verTxt = this.add
       .text(GAME_WIDTH - 18, GAME_HEIGHT - 14, `v${GAME_VERSION}`, {
         fontFamily: FONT_UI,
-        fontSize: '11px',
-        color: '#9e9278',
+        fontSize: '12px',
+        color: '#b8aa8c',
+        stroke: '#0a0c10',
+        strokeThickness: 3,
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(1, 1);
 
     // Primary PLAY button -> opens the dedicated Choose Your Hero screen!
-    const playY = 552;
-    const playW = 296;
+    const playY = 548;
+    const playW = 312;
     const playH = 64;
     const playG = this.add.graphics();
     const drawPlay = (hover: boolean) => {
       playG.clear();
-      playG.fillStyle(0x0c0e12, 0.75);
-      playG.fillRoundedRect(cx - playW / 2, playY - playH / 2 + 4, playW, playH, 14);
-      playG.fillStyle(hover ? 0x358c48 : 0x256b35, 1);
+      playG.fillStyle(0x090c10, 0.82);
+      playG.fillRoundedRect(cx - playW / 2, playY - playH / 2 + 5, playW, playH, 14);
+      playG.fillStyle(hover ? 0x358f48 : 0x246b34, 1);
       playG.fillRoundedRect(cx - playW / 2, playY - playH / 2, playW, playH, 14);
-      playG.fillStyle(0xffffff, hover ? 0.14 : 0.08);
+      playG.fillStyle(0xffffff, hover ? 0.16 : 0.09);
       playG.fillRoundedRect(cx - playW / 2 + 4, playY - playH / 2 + 4, playW - 8, playH * 0.44, 10);
       playG.lineStyle(hover ? 3.5 : 2.6, hover ? 0xfff0a3 : 0xe5b94c, 1);
       playG.strokeRoundedRect(cx - playW / 2, playY - playH / 2, playW, playH, 14);
@@ -541,7 +523,7 @@ export class TitleScene extends Phaser.Scene {
         color: '#ffffff',
         stroke: '#102916',
         strokeThickness: 4,
-        letterSpacing: 3,
+        letterSpacing: 4,
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
@@ -555,19 +537,27 @@ export class TitleScene extends Phaser.Scene {
       drawPlay(false);
       playTxt.setScale(1.0);
     });
-    playZone.on('pointerdown', () => this.openHeroSelectScreen());
+    playZone.on('pointerdown', () => {
+      soundEngine.unlock();
+      this.openHeroSelectScreen();
+    });
 
-    // Secondary Stage & Difficulty button + Wiki button
-    const stageY = 630;
-    const stageW = 300;
+    // Secondary Stage & Difficulty button (generously wide so longest stage+difficulty never clips!) + Wiki button
+    const stageY = 626;
+    const stageW = 376;
     const stageH = 44;
-    const stageX = cx - 78;
+    const wikiW = 148;
+    const gap = 14;
+    const totalRowW = stageW + gap + wikiW;
+    const stageX = cx - totalRowW / 2 + stageW / 2;
+    const wikiX = cx + totalRowW / 2 - wikiW / 2;
+
     const stageG = this.add.graphics();
     const drawStageBtn = (hover: boolean) => {
       stageG.clear();
-      stageG.fillStyle(hover ? 0x2f3a4a : 0x1b222d, 0.95);
+      stageG.fillStyle(hover ? 0x2c384a : 0x18202c, 0.94);
       stageG.fillRoundedRect(stageX - stageW / 2, stageY - stageH / 2, stageW, stageH, 11);
-      stageG.lineStyle(2, hover ? 0xffe478 : 0x6f7f94, 1);
+      stageG.lineStyle(2, hover ? 0xffe478 : 0x71839c, 1);
       stageG.strokeRoundedRect(stageX - stageW / 2, stageY - stageH / 2, stageW, stageH, 11);
     };
     drawStageBtn(false);
@@ -577,7 +567,7 @@ export class TitleScene extends Phaser.Scene {
         fontFamily: FONT_UI,
         fontSize: '13px',
         fontStyle: 'bold',
-        color: '#e6edf5',
+        color: '#eef3f9',
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
@@ -586,24 +576,24 @@ export class TitleScene extends Phaser.Scene {
     const stageZone = this.add.zone(stageX, stageY, stageW, stageH).setInteractive({ useHandCursor: true });
     stageZone.on('pointerover', () => drawStageBtn(true));
     stageZone.on('pointerout', () => drawStageBtn(false));
-    stageZone.on('pointerdown', () => this.openStageModal());
+    stageZone.on('pointerdown', () => {
+      soundEngine.unlock();
+      this.openStageModal();
+    });
 
     // Wiki button (opens wiki.html in a new tab)
-    const wikiX = cx + 156;
-    const wikiY = stageY;
-    const wikiW = 140;
     const wikiH = 44;
     const wikiG = this.add.graphics();
     const drawWikiBtn = (hover: boolean) => {
       wikiG.clear();
-      wikiG.fillStyle(hover ? 0x3b2f52 : 0x241d33, 0.95);
-      wikiG.fillRoundedRect(wikiX - wikiW / 2, wikiY - wikiH / 2, wikiW, wikiH, 11);
+      wikiG.fillStyle(hover ? 0x3b2f56 : 0x221b33, 0.94);
+      wikiG.fillRoundedRect(wikiX - wikiW / 2, stageY - wikiH / 2, wikiW, wikiH, 11);
       wikiG.lineStyle(2, hover ? 0xffe478 : 0xa78bfa, 1);
-      wikiG.strokeRoundedRect(wikiX - wikiW / 2, wikiY - wikiH / 2, wikiW, wikiH, 11);
+      wikiG.strokeRoundedRect(wikiX - wikiW / 2, stageY - wikiH / 2, wikiW, wikiH, 11);
     };
     drawWikiBtn(false);
     const wikiTxt = this.add
-      .text(wikiX, wikiY, 'Tower Wiki', {
+      .text(wikiX, stageY, '📖 Tower Wiki', {
         fontFamily: FONT_UI,
         fontSize: '13px',
         fontStyle: 'bold',
@@ -611,7 +601,7 @@ export class TitleScene extends Phaser.Scene {
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
-    const wikiZone = this.add.zone(wikiX, wikiY, wikiW, wikiH).setInteractive({ useHandCursor: true });
+    const wikiZone = this.add.zone(wikiX, stageY, wikiW, wikiH).setInteractive({ useHandCursor: true });
     wikiZone.on('pointerover', () => drawWikiBtn(true));
     wikiZone.on('pointerout', () => drawWikiBtn(false));
     wikiZone.on('pointerdown', () => {
@@ -621,11 +611,11 @@ export class TitleScene extends Phaser.Scene {
     });
 
     const hintTxt = this.add
-      .text(cx, 682, 'Press Enter to choose your hero', {
+      .text(cx, 680, 'Press Enter to choose your hero  ·  7 Stages · 3 Heroes · Elemental Combos', {
         fontFamily: FONT_UI,
         fontSize: '12px',
-        color: '#cbb98e',
-        stroke: '#0d0e10',
+        color: '#d8c79e',
+        stroke: '#0b0c10',
         strokeThickness: 3,
         resolution: TEXT_RESOLUTION,
       })
@@ -650,11 +640,11 @@ export class TitleScene extends Phaser.Scene {
     this.heroModal.removeAll(true);
 
     const bg = this.add.graphics();
-    bg.fillStyle(0x090c12, 0.92);
+    bg.fillStyle(0x090c12, 0.9);
     bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT);
 
-    const panelW = 1040;
-    const panelH = 612;
+    const panelW = 1048;
+    const panelH = 620;
     bg.fillStyle(0x151a24, 0.98);
     bg.fillRoundedRect(-panelW / 2, -panelH / 2, panelW, panelH, 18);
     bg.lineStyle(3, 0xd4a64a, 0.95);
@@ -663,7 +653,7 @@ export class TitleScene extends Phaser.Scene {
     const blocker = this.add.zone(0, 0, GAME_WIDTH, GAME_HEIGHT).setInteractive();
 
     const title = this.add
-      .text(0, -258, 'CHOOSE YOUR HERO', {
+      .text(0, -262, 'CHOOSE YOUR HERO', {
         fontFamily: FONT_DISPLAY,
         fontSize: '30px',
         fontStyle: '800',
@@ -675,9 +665,9 @@ export class TitleScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     const lead = this.add
-      .text(0, -216, 'Heroes are mobile and deal more damage than any tower.', {
+      .text(0, -220, 'Heroes are mobile and deal more damage than any single tower.', {
         fontFamily: FONT_UI,
-        fontSize: '16px',
+        fontSize: '15.5px',
         fontStyle: 'bold',
         color: '#f5efe0',
         resolution: TEXT_RESOLUTION,
@@ -685,12 +675,19 @@ export class TitleScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     const subLead = this.add
-      .text(0, -191, 'Click your hero or press H during battle to move them anywhere on the map. Fallen heroes respawn after 15 seconds.', {
-        fontFamily: FONT_UI,
-        fontSize: '12px',
-        color: '#aeb9c7',
-        resolution: TEXT_RESOLUTION,
-      })
+      .text(
+        0,
+        -194,
+        'Click your hero or press H during battle to move them anywhere. Fallen heroes respawn after 15 seconds.',
+        {
+          fontFamily: FONT_UI,
+          fontSize: '12px',
+          color: '#aeb9c7',
+          align: 'center',
+          wordWrap: { width: panelW - 80 },
+          resolution: TEXT_RESOLUTION,
+        },
+      )
       .setOrigin(0.5);
 
     this.heroModal.add([blocker, bg, title, lead, subLead]);
@@ -698,20 +695,23 @@ export class TitleScene extends Phaser.Scene {
     const heroCopy: Record<HeroId, { className: string; summary: string; pathNote: string; portraitScale: number }> = {
       gerald: {
         className: 'WARRIOR',
-        summary: 'Does big damage with a giant greatsword or polearm. At Lv. 5, rallies your archers, artillery, and barracks across the map.',
-        pathNote: 'Lv. 3 weapons: Greatsword or Polearm',
-        portraitScale: 0.96,
+        summary:
+          'Deals heavy melee damage with a greatsword or polearm. At Lv. 5, rallies Archers, Artillery, and Barracks across the map.',
+        pathNote: 'Lv. 3 Weapons: Greatsword · Polearm',
+        portraitScale: 0.94,
       },
       lyra: {
         className: 'RANGER',
-        summary: 'Attacks rapidly from long range and calls down a rain of arrows. Excels at picking off flying enemies and distant bosses.',
-        pathNote: 'Lv. 3 weapons: Twin Bow or Greatbow',
+        summary:
+          'Attacks rapidly from long range and calls down a rain of arrows. Excels at picking off flying enemies and distant bosses.',
+        pathNote: 'Lv. 3 Weapons: Twin Bow · Greatbow',
         portraitScale: 0.78,
       },
       ninja: {
-        className: 'NINJA',
-        summary: 'Fast and swift. Moves and attacks twice as fast as a warrior. Fight at short range with dual katanas or use throwing stars.',
-        pathNote: 'Lv. 3 weapons: Dual Katana or Throwing Stars',
+        className: 'SHINOBI',
+        summary:
+          'Swift assassin moving and striking twice as fast as a Warrior. Fight close-range with dual katanas or hurl throwing stars.',
+        pathNote: 'Lv. 3 Weapons: Dual Katana · Claw Stars',
         portraitScale: 0.78,
       },
     };
@@ -719,10 +719,10 @@ export class TitleScene extends Phaser.Scene {
     HERO_ORDER.forEach((hId, idx) => {
       const hDef = HERO_ROSTER[hId];
       const info = heroCopy[hId];
-      const cx = (idx - 1) * 324;
-      const cy = 14;
-      const w = 300;
-      const h = 352;
+      const cx = (idx - 1) * 326;
+      const cy = 12;
+      const w = 304;
+      const h = 356;
       const isSel = this.selectedHero === hId;
 
       const cardG = this.add.graphics();
@@ -730,11 +730,10 @@ export class TitleScene extends Phaser.Scene {
         cardG.clear();
         cardG.fillStyle(isSel ? 0x243042 : hover ? 0x202938 : 0x1a202b, 1);
         cardG.fillRoundedRect(cx - w / 2, cy - h / 2, w, h, 14);
-        // Subtle portrait backdrop crest
         cardG.fillStyle(hDef.accentColor, isSel ? 0.16 : 0.08);
-        cardG.fillCircle(cx, cy - 66, 72);
+        cardG.fillCircle(cx, cy - 72, 70);
         cardG.lineStyle(1.6, hDef.accentColor, isSel ? 0.65 : 0.3);
-        cardG.strokeCircle(cx, cy - 66, 72);
+        cardG.strokeCircle(cx, cy - 72, 70);
 
         cardG.lineStyle(isSel ? 3.2 : hover ? 2.2 : 1.5, isSel ? 0xffe478 : hover ? 0xd4c59e : 0x455060, 1);
         cardG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 14);
@@ -756,10 +755,10 @@ export class TitleScene extends Phaser.Scene {
         })
         .setOrigin(0.5);
 
-      const spr = addGameSprite(this, cx, cy - 66, hDef.spriteKey).setScale(info.portraitScale);
+      const spr = addGameSprite(this, cx, cy - 72, hDef.spriteKey).setScale(info.portraitScale);
 
       const clsTxt = this.add
-        .text(cx, cy + 28, info.className, {
+        .text(cx, cy + 20, info.className, {
           fontFamily: FONT_DISPLAY,
           fontSize: '20px',
           fontStyle: '800',
@@ -769,7 +768,7 @@ export class TitleScene extends Phaser.Scene {
         .setOrigin(0.5);
 
       const nameTxt = this.add
-        .text(cx, cy + 50, hDef.name, {
+        .text(cx, cy + 43, hDef.name, {
           fontFamily: FONT_UI,
           fontSize: '13px',
           fontStyle: 'bold',
@@ -779,7 +778,7 @@ export class TitleScene extends Phaser.Scene {
         .setOrigin(0.5);
 
       const descTxt = this.add
-        .text(cx, cy + 104, info.summary, {
+        .text(cx, cy + 100, info.summary, {
           fontFamily: FONT_UI,
           fontSize: '12.5px',
           color: '#dde5ee',
@@ -796,6 +795,8 @@ export class TitleScene extends Phaser.Scene {
           fontSize: '11px',
           fontStyle: 'bold',
           color: '#cbb98e',
+          align: 'center',
+          wordWrap: { width: w - 24 },
           resolution: TEXT_RESOLUTION,
         })
         .setOrigin(0.5);
@@ -821,29 +822,29 @@ export class TitleScene extends Phaser.Scene {
       this.heroModal.add([cardG, selTag, spr, clsTxt, nameTxt, descTxt, pathTxt, zone]);
     });
 
-    // Bottom Action Bar: Back | Change Stage | Start Battle
-    const barY = 246;
+    // Bottom Action Bar: Back (128) | Change Stage (456 - plenty of space!) | Start Battle (264)
+    const barY = 248;
     const barG = this.add.graphics();
     // Back button
     barG.fillStyle(0x28313e, 1);
-    barG.fillRoundedRect(-470, barY - 24, 128, 48, 10);
+    barG.fillRoundedRect(-478, barY - 24, 128, 48, 10);
     barG.lineStyle(1.6, 0x627082, 1);
-    barG.strokeRoundedRect(-470, barY - 24, 128, 48, 10);
+    barG.strokeRoundedRect(-478, barY - 24, 128, 48, 10);
 
-    // Stage switcher pill
+    // Wide Stage switcher pill
     barG.fillStyle(0x1f2733, 1);
-    barG.fillRoundedRect(-200, barY - 24, 360, 48, 10);
+    barG.fillRoundedRect(-276, barY - 24, 456, 48, 10);
     barG.lineStyle(1.6, 0x5c6b7e, 1);
-    barG.strokeRoundedRect(-200, barY - 24, 360, 48, 10);
+    barG.strokeRoundedRect(-276, barY - 24, 456, 48, 10);
 
     // Primary Start Battle button
     barG.fillStyle(0x2b7a3f, 1);
-    barG.fillRoundedRect(216, barY - 26, 254, 52, 12);
+    barG.fillRoundedRect(214, barY - 26, 264, 52, 12);
     barG.lineStyle(2.5, 0xffe478, 1);
-    barG.strokeRoundedRect(216, barY - 26, 254, 52, 12);
+    barG.strokeRoundedRect(214, barY - 26, 264, 52, 12);
 
     const backTxt = this.add
-      .text(-406, barY, 'Back', {
+      .text(-414, barY, 'Back', {
         fontFamily: FONT_UI,
         fontSize: '15px',
         fontStyle: 'bold',
@@ -851,11 +852,11 @@ export class TitleScene extends Phaser.Scene {
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
-    const backZone = this.add.zone(-406, barY, 128, 48).setInteractive({ useHandCursor: true });
+    const backZone = this.add.zone(-414, barY, 128, 48).setInteractive({ useHandCursor: true });
     backZone.on('pointerdown', () => this.heroModal.setVisible(false));
 
     const stageSummary = this.add
-      .text(-20, barY, `${this.formatStageButtonText()}   (Change)`, {
+      .text(-48, barY, `${this.formatStageButtonText(true)}  ·  Change`, {
         fontFamily: FONT_UI,
         fontSize: '13px',
         fontStyle: 'bold',
@@ -863,11 +864,11 @@ export class TitleScene extends Phaser.Scene {
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
-    const stageSwitchZone = this.add.zone(-20, barY, 360, 48).setInteractive({ useHandCursor: true });
+    const stageSwitchZone = this.add.zone(-48, barY, 456, 48).setInteractive({ useHandCursor: true });
     stageSwitchZone.on('pointerdown', () => this.openStageModal());
 
     const startTxt = this.add
-      .text(343, barY, 'START BATTLE', {
+      .text(346, barY, 'START BATTLE', {
         fontFamily: FONT_DISPLAY,
         fontSize: '18px',
         fontStyle: '800',
@@ -877,7 +878,7 @@ export class TitleScene extends Phaser.Scene {
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
-    const startZone = this.add.zone(343, barY, 254, 52).setInteractive({ useHandCursor: true });
+    const startZone = this.add.zone(346, barY, 264, 52).setInteractive({ useHandCursor: true });
     startZone.on('pointerdown', () => this.launchBattle());
 
     this.heroModal.add([barG, backTxt, backZone, stageSummary, stageSwitchZone, startTxt, startZone]);
@@ -889,11 +890,11 @@ export class TitleScene extends Phaser.Scene {
     const saved = loadProgress();
 
     const bg = this.add.graphics();
-    bg.fillStyle(0x080a0f, 0.8);
+    bg.fillStyle(0x080a0f, 0.84);
     bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT);
 
-    const modalW = 930;
-    const modalH = 556;
+    const modalW = 964;
+    const modalH = 594;
     bg.fillStyle(0x161b23, 0.98);
     bg.fillRoundedRect(-modalW / 2, -modalH / 2, modalW, modalH, 16);
     bg.lineStyle(3, 0xd4a64a, 1);
@@ -901,9 +902,9 @@ export class TitleScene extends Phaser.Scene {
 
     const blocker = this.add.zone(0, 0, GAME_WIDTH, GAME_HEIGHT).setInteractive();
     const title = this.add
-      .text(0, -240, 'SELECT STAGE & DIFFICULTY', {
+      .text(0, -258, 'SELECT STAGE & DIFFICULTY', {
         fontFamily: FONT_DISPLAY,
-        fontSize: '22px',
+        fontSize: '23px',
         fontStyle: '800',
         color: '#ffe478',
         resolution: TEXT_RESOLUTION,
@@ -926,10 +927,10 @@ export class TitleScene extends Phaser.Scene {
       const m = MAPS[id];
       const rec = saved.mapRecords[id];
       const inTop = idx < 4;
-      const cx = inTop ? (idx - 1.5) * 222 : (idx - 5) * 246;
-      const cy = inTop ? -134 : 10;
-      const w = inTop ? 208 : 230;
-      const h = 126;
+      const cx = inTop ? (idx - 1.5) * 228 : (idx - 5) * 262;
+      const cy = inTop ? -152 : -10;
+      const w = inTop ? 214 : 244;
+      const h = 124;
       const isSel = this.selectedMap === id;
       const isLarge = (m.worldScale ?? 1) < 0.9;
 
@@ -937,7 +938,7 @@ export class TitleScene extends Phaser.Scene {
       cardG.fillStyle(isSel ? 0x2a3444 : 0x1e242e, 1);
       cardG.fillRoundedRect(cx - w / 2, cy - h / 2, w, h, 10);
       cardG.fillStyle(swatches[id], 0.92);
-      cardG.fillRoundedRect(cx - w / 2 + 8, cy - h / 2 + 8, w - 16, 32, 6);
+      cardG.fillRoundedRect(cx - w / 2 + 8, cy - h / 2 + 8, w - 16, 30, 6);
       cardG.lineStyle(isSel ? 3 : 1.5, isSel ? 0xffe478 : isLarge ? 0x38bdf8 : 0x4f5a68, 1);
       cardG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 10);
 
@@ -947,6 +948,8 @@ export class TitleScene extends Phaser.Scene {
           fontSize: '12px',
           fontStyle: '800',
           color: '#ffffff',
+          stroke: '#10141a',
+          strokeThickness: 2.5,
           resolution: TEXT_RESOLUTION,
         })
         .setOrigin(0.5);
@@ -957,6 +960,8 @@ export class TitleScene extends Phaser.Scene {
           fontSize: '13px',
           fontStyle: '700',
           color: '#f7f1e1',
+          align: 'center',
+          wordWrap: { width: w - 18 },
           resolution: TEXT_RESOLUTION,
         })
         .setOrigin(0.5);
@@ -964,14 +969,16 @@ export class TitleScene extends Phaser.Scene {
       const sub = this.add
         .text(
           cx,
-          cy + 14,
+          cy + 16,
           isLarge
-            ? `${m.caves.length} caves, ${Math.round(m.enemyHpMult * 100)}% enemy HP`
-            : `${m.caves.length} ${m.caves.length > 1 ? 'caves' : 'lane'}, ${getMapWaves(id).length} waves`,
+            ? `${m.caves.length} caves · ${Math.round(m.enemyHpMult * 100)}% enemy HP`
+            : `${m.caves.length} ${m.caves.length > 1 ? 'caves' : 'lane'} · ${getMapWaves(id).length} waves`,
           {
             fontFamily: FONT_UI,
-            fontSize: '10px',
+            fontSize: '10.5px',
             color: isLarge ? '#7dd3fc' : '#94a3b8',
+            align: 'center',
+            wordWrap: { width: w - 18 },
             resolution: TEXT_RESOLUTION,
           },
         )
@@ -979,7 +986,7 @@ export class TitleScene extends Phaser.Scene {
 
       const stars = rec.bestStars > 0 ? '★'.repeat(rec.bestStars) + '☆'.repeat(3 - rec.bestStars) : '☆☆☆';
       const rc = this.add
-        .text(cx, cy + 38, `${stars}  ${rec.bestScore > 0 ? `${rec.bestScore} pts` : 'Ready'}`, {
+        .text(cx, cy + 39, `${stars}  ${rec.bestScore > 0 ? `${rec.bestScore.toLocaleString()} pts` : 'Ready'}`, {
           fontFamily: FONT_UI,
           fontSize: '12px',
           fontStyle: 'bold',
@@ -1000,34 +1007,49 @@ export class TitleScene extends Phaser.Scene {
       this.stageModal.add([cardG, st, nm, sub, rc, z]);
     });
 
+    // Difficulty header + wide spacious cards (280x62 with wordWrap so text NEVER overflows or collides!)
+    const diffHdr = this.add
+      .text(0, 82, 'DIFFICULTY', {
+        fontFamily: FONT_DISPLAY,
+        fontSize: '13px',
+        fontStyle: '700',
+        color: '#d4c59e',
+        letterSpacing: 3,
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+    this.stageModal.add(diffHdr);
+
     DIFFICULTY_ORDER.forEach((dId, idx) => {
       const d = DIFFICULTIES[dId];
-      const cx = (idx - 1) * 242;
+      const cx = (idx - 1) * 296;
       const cy = 132;
-      const w = 224;
-      const h = 50;
+      const w = 280;
+      const h = 62;
       const isSel = this.selectedDiff === dId;
 
       const dG = this.add.graphics();
       dG.fillStyle(isSel ? 0x2e3848 : 0x1e242e, 1);
-      dG.fillRoundedRect(cx - w / 2, cy - h / 2, w, h, 9);
-      dG.lineStyle(isSel ? 2.6 : 1.5, isSel ? 0xffe478 : 0x4f5a68, 1);
-      dG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 9);
+      dG.fillRoundedRect(cx - w / 2, cy - h / 2, w, h, 10);
+      dG.lineStyle(isSel ? 2.8 : 1.5, isSel ? 0xffe478 : 0x4f5a68, 1);
+      dG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 10);
 
       const dt = this.add
-        .text(cx, cy - 9, d.name, {
+        .text(cx, cy - 12, d.name, {
           fontFamily: FONT_UI,
-          fontSize: '14px',
+          fontSize: '15px',
           fontStyle: 'bold',
           color: d.color,
           resolution: TEXT_RESOLUTION,
         })
         .setOrigin(0.5);
       const ds = this.add
-        .text(cx, cy + 10, d.description, {
+        .text(cx, cy + 12, d.description, {
           fontFamily: FONT_UI,
-          fontSize: '10px',
+          fontSize: '11px',
           color: '#cbd5e1',
+          align: 'center',
+          wordWrap: { width: w - 20 },
           resolution: TEXT_RESOLUTION,
         })
         .setOrigin(0.5);
@@ -1044,26 +1066,27 @@ export class TitleScene extends Phaser.Scene {
       this.stageModal.add([dG, dt, ds, z]);
     });
 
+    const btnY = 232;
     const btnG = this.add.graphics();
     btnG.fillStyle(0x2b7a3f, 1);
-    btnG.fillRoundedRect(-132, 190, 214, 46, 10);
+    btnG.fillRoundedRect(-142, btnY - 24, 224, 48, 10);
     btnG.lineStyle(2, 0x8ef29e, 1);
-    btnG.strokeRoundedRect(-132, 190, 214, 46, 10);
+    btnG.strokeRoundedRect(-142, btnY - 24, 224, 48, 10);
     btnG.fillStyle(0x323a46, 1);
-    btnG.fillRoundedRect(96, 190, 108, 46, 10);
+    btnG.fillRoundedRect(98, btnY - 24, 114, 48, 10);
     btnG.lineStyle(1.5, 0x6b7785, 1);
-    btnG.strokeRoundedRect(96, 190, 108, 46, 10);
+    btnG.strokeRoundedRect(98, btnY - 24, 114, 48, 10);
 
     const goTxt = this.add
-      .text(-25, 213, this.heroModal.visible ? 'CONFIRM' : 'CHOOSE HERO', {
+      .text(-30, btnY, this.heroModal.visible ? 'CONFIRM' : 'CHOOSE HERO', {
         fontFamily: FONT_DISPLAY,
-        fontSize: '15px',
+        fontSize: '15.5px',
         fontStyle: '800',
         color: '#ffffff',
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
-    const goZone = this.add.zone(-25, 213, 214, 46).setInteractive({ useHandCursor: true });
+    const goZone = this.add.zone(-30, btnY, 224, 48).setInteractive({ useHandCursor: true });
     goZone.on('pointerdown', () => {
       this.stageModal.setVisible(false);
       if (!this.heroModal.visible) {
@@ -1072,7 +1095,7 @@ export class TitleScene extends Phaser.Scene {
     });
 
     const backTxt = this.add
-      .text(150, 213, 'Back', {
+      .text(155, btnY, 'Back', {
         fontFamily: FONT_UI,
         fontSize: '15px',
         fontStyle: 'bold',
@@ -1080,7 +1103,7 @@ export class TitleScene extends Phaser.Scene {
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
-    const backZone = this.add.zone(150, 213, 108, 46).setInteractive({ useHandCursor: true });
+    const backZone = this.add.zone(155, btnY, 114, 48).setInteractive({ useHandCursor: true });
     backZone.on('pointerdown', () => this.stageModal.setVisible(false));
 
     this.stageModal.add([btnG, goTxt, goZone, backTxt, backZone]);
@@ -1098,12 +1121,12 @@ export class TitleScene extends Phaser.Scene {
     const dt = Math.min(delta / 1000, 0.05);
     const timeSec = time / 1000;
 
-    // 1. Smooth forged loading bar sweep (guarantees at least ~0.95s visual loading experience)
+    // 1. Smooth forged loading bar sweep (~0.85s crisp reveal once atlas + art finish loading)
     if (!this.introReady) {
       const elapsedSec = (performance.now() - this.loadStartTime) / 1000;
-      const minSweep = Math.min(1, elapsedSec / 0.95);
+      const minSweep = Math.min(1, elapsedSec / 0.85);
       const target = this.assetsLoaded ? minSweep : Math.min(this.rawLoadProgress, minSweep);
-      this.displayProgress += (target - this.displayProgress) * Math.min(1, dt * 10);
+      this.displayProgress += (target - this.displayProgress) * Math.min(1, dt * 11);
       if (this.assetsLoaded && minSweep >= 1 && this.displayProgress > 0.985) {
         this.displayProgress = 1;
         this.introReady = true;
@@ -1111,21 +1134,21 @@ export class TitleScene extends Phaser.Scene {
         this.tweens.add({
           targets: this.loadContainer,
           alpha: 0,
-          duration: 320,
+          duration: 300,
           onComplete: () => this.loadContainer.setVisible(false),
         });
         this.tweens.add({
           targets: this.showcaseContainer,
           alpha: 1,
-          duration: 520,
+          duration: 500,
           ease: 'Sine.easeOut',
         });
         this.menuContainer.setVisible(true);
         this.tweens.add({
           targets: this.menuContainer,
           alpha: 1,
-          duration: 480,
-          delay: 140,
+          duration: 460,
+          delay: 120,
           ease: 'Sine.easeOut',
         });
       } else {
@@ -1133,64 +1156,63 @@ export class TitleScene extends Phaser.Scene {
       }
     }
 
-    // 2. Animate showcase dragon hover & Sir Gerald idle battle readiness
+    // 2. Subtle breathing hover on the Heraldic Crest & Dragon + Hero readiness
+    if (this.logoCrestImg) {
+      this.logoCrestImg.y = -48 + Math.sin(timeSec * 1.8) * 2.5;
+    }
     if (this.dragonSprite) {
-      this.dragonSprite.y = 248 + Math.sin(timeSec * 2.8) * 11;
+      this.dragonSprite.y = 214 + Math.sin(timeSec * 2.7) * 10;
       const frame2 = Math.floor(timeSec * 4.5) % 2 === 1;
       const key = frame2 && hasGameSprite(this, 'enemy-dragon-2') ? 'enemy-dragon-2' : 'enemy-dragon';
       setGameSpriteFrame(this.dragonSprite, key);
     }
     if (this.heroSprite) {
-      this.heroSprite.setScale(0.76 + Math.sin(timeSec * 3.4) * 0.012);
+      this.heroSprite.setScale(0.84 + Math.sin(timeSec * 3.2) * 0.012);
     }
 
-    // 3. Periodic dramatic storm lightning flash above Storm Archmage spire
+    // 3. Occasional distant twilight lightning shimmer on the far horizon
     this.lightningTimer -= dt;
     if (this.lightningTimer <= 0) {
-      this.lightningTimer = 2.6 + Math.random() * 2.8;
-      this.lightningAlpha = 1;
+      this.lightningTimer = 3.8 + Math.random() * 4.2;
+      this.lightningAlpha = 0.72;
       this.lightningPts = [];
-      let lx = 890 + (Math.random() - 0.5) * 30;
+      let lx = 260 + Math.random() * 340;
       let ly = 0;
       this.lightningPts.push({ x: lx, y: ly });
-      while (ly < 365) {
+      while (ly < 295) {
         ly += 34 + Math.random() * 26;
-        lx += (Math.random() - 0.5) * 44;
-        this.lightningPts.push({ x: lx, y: Math.min(372, ly) });
+        lx += (Math.random() - 0.5) * 38;
+        this.lightningPts.push({ x: lx, y: Math.min(300, ly) });
       }
     }
-    this.lightningAlpha = Math.max(0, this.lightningAlpha - dt * 3.4);
+    this.lightningAlpha = Math.max(0, this.lightningAlpha - dt * 3.2);
 
-    // 4. Render drifting fire embers, torch glow & storm lightning
+    // 4. Render living castle torchlight shimmer, distant storm & rising fire embers
     const fx = this.fxGraphics;
     fx.clear();
 
-    // Warm torchlight shimmer on the castle & Hydra spire
-    const flicker = 0.72 + Math.sin(timeSec * 9.5) * 0.16 + Math.cos(timeSec * 14.3) * 0.1;
-    fx.fillStyle(0xff9b32, 0.18 * flicker);
-    fx.fillCircle(965, 515, 58);
-    fx.fillStyle(0xffb84d, 0.14 * flicker);
-    fx.fillCircle(1082, 360, 74);
+    const flicker = 0.78 + Math.sin(timeSec * 9.5) * 0.14 + Math.cos(timeSec * 14.3) * 0.08;
+    for (let i = 0; i < CASTLE_TORCH_POINTS.length; i++) {
+      const tp = CASTLE_TORCH_POINTS[i];
+      const f = flicker + Math.sin(timeSec * 7 + i * 1.9) * 0.08;
+      fx.fillStyle(i === CASTLE_TORCH_POINTS.length - 1 ? 0xff9b32 : 0xffb84d, 0.14 * f);
+      fx.fillCircle(tp.x, tp.y, tp.r * f);
+    }
 
-    // Storm lightning flash
     if (this.lightningAlpha > 0 && this.lightningPts.length >= 2) {
-      fx.fillStyle(0xc4b5fd, this.lightningAlpha * 0.12);
-      fx.fillRect(0, 0, GAME_WIDTH, 440);
-
-      fx.lineStyle(9, 0x8b5cf6, this.lightningAlpha * 0.45);
+      fx.lineStyle(6, 0x93c5fd, this.lightningAlpha * 0.25);
       fx.beginPath();
       this.lightningPts.forEach((p, idx) => (idx === 0 ? fx.moveTo(p.x, p.y) : fx.lineTo(p.x, p.y)));
       fx.strokePath();
 
-      fx.lineStyle(3.2, 0xe0f2fe, this.lightningAlpha * 0.95);
+      fx.lineStyle(2, 0xe0f2fe, this.lightningAlpha * 0.72);
       fx.beginPath();
       this.lightningPts.forEach((p, idx) => (idx === 0 ? fx.moveTo(p.x, p.y) : fx.lineTo(p.x, p.y)));
       fx.strokePath();
     }
 
-    // Rising glowing embers across the war horizon
     for (const e of this.embers) {
-      e.x += (e.vx + Math.sin(timeSec * 2.2 + e.phase) * 16) * dt;
+      e.x += (e.vx + Math.sin(timeSec * 2.2 + e.phase) * 14) * dt;
       e.y += e.vy * dt;
       if (e.y < -10) {
         e.y = GAME_HEIGHT + 12;

@@ -267,19 +267,20 @@ export class HudScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(102);
 
-    // Stage & Difficulty selector pill button
+    // Stage & Difficulty selector pill button (concise format so long map + difficulty names never clip)
     const curMap = getMapDef(this.battle.state.mapId);
     const curDiff = DIFFICULTIES[this.battle.state.difficulty];
+    const shortDiff = curDiff.id === 'veteran' ? 'Interm.' : curDiff.name;
     const stageBtn = this.createTopButton(
       696,
-      184,
-      `Stage ${curMap.stageNumber}: ${curMap.name.split(' ')[0]} (${curDiff.name})`,
+      188,
+      `S${curMap.stageNumber}: ${curMap.name.split(' ')[0]} (${shortDiff})`,
       () => {
         this.battle.consumeUiClick();
         this.openMapSelectModal();
       },
     );
-    stageBtn.setFontSize(12.5);
+    stageBtn.setFontSize(12);
 
     // Wiki button (opens standalone wiki.html in a new browser tab!)
     const wikiBtn = this.createTopButton(828, 66, '📖 Wiki', () => {
@@ -2169,8 +2170,8 @@ export class HudScene extends Phaser.Scene {
     bg.fillStyle(0x090c10, 0.78);
     bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT);
 
-    const modalW = 940;
-    const modalH = 644;
+    const modalW = 960;
+    const modalH = 656;
     bg.fillStyle(0x181d24, 0.98);
     bg.fillRoundedRect(-modalW / 2, -modalH / 2, modalW, modalH, 16);
     bg.lineStyle(3, 0xd4a64a, 1);
@@ -2364,10 +2365,10 @@ export class HudScene extends Phaser.Scene {
 
     DIFFICULTY_ORDER.forEach((dId, idx) => {
       const d = DIFFICULTIES[dId];
-      const cx = (idx - 1) * 246;
-      const cy = 176;
-      const w = 228;
-      const h = 50;
+      const cx = (idx - 1) * 296;
+      const cy = 178;
+      const w = 280;
+      const h = 58;
       const isSelected = this.selectedModalDiff === dId;
 
       const dG = this.add.graphics();
@@ -2377,20 +2378,22 @@ export class HudScene extends Phaser.Scene {
       dG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 10);
 
       const dTitle = this.add
-        .text(cx, cy - 9, d.name, {
+        .text(cx, cy - 11, d.name, {
           fontFamily: FONT_UI,
           resolution: TEXT_RESOLUTION,
-          fontSize: '14px',
+          fontSize: '14.5px',
           fontStyle: 'bold',
           color: d.color,
         })
         .setOrigin(0.5);
       const dSub = this.add
-        .text(cx, cy + 10, d.description, {
+        .text(cx, cy + 11, d.description, {
           fontFamily: FONT_UI,
           resolution: TEXT_RESOLUTION,
-          fontSize: '10px',
-          color: '#c9d3de',
+          fontSize: '11px',
+          color: '#cbd5e1',
+          align: 'center',
+          wordWrap: { width: w - 18 },
         })
         .setOrigin(0.5);
 
@@ -2408,11 +2411,11 @@ export class HudScene extends Phaser.Scene {
     // Bottom buttons: Launch Battle & Cancel
     const launchG = this.add.graphics();
     launchG.fillStyle(0x2d7a40, 1);
-    launchG.fillRoundedRect(-125, 232, 210, 48, 10);
+    launchG.fillRoundedRect(-125, 240, 210, 48, 10);
     launchG.lineStyle(2, 0x8ef29e, 1);
-    launchG.strokeRoundedRect(-125, 232, 210, 48, 10);
+    launchG.strokeRoundedRect(-125, 240, 210, 48, 10);
     const launchTxt = this.add
-      .text(-20, 256, 'LAUNCH BATTLE', {
+      .text(-20, 264, 'LAUNCH BATTLE', {
         fontFamily: FONT_DISPLAY,
         fontSize: '17px',
         fontStyle: '800',
@@ -2422,7 +2425,7 @@ export class HudScene extends Phaser.Scene {
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
-    const launchZone = this.add.zone(-20, 256, 210, 48).setInteractive({ useHandCursor: true });
+    const launchZone = this.add.zone(-20, 264, 210, 48).setInteractive({ useHandCursor: true });
     launchZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
       ev.stopPropagation();
       this.battle.consumeUiClick();
@@ -2432,11 +2435,11 @@ export class HudScene extends Phaser.Scene {
 
     const closeG = this.add.graphics();
     closeG.fillStyle(0x323944, 1);
-    closeG.fillRoundedRect(102, 232, 110, 48, 10);
+    closeG.fillRoundedRect(102, 240, 110, 48, 10);
     closeG.lineStyle(1.5, 0x6b7785, 1);
-    closeG.strokeRoundedRect(102, 232, 110, 48, 10);
+    closeG.strokeRoundedRect(102, 240, 110, 48, 10);
     const closeTxt = this.add
-      .text(157, 256, 'Close', {
+      .text(157, 264, 'Close', {
         fontFamily: FONT_UI,
         resolution: TEXT_RESOLUTION,
         fontSize: '16px',
@@ -2444,7 +2447,7 @@ export class HudScene extends Phaser.Scene {
         color: '#e2e8f0',
       })
       .setOrigin(0.5);
-    const closeZone = this.add.zone(157, 256, 110, 48).setInteractive({ useHandCursor: true });
+    const closeZone = this.add.zone(157, 264, 110, 48).setInteractive({ useHandCursor: true });
     closeZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
       ev.stopPropagation();
       this.battle.consumeUiClick();
