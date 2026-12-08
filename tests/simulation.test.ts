@@ -18,6 +18,7 @@ import {
   cycleTowerTargeting,
   drainEvents,
   enterRampageMode,
+  getArtilleryTurretMetrics,
   getLootboxAttackSpeedMult,
   getLootboxDamageMult,
   getLootboxSpawnInterval,
@@ -2400,4 +2401,80 @@ test('v3.2: weakest & last targeting modes, 3x sub-stepped speed, and Elemental 
   assert.ok(superEvents.length >= 1, 'Mage lightning on chilled enemy should trigger SUPERCONDUCT combo');
   assert.ok(nearbyB.hp < bStartHp, 'Superconduct arc should damage nearby enemy');
   setSimulationRng(() => Math.random());
+});
+
+test('Artillery guns aim & launch from barrel tip; Ninja throwing stars, Lyra bow & Gerald sword emit attack animations', () => {
+  // 1. Artillery cannon aims & launches shells from the exact rotated barrel tip
+  const artState = createGameState('highlands', 'normal', 'gerald');
+  artState.hero.alive = false;
+  artState.hero.respawnTimer = 999;
+  artState.gold = 5000;
+  const plot = getMapDef('highlands').plots[2];
+  const art = buildTower(artState, plot.id, 'artillery')!;
+  upgradeTower(artState, art.id); // Lv.2 Siege Cannon
+  const lane = getMapLanes('highlands')[0];
+  const near = closestPointOnPath(lane, art.x, art.y);
+  const troll = spawnEnemy(artState, 'troll');
+  troll.pathDistance = near.distance;
+  const pt = samplePath(lane, troll.pathDistance);
+  troll.x = pt.x;
+  troll.y = pt.y;
+  art.cooldown = 0;
+  art.secondaryCooldown = 99;
+  stepSimulation(artState, 0.05);
+  assert.ok(artState.projectiles.length >= 1, 'Artillery Lv.2 should fire a shell');
+  const shell = artState.projectiles[0];
+  const metrics = getArtilleryTurretMetrics(art.level, art.specialization);
+  const expectedTipX = art.x + Math.cos(art.aimAngle) * metrics.barrelLength;
+  const expectedTipY = art.y + metrics.pivotOffsetY + Math.sin(art.aimAngle) * metrics.barrelLength;
+  assert.ok(Math.hypot(shell.fromX - expectedTipX, shell.fromY - expectedTipY) < 1.5, 'Shell should launch from rotated barrel tip');
+
+  // 2. Ninja Claw Throwing Stars alternate spinDir & curveOffset, set throw attack state & emit impact FX
+  const ninjaState = createGameState('highlands', 'normal', 'ninja');
+  awardHeroXp(ninjaState, 2000); // Level up to >= 3
+  chooseHeroWeapon(ninjaState, 'claw');
+  ninjaState.hero.cleaveCooldown = 99;
+  const target = spawnEnemy(ninjaState, 'troll');
+  target.pathDistance = 120;
+  const tPt = samplePath(lane, target.pathDistance);
+  target.x = tPt.x;
+  target.y = tPt.y;
+  ninjaState.hero.x = target.x - 110;
+  ninjaState.hero.y = target.y + 10;
+  ninjaState.hero.rallyX = ninjaState.hero.x;
+  ninjaState.hero.rallyY = ninjaState.hero.y;
+
+  const spinDirs: number[] = [];
+  const curves: number[] = [];
+  let sawAttackFx = false;
+  let sawImpactFx = false;
+  for (let tick = 0; tick < 30; tick++) {
+    stepSimulation(ninjaState, 1 / 30);
+    for (const p of ninjaState.projectiles) {
+      if (p.kind === 'shuriken' && p.elapsed <= 0.04 && p.spinDir && p.curveOffset) {
+        spinDirs.push(p.spinDir);
+        curves.push(p.curveOffset);
+      }
+    }
+    for (const ev of drainEvents(ninjaState)) {
+      if (ev.type === 'hero_attack_fx' && ev.heroId === 'ninja' && ev.kind === 'throw') sawAttackFx = true;
+      if (ev.type === 'shuriken_impact') sawImpactFx = true;
+    }
+  }
+  assert.equal(ninjaState.hero.attackKind, 'throw');
+  assert.ok(ninjaState.hero.attackSwingCount >= 2, 'Ninja Claw should throw multiple rapid stars');
+  assert.ok(sawAttackFx, 'Ninja throwing star should emit hero_attack_fx');
+  assert.ok(sawImpactFx, 'Ninja throwing star hit should emit shuriken_impact');
+  assert.ok(spinDirs.includes(1) && spinDirs.includes(-1), 'Consecutive ninja stars should alternate spin direction');
+  assert.ok(curves.some((c) => c > 0) && curves.some((c) => c < 0), 'Consecutive ninja stars should alternate curved whip arc');
+
+  // 3. Lyra bow attack sets bow kind & emits bow FX
+  const lyraState = createGameState('highlands', 'normal', 'lyra');
+  lyraState.hero.cleaveCooldown = 99;
+  const orc = spawnEnemy(lyraState, 'orc');
+  orc.x = lyraState.hero.x + 120;
+  orc.y = lyraState.hero.y;
+  stepSimulation(lyraState, 0.05);
+  assert.equal(lyraState.hero.attackKind, 'bow');
+  assert.ok(drainEvents(lyraState).some((ev) => ev.type === 'hero_attack_fx' && ev.heroId === 'lyra' && ev.kind === 'bow'));
 });

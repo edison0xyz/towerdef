@@ -269,6 +269,8 @@ export interface TowerEntity {
   respawnTimers?: number[];
 }
 
+export type HeroAttackKind = 'melee' | 'throw' | 'bow' | 'spear' | 'slam' | 'storm' | 'rain';
+
 export interface HeroEntity {
   id: number;
   heroId: HeroId;
@@ -302,6 +304,10 @@ export interface HeroEntity {
   facing: number;
   hurtFlash: number;
   attackAnim: number;
+  attackAnimMax: number;
+  attackAngle: number;
+  attackKind?: HeroAttackKind;
+  attackSwingCount: number;
   cleaveAnim: number;
   sweepAnim: number;
   walkPhase: number;
@@ -326,6 +332,8 @@ export interface HeroEntity {
   shadowX: number;
   shadowY: number;
   shadowAttackAnim: number;
+  shadowAttackAnimMax: number;
+  shadowAttackAngle: number;
 }
 
 export interface SoldierEntity {
@@ -454,6 +462,10 @@ export interface ProjectileEntity {
   elapsed: number;
   arcHeight: number;
   angle: number;
+  curveOffset?: number;
+  spinDir?: 1 | -1;
+  launchOffsetX?: number;
+  launchOffsetY?: number;
 }
 
 export interface BurnZone {
@@ -686,6 +698,26 @@ export type GameEvent =
   | { type: 'hero_ninja_explosion'; x: number; y: number; radius: number; isShadow?: boolean }
   | { type: 'hero_savage_slash'; x: number; y: number; hitIndex: number; isShadow?: boolean }
   | { type: 'hero_polearm_sweep'; x: number; y: number; facing: number; radius: number }
+  | {
+      type: 'hero_attack_fx';
+      heroId: HeroId;
+      weaponSpec?: HeroWeaponSpec;
+      kind: HeroAttackKind;
+      x: number;
+      y: number;
+      angle: number;
+      facing: number;
+      swingIndex: number;
+      isShadow?: boolean;
+      isBlueStar?: boolean;
+    }
+  | {
+      type: 'shuriken_impact';
+      x: number;
+      y: number;
+      angle: number;
+      variant: 'knife' | 'blue_star' | 'shadow_star';
+    }
   | { type: 'rampage_started'; tier: number }
   | { type: 'rampage_tier_up'; tier: number }
   | { type: 'hero_weapon_chosen'; weapon: HeroWeaponSpec; x: number; y: number }

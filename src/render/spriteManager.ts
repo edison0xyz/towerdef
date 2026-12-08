@@ -1,7 +1,21 @@
 import Phaser from 'phaser';
 import type { EnemyEntity, GameState, HeroEntity, MapId, SoldierEntity, TowerEntity } from '../rules/types.ts';
 import { getMapDef } from '../rules/maps.ts';
-import { isSoldierInspiredByHero, isTowerEmpoweredByShinobi, isTowerRalliedByWarrior } from '../rules/simulation.ts';
+import {
+  getArtilleryTurretMetrics,
+  isSoldierInspiredByHero,
+  isTowerEmpoweredByShinobi,
+  isTowerRalliedByWarrior,
+} from '../rules/simulation.ts';
+import { RENDER_DPR } from '../ui/typography.ts';
+import { ensureVfxTextures, VFX_ATLAS_KEY, VFX_FRAME } from './vfxTextures.ts';
+
+function lerpAngle(current: number, target: number, factor: number): number {
+  let diff = target - current;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * factor;
+}
 
 export const SPRITE_KEYS = [
   'tower-archer-1',
@@ -26,6 +40,10 @@ export const SPRITE_KEYS = [
   'tower-artillery-2',
   'tower-artillery-3',
   'tower-artillery-4',
+  'tower-artillery-base-1',
+  'tower-artillery-base-2',
+  'tower-artillery-base-3',
+  'tower-artillery-base-4',
   'tower-hydra-1',
   'tower-hydra-2',
   'tower-hydra-3',
@@ -150,6 +168,8 @@ export class SpriteManager {
   private mapId: MapId;
   private plotSprites = new Map<string, Phaser.GameObjects.Image>();
   private towerSprites = new Map<number, Phaser.GameObjects.Image>();
+  private towerTurretSprites = new Map<number, Phaser.GameObjects.Image>();
+  private towerVisualAim = new Map<number, number>();
   private enemySprites = new Map<number, Phaser.GameObjects.Image>();
   private soldierSprites = new Map<number, Phaser.GameObjects.Image>();
   private meteorSprites = new Map<number, Phaser.GameObjects.Image>();
@@ -163,6 +183,7 @@ export class SpriteManager {
   private occupiedPlotIds = new Set<string>();
   private caveSprites: Phaser.GameObjects.Image[] = [];
   private heroSprite: Phaser.GameObjects.Image;
+  private heroAfterimageSprite: Phaser.GameObjects.Image;
   private shadowPartnerSprite: Phaser.GameObjects.Image;
   private castleSprite: Phaser.GameObjects.Image;
 
@@ -172,6 +193,7 @@ export class SpriteManager {
   constructor(scene: Phaser.Scene, mapId: MapId) {
     this.scene = scene;
     this.mapId = mapId;
+    ensureVfxTextures(scene);
     const mapDef = getMapDef(mapId);
 
     this.groundFxGraphics = scene.add.graphics().setDepth(9);
@@ -208,6 +230,11 @@ export class SpriteManager {
       .setDepth(10 + (mapDef.castlePos.y - 50) * 0.0075);
 
     this.heroSprite = addGameSprite(scene, 0, 0, 'ally-hero').setOrigin(0.5, 0.92).setScale(0.52);
+    this.heroAfterimageSprite = addGameSprite(scene, 0, 0, 'ally-ninja')
+      .setOrigin(0.5, 0.92)
+      .setScale(0.39)
+      .setAlpha(0)
+      .setVisible(false);
     this.shadowPartnerSprite = addGameSprite(scene, 0, 0, 'ally-ninja')
       .setOrigin(0.5, 0.92)
       .setScale(0.52)
@@ -268,6 +295,12 @@ export class SpriteManager {
       if (!this.activeTowerIds.has(id)) {
         spr.destroy();
         this.towerSprites.delete(id);
+        const turret = this.towerTurretSprites.get(id);
+        if (turret) {
+          turret.destroy();
+          this.towerTurretSprites.delete(id);
+        }
+        this.towerVisualAim.delete(id);
       }
     }
 
@@ -558,8 +591,14 @@ export class SpriteManager {
     const texKey =
       (tower.type === 'archer' || tower.type === 'hydra') && tower.level >= 3 && tower.specialization
         ? `tower-${tower.type}-4-${tower.specialization}`
-        : tower.type === 'artillery' && tower.level >= 3 && tower.specialization
-          ? 'tower-artillery-4'
+        : tower.type === 'artillery'
+          ? tower.level >= 3 && tower.specialization === 'tank_cannon'
+            ? 'tower-artillery-base-4'
+            : tower.level >= 3 && tower.specialization === 'machine_cannon'
+              ? tower.level >= 4
+                ? 'tower-artillery-base-4'
+                : 'tower-artillery-base-3'
+              : `tower-artillery-base-${spriteTier}`
           : `tower-${tower.type}-${spriteTier}`;
     let spr = this.towerSprites.get(tower.id);
     if (!spr) {
@@ -568,6 +607,16 @@ export class SpriteManager {
     } else {
       setGameSpriteFrame(spr, texKey);
     }
+
+    // Smooth visual gun-aim interpolation (tracks targets organically instead of hard snapping!)
+    let visualAim = this.towerVisualAim.get(tower.id);
+    if (visualAim === undefined) {
+      visualAim = tower.aimAngle;
+    } else {
+      const trackSpeed = tower.fireAnim > 0.72 ? 0.55 : 0.24;
+      visualAim = lerpAngle(visualAim, tower.aimAngle, trackSpeed);
+    }
+    this.towerVisualAim.set(tower.id, visualAim);
 
     const baseScale =
       tower.level === 1
@@ -581,10 +630,55 @@ export class SpriteManager {
               : tower.level === 5
                 ? 0.7
                 : 0.73;
-    const recoilSq = tower.type === 'artillery' ? tower.fireAnim * 0.11 : tower.fireAnim * 0.04;
+    const recoilSq = tower.type === 'artillery' ? tower.fireAnim * 0.055 : tower.fireAnim * 0.04;
     spr.setPosition(tower.x, tower.y + 12);
     spr.setScale(baseScale * popScale * (1 + recoilSq), baseScale * popScale * (1 - recoilSq));
-    spr.setDepth(10 + tower.y * 0.0075);
+    const towerDepth = 10 + tower.y * 0.0075;
+    spr.setDepth(towerDepth);
+
+    // Rotatable Artillery Gun Turret mounted cleanly on the cupola swivel ring!
+    if (tower.type === 'artillery') {
+      const turretFrame =
+        tower.level <= 1
+          ? VFX_FRAME.TURRET_ARTILLERY_1
+          : tower.level === 2
+            ? VFX_FRAME.TURRET_ARTILLERY_2
+            : tower.specialization === 'machine_cannon'
+              ? VFX_FRAME.TURRET_ARTILLERY_MACHINE
+              : VFX_FRAME.TURRET_ARTILLERY_TANK;
+      let turretSpr = this.towerTurretSprites.get(tower.id);
+      if (!turretSpr) {
+        turretSpr = this.scene.add
+          .image(tower.x, tower.y, VFX_ATLAS_KEY, turretFrame)
+          .setOrigin(36 / 116, 0.5);
+        this.towerTurretSprites.set(tower.id, turretSpr);
+      } else if (turretSpr.frame.name !== turretFrame) {
+        turretSpr.setFrame(turretFrame);
+      }
+
+      const metrics = getArtilleryTurretMetrics(tower.level, tower.specialization);
+      const pivotX = tower.x;
+      const pivotY = tower.y + metrics.pivotOffsetY * popScale;
+      const recoilEase = tower.fireAnim > 0 ? Math.sin(Math.min(1, tower.fireAnim) * Math.PI * 0.65) : 0;
+      const recoilDist = (tower.level >= 4 ? 7.5 : tower.level === 3 ? 6.0 : 4.8) * recoilEase;
+      const aimCos = Math.cos(visualAim);
+      const aimSin = Math.sin(visualAim);
+      const facingLeft = aimCos < 0;
+      // Catapult throwing arm whips upward slightly as it fires; cannons kick straight backward along barrel axis!
+      const whipPitch = tower.level <= 1 ? (facingLeft ? 1 : -1) * recoilEase * 0.34 : 0;
+      const turretScale = (baseScale / 0.62) * popScale * (0.68 / RENDER_DPR);
+
+      turretSpr
+        .setPosition(pivotX - aimCos * recoilDist, pivotY - aimSin * recoilDist)
+        .setRotation(visualAim + whipPitch)
+        .setFlipY(facingLeft)
+        .setScale(turretScale)
+        .setDepth(towerDepth + 0.08)
+        .setVisible(true);
+    } else {
+      const strayTurret = this.towerTurretSprites.get(tower.id);
+      if (strayTurret) strayTurret.setVisible(false);
+    }
 
     const gg = this.groundFxGraphics;
     gg.fillStyle(0x1b3016, 0.52);
@@ -768,105 +862,219 @@ export class SpriteManager {
 
       const ax = tower.x;
       const ay = tower.y - (tower.level >= 3 ? 46 : 40);
-      const cos = Math.cos(tower.aimAngle);
-      const sin = Math.sin(tower.aimAngle);
+      const cos = Math.cos(visualAim);
+      const sin = Math.sin(visualAim);
       const px = -sin;
       const py = cos;
 
-      const bowCenterX = ax + cos * (8 - drawT * 1.2);
-      const bowCenterY = ay + sin * (8 - drawT * 1.2);
-      const limbSpan = (tower.level >= 4 ? 10 : 8.5) - drawT * 1.4;
-      const tipBack = 2.5 + drawT * 2.4;
-      const topX = bowCenterX - cos * tipBack + px * limbSpan;
-      const topY = bowCenterY - sin * tipBack + py * limbSpan;
-      const botX = bowCenterX - cos * tipBack - px * limbSpan;
-      const botY = bowCenterY - sin * tipBack - py * limbSpan;
+      if (tower.specialization === 'rapid') {
+        // Rapid Crossbow: Heavy aimed repeating crossbow/ballista stock + steel prod + bolt recoil!
+        const kick = tower.fireAnim > 0 ? tower.fireAnim * 4.5 : 0;
+        const bx = ax - cos * kick;
+        const by = ay - sin * kick;
+        const prodX = bx + cos * 10;
+        const prodY = by + sin * 10;
+        const span = 10.5 - drawT * 1.4;
+        const lTipX = prodX - cos * 3 + px * span;
+        const lTipY = prodY - sin * 3 + py * span;
+        const rTipX = prodX - cos * 3 - px * span;
+        const rTipY = prodY - sin * 3 - py * span;
 
-      const bowColor =
-        tower.specialization === 'multishot'
-          ? 0x4ade80
-          : tower.specialization === 'rapid'
-            ? 0xff922b
+        // Crossbow wooden/steel stock rail aligned strictly along visualAim
+        ug.lineStyle(4.2, 0x3b2818, 1);
+        ug.beginPath();
+        ug.moveTo(bx - cos * 8, by - sin * 8);
+        ug.lineTo(prodX + cos * 6, prodY + sin * 6);
+        ug.strokePath();
+        ug.lineStyle(2.0, 0xf97316, 0.95);
+        ug.beginPath();
+        ug.moveTo(bx - cos * 4, by - sin * 4);
+        ug.lineTo(prodX + cos * 5, prodY + sin * 5);
+        ug.strokePath();
+
+        // Steel crossbow prod limbs
+        ug.lineStyle(3.0, 0xf59e0b, 1);
+        ug.beginPath();
+        ug.moveTo(lTipX, lTipY);
+        ug.lineTo(prodX, prodY);
+        ug.lineTo(rTipX, rTipY);
+        ug.strokePath();
+
+        // Taut bowstring & loaded rapid bolt
+        const nockX = prodX - cos * (2 + drawT * 7.5) + px * snapVibe;
+        const nockY = prodY - sin * (2 + drawT * 7.5) + py * snapVibe;
+        ug.lineStyle(1.3, 0xfef08a, 0.92);
+        ug.beginPath();
+        ug.moveTo(lTipX, lTipY);
+        ug.lineTo(nockX, nockY);
+        ug.lineTo(rTipX, rTipY);
+        ug.strokePath();
+
+        if (tower.fireAnim <= 0.35) {
+          ug.lineStyle(2.2, 0xffe066, 1);
+          ug.beginPath();
+          ug.moveTo(nockX, nockY);
+          ug.lineTo(prodX + cos * 10, prodY + sin * 10);
+          ug.strokePath();
+        } else {
+          // Crisp crossbow muzzle spark along aim direction!
+          const mf = (tower.fireAnim - 0.35) / 0.65;
+          ug.fillStyle(0xff922b, mf * 0.85);
+          ug.fillCircle(prodX + cos * 8, prodY + sin * 8, 6 * mf);
+        }
+      } else {
+        const bowCenterX = ax + cos * (8 - drawT * 1.2);
+        const bowCenterY = ay + sin * (8 - drawT * 1.2);
+        const limbSpan = (tower.level >= 4 ? 10.5 : 8.8) - drawT * 1.4;
+        const tipBack = 2.5 + drawT * 2.4;
+        const topX = bowCenterX - cos * tipBack + px * limbSpan;
+        const topY = bowCenterY - sin * tipBack + py * limbSpan;
+        const botX = bowCenterX - cos * tipBack - px * limbSpan;
+        const botY = bowCenterY - sin * tipBack - py * limbSpan;
+
+        const bowColor =
+          tower.specialization === 'multishot'
+            ? 0x4ade80
             : tower.level === 3
               ? 0xffd24c
               : 0xe5ae5c;
-      ug.lineStyle(tower.level >= 4 ? 2.8 : 2.4, bowColor, 1);
-      ug.beginPath();
-      ug.moveTo(topX, topY);
-      ug.lineTo(bowCenterX, bowCenterY);
-      ug.lineTo(botX, botY);
-      ug.strokePath();
+        ug.lineStyle(tower.level >= 4 ? 2.8 : 2.4, bowColor, 1);
+        ug.beginPath();
+        ug.moveTo(topX, topY);
+        ug.lineTo(bowCenterX, bowCenterY);
+        ug.lineTo(botX, botY);
+        ug.strokePath();
 
-      const pullBack = 1.5 + drawT * 6.5;
-      const nockX = bowCenterX - cos * (tipBack + pullBack) + px * snapVibe;
-      const nockY = bowCenterY - sin * (tipBack + pullBack) + py * snapVibe;
-      ug.lineStyle(1.3, 0xf7f2e4, 0.92);
-      ug.beginPath();
-      ug.moveTo(topX, topY);
-      ug.lineTo(nockX, nockY);
-      ug.lineTo(botX, botY);
-      ug.strokePath();
+        const pullBack = 1.5 + drawT * 6.5;
+        const nockX = bowCenterX - cos * (tipBack + pullBack) + px * snapVibe;
+        const nockY = bowCenterY - sin * (tipBack + pullBack) + py * snapVibe;
+        ug.lineStyle(1.3, 0xf7f2e4, 0.92);
+        ug.beginPath();
+        ug.moveTo(topX, topY);
+        ug.lineTo(nockX, nockY);
+        ug.lineTo(botX, botY);
+        ug.strokePath();
 
-      if (tower.fireAnim <= 0.25) {
-        const arrowCount = tower.specialization === 'multishot' ? 3 : 1;
-        for (let aIdx = 0; aIdx < arrowCount; aIdx++) {
-          const spread = arrowCount > 1 ? (aIdx - 1) * 0.22 : 0;
-          const ac = Math.cos(tower.aimAngle + spread);
-          const as = Math.sin(tower.aimAngle + spread);
-          const tipX = nockX + ac * 14;
-          const tipY = nockY + as * 14;
-          ug.lineStyle(1.8, tower.specialization === 'rapid' ? 0xffe066 : 0xf5dfa8, 1);
-          ug.beginPath();
-          ug.moveTo(nockX, nockY);
-          ug.lineTo(tipX, tipY);
-          ug.strokePath();
-          ug.fillStyle(tower.specialization === 'multishot' ? 0x6ee7b7 : 0xe2ebf2, 1);
-          ug.fillCircle(tipX, tipY, 1.9);
+        if (tower.fireAnim <= 0.25) {
+          const arrowCount = tower.specialization === 'multishot' ? 3 : 1;
+          for (let aIdx = 0; aIdx < arrowCount; aIdx++) {
+            const spread = arrowCount > 1 ? (aIdx - 1) * 0.22 : 0;
+            const ac = Math.cos(visualAim + spread);
+            const as = Math.sin(visualAim + spread);
+            const tipX = nockX + ac * 14;
+            const tipY = nockY + as * 14;
+            ug.lineStyle(1.8, 0xf5dfa8, 1);
+            ug.beginPath();
+            ug.moveTo(nockX, nockY);
+            ug.lineTo(tipX, tipY);
+            ug.strokePath();
+            ug.fillStyle(tower.specialization === 'multishot' ? 0x6ee7b7 : 0xe2ebf2, 1);
+            ug.fillCircle(tipX, tipY, 1.9);
+          }
         }
       }
-    } else if (tower.type === 'artillery' && tower.fireAnim > 0.45) {
-      // Punchy fiery Artillery / Lv.4-5 Siege Cannon muzzle blast + cannon smoke ring!
-      const f = (tower.fireAnim - 0.45) / 0.55;
-      const isCannon = tower.level >= 4;
-      const mx = tower.x + (isCannon ? 24 : Math.cos(tower.aimAngle) * 18);
-      const my = tower.y - (isCannon ? 56 : 44) + (isCannon ? -6 : Math.sin(tower.aimAngle) * 10);
-      if (isCannon) {
-        ug.fillStyle(0x524c48, f * 0.52);
-        ug.fillCircle(mx + 6, my - 4, 24 * f);
+    } else if (tower.type === 'artillery' && tower.fireAnim > 0.35) {
+      // Directional Artillery muzzle blast + cannon smoke ring aligned to the exact rotated barrel tip!
+      const f = (tower.fireAnim - 0.35) / 0.65;
+      const metrics = getArtilleryTurretMetrics(tower.level, tower.specialization);
+      const isHeavy = tower.level >= 3 && tower.specialization !== 'machine_cannon';
+      const cos = Math.cos(visualAim);
+      const sin = Math.sin(visualAim);
+      const px = -sin;
+      const py = cos;
+      const recoilOff = (tower.level >= 4 ? 5 : 3.5) * f;
+      const mx = tower.x + cos * (metrics.barrelLength - recoilOff);
+      const my = tower.y + metrics.pivotOffsetY * popScale + sin * (metrics.barrelLength - recoilOff);
+
+      // Forward directional smoke plume
+      if (tower.level >= 2) {
+        ug.fillStyle(0x524c48, f * 0.48);
+        ug.fillCircle(mx + cos * 9, my + sin * 9, (isHeavy ? 17 : 12) * f);
       }
-      ug.fillStyle(0xff7b1f, f * 0.9);
-      ug.fillCircle(mx, my, (isCannon ? 22 : 16) * f);
+      // Pointed conical flame jet shooting straight out of the barrel mouth!
+      const jetLen = (isHeavy ? 26 : 18) * f;
+      const jetW = (isHeavy ? 10 : 7) * f;
+      ug.fillStyle(0xff6b1a, f * 0.9);
+      ug.fillTriangle(
+        mx + px * jetW,
+        my + py * jetW,
+        mx - px * jetW,
+        my - py * jetW,
+        mx + cos * jetLen,
+        my + sin * jetLen,
+      );
+      ug.fillStyle(0xffa938, f * 0.92);
+      ug.fillCircle(mx, my, (isHeavy ? 14 : 10) * f);
       ug.fillStyle(0xfff4a3, f);
-      ug.fillCircle(mx, my, (isCannon ? 11 : 8) * f);
+      ug.fillCircle(mx + cos * 3, my + sin * 3, (isHeavy ? 7.5 : 5.5) * f);
     } else if (tower.type === 'hydra') {
       if (tower.specialization === 'tri_hydra' && tower.headFireAnims) {
-        // Independent flame spit flash on each of the 3 Hydra heads!
+        // Directional flame-spit cone on each of the 3 Hydra heads along its own aim angle!
         const offsets = [
           { dx: 0, dy: -54 },
           { dx: -21, dy: -38 },
           { dx: 21, dy: -38 },
         ];
         tower.headFireAnims.forEach((anim, idx) => {
-          if (anim <= 0.3) return;
-          const f = (anim - 0.3) / 0.7;
+          if (anim <= 0.25) return;
+          const f = (anim - 0.25) / 0.75;
           const off = offsets[idx % offsets.length];
-          const hx = tower.x + off.dx;
-          const hy = tower.y + off.dy;
-          ug.fillStyle(0xff5a1f, f * 0.82);
-          ug.fillCircle(hx, hy, 12 * f);
+          const ha = tower.headAimAngles?.[idx] ?? visualAim;
+          const hc = Math.cos(ha);
+          const hs = Math.sin(ha);
+          const hx = tower.x + off.dx + hc * 8;
+          const hy = tower.y + off.dy + hs * 6;
+          ug.fillStyle(0xff5a1f, f * 0.85);
+          ug.fillTriangle(
+            hx - hs * 6 * f,
+            hy + hc * 6 * f,
+            hx + hs * 6 * f,
+            hy - hc * 6 * f,
+            hx + hc * 18 * f,
+            hy + hs * 18 * f,
+          );
           ug.fillStyle(0xfff3a3, f);
           ug.fillCircle(hx, hy, 5.5 * f);
         });
-      } else if (tower.fireAnim > 0.35) {
-        const f = (tower.fireAnim - 0.35) / 0.65;
+      } else if (tower.fireAnim > 0.3) {
+        const f = (tower.fireAnim - 0.3) / 0.7;
         const isBlast = tower.specialization === 'fireblast';
-        const hx = tower.x + Math.cos(tower.aimAngle) * 12;
-        const hy = tower.y - (isBlast ? 56 : 48) + Math.sin(tower.aimAngle) * 8;
+        const cos = Math.cos(visualAim);
+        const sin = Math.sin(visualAim);
+        const hx = tower.x + cos * 12;
+        const hy = tower.y - (isBlast ? 54 : 46) + sin * 8;
         ug.fillStyle(0xff4500, f * 0.85);
-        ug.fillCircle(hx, hy, (isBlast ? 22 : 14) * f);
+        ug.fillTriangle(
+          hx - sin * (isBlast ? 10 : 7) * f,
+          hy + cos * (isBlast ? 10 : 7) * f,
+          hx + sin * (isBlast ? 10 : 7) * f,
+          hy - cos * (isBlast ? 10 : 7) * f,
+          hx + cos * (isBlast ? 26 : 18) * f,
+          hy + sin * (isBlast ? 26 : 18) * f,
+        );
         ug.fillStyle(0xfff3a3, f);
-        ug.fillCircle(hx, hy, (isBlast ? 10 : 6.5) * f);
+        ug.fillCircle(hx, hy, (isBlast ? 9 : 6) * f);
       }
+    } else if ((tower.type === 'ice' || tower.type === 'mage') && tower.fireAnim > 0.35) {
+      // Directional crystalline / arcane cast focus emitter aimed straight toward the fired bolt!
+      const f = (tower.fireAnim - 0.35) / 0.65;
+      const cos = Math.cos(visualAim);
+      const sin = Math.sin(visualAim);
+      const oy = tower.type === 'mage' ? -46 : -44;
+      const fx = tower.x + cos * 12;
+      const fy = tower.y + oy + sin * 8;
+      const col = tower.type === 'ice' ? 0x7dd3fc : 0xc084fc;
+      ug.fillStyle(col, f * 0.82);
+      ug.fillTriangle(
+        fx - sin * 5 * f,
+        fy + cos * 5 * f,
+        fx + sin * 5 * f,
+        fy - cos * 5 * f,
+        fx + cos * 18 * f,
+        fy + sin * 18 * f,
+      );
+      ug.fillStyle(0xffffff, f * 0.95);
+      ug.fillCircle(fx, fy, 4.5 * f);
     }
 
     const visiblePips = Math.min(5, tower.level);
@@ -979,6 +1187,7 @@ export class SpriteManager {
   private syncHero(h: HeroEntity, timeSec: number, selected: boolean): void {
     this.heroSprite.setVisible(h.alive);
     if (!h.alive) {
+      this.heroAfterimageSprite.setVisible(false);
       this.shadowPartnerSprite.setVisible(false);
       return;
     }
@@ -1003,50 +1212,306 @@ export class SpriteManager {
     // Compact Hero scale (~22% smaller to blend cleanly with battlefield scale, normalized for 128px vs 160px textures)
     const is128Tex = poseKey === 'ally-hero' || poseKey === 'ally-hero-walk' || poseKey === 'ally-hero-slash' || poseKey === 'ally-hero-cleave';
     const baseScale = is128Tex ? 0.45 : 0.39;
-    let scale = baseScale;
+    let scaleX = baseScale;
+    let scaleY = baseScale;
     let offsetX = 0;
     let offsetY = 0;
     let extraRot = 0;
+    let showAfterimage = false;
+    let afterX = h.x;
+    let afterY = h.y + 8;
+    let afterAlpha = 0;
+    let afterTint = 0x38bdf8;
+    const ug = this.unitHudGraphics;
+
+    const swingParity = h.attackSwingCount % 2 === 0 ? 1 : -1;
+    const atkDur = Math.max(0.08, h.attackAnimMax || 0.2);
+    const atkT = h.attackAnim > 0 ? Math.max(0, Math.min(1, 1 - h.attackAnim / atkDur)) : 0;
 
     if (h.cleaveAnim > 0) {
-      if (h.heroId === 'gerald' && !h.weaponSpec) poseKey = 'ally-hero-cleave';
-      scale = (poseKey === 'ally-hero-cleave' ? 0.51 : baseScale * 1.12);
-      const leap = Math.sin((h.cleaveAnim / 0.42) * Math.PI) * (h.heroId === 'gerald' ? 13 : 8);
-      offsetY = -leap;
-      if (h.heroId === 'gerald' && h.weaponSpec === 'greatsword') {
-        // Giant Sword Storm tornado spin!
-        extraRot = ((0.42 - h.cleaveAnim) / 0.42) * Math.PI * 6 * h.facing;
-      } else {
-        offsetX = h.heroId === 'gerald' ? h.facing * 8 : 0;
+      const cDur = h.heroId === 'lyra' || (h.heroId === 'ninja' && h.weaponSpec === 'claw') ? 0.4 : 0.42;
+      const cT = Math.max(0, Math.min(1, 1 - h.cleaveAnim / cDur));
+      if (h.heroId === 'gerald' && !h.weaponSpec) {
+        poseKey = 'ally-hero-cleave';
+        const leap = Math.sin(cT * Math.PI) * 14;
+        offsetY = -leap;
+        offsetX = h.facing * Math.sin(cT * Math.PI) * 10;
+        scaleX = 0.51;
+        scaleY = 0.51;
+      } else if (h.heroId === 'gerald' && h.weaponSpec === 'greatsword') {
+        // Giant Sword Storm tornado whirlwind spin!
+        const leap = Math.sin(cT * Math.PI) * 15;
+        offsetY = -leap;
+        scaleX = baseScale * 1.14;
+        scaleY = baseScale * 1.1;
+        extraRot = cT * Math.PI * 6 * h.facing;
+        showAfterimage = true;
+        afterX = h.x - h.facing * 5;
+        afterY = h.y + 8 - leap * 0.6;
+        afterAlpha = 0.34 * (1 - cT);
+        afterTint = 0xf59e0b;
+      } else if (h.heroId === 'gerald' && h.weaponSpec === 'polearm') {
+        // Earthshatter: Heroic leap up -> crashing polearm ground slam!
+        if (cT < 0.45) {
+          const p = cT / 0.45;
+          offsetY = -Math.sin(p * Math.PI * 0.5) * 19;
+          offsetX = -h.facing * p * 5;
+          extraRot = -h.facing * p * 0.32;
+          scaleX = baseScale * 0.94;
+          scaleY = baseScale * 1.12;
+        } else {
+          const p = (cT - 0.45) / 0.55;
+          const slam = 1 - Math.pow(1 - Math.min(1, p * 2.2), 2);
+          offsetY = -(1 - slam) * 19;
+          offsetX = h.facing * slam * 13;
+          extraRot = h.facing * (0.34 * (1 - p * 0.5));
+          scaleX = baseScale * (1.16 - p * 0.14);
+          scaleY = baseScale * (0.86 + p * 0.14);
+        }
+      } else if (h.heroId === 'lyra') {
+        // Rain of Arrows: Poised upward leap + skyward bow draw & volley release!
+        const leap = Math.sin(cT * Math.PI) * 11;
+        offsetY = -leap;
+        extraRot = -h.facing * Math.sin(cT * Math.PI) * 0.28;
+        scaleX = baseScale * (0.96 + Math.sin(cT * Math.PI) * 0.08);
+        scaleY = baseScale * (1.06 + Math.sin(cT * Math.PI) * 0.06);
+      } else if (h.heroId === 'ninja' && h.weaponSpec === 'claw') {
+        // Ninja Giant Piercing Spear: Deep rear coil -> explosive forward lunge along attackAngle!
+        const aimCos = Math.cos(h.attackAngle);
+        const aimSin = Math.sin(h.attackAngle);
+        if (cT < 0.25) {
+          const p = cT / 0.25;
+          offsetX = -aimCos * 8 * p;
+          offsetY = -aimSin * 4 * p;
+          extraRot = -h.facing * 0.22 * p;
+          scaleX = baseScale * 0.92;
+          scaleY = baseScale * 1.1;
+        } else {
+          const p = (cT - 0.25) / 0.75;
+          const thrust = Math.sin(Math.min(1, p * 1.5) * Math.PI * 0.5) * (1 - p * 0.6);
+          offsetX = aimCos * 18 * thrust;
+          offsetY = aimSin * 9 * thrust - 3 * thrust;
+          extraRot = h.facing * 0.28 * thrust;
+          scaleX = baseScale * (1 + 0.16 * thrust);
+          scaleY = baseScale * (1 - 0.1 * thrust);
+          showAfterimage = true;
+          afterX = h.x - aimCos * 9;
+          afterY = h.y + 8 - aimSin * 4;
+          afterAlpha = 0.45 * (1 - p);
+          afterTint = 0x38bdf8;
+        }
+      } else if (h.heroId === 'ninja') {
+        // Ninja Shadow Explosion: High acrobatic 360° ninja flip!
+        const leap = Math.sin(cT * Math.PI) * 16;
+        offsetY = -leap;
+        extraRot = cT * Math.PI * 2 * h.facing;
+        scaleX = baseScale * 1.08;
+        scaleY = baseScale * 1.08;
+        showAfterimage = true;
+        afterX = h.x - h.facing * 6;
+        afterY = h.y + 8 - leap * 0.5;
+        afterAlpha = 0.38 * (1 - cT);
+        afterTint = 0xf43f5e;
       }
     } else if (h.sweepAnim > 0 && h.weaponSpec === 'polearm') {
-      scale = baseScale * 1.1;
-      const swing = Math.sin((h.sweepAnim / 0.3) * Math.PI);
-      offsetX = h.facing * swing * 11;
-      extraRot = h.facing * swing * 0.2;
+      // Polearm wide sweeping cleave: coil back -> extended low-sweep drive!
+      const sT = Math.max(0, Math.min(1, 1 - h.sweepAnim / 0.32));
+      if (sT < 0.28) {
+        const p = sT / 0.28;
+        offsetX = -h.facing * p * 6;
+        extraRot = -h.facing * p * 0.22;
+        scaleX = baseScale * (1 - p * 0.07);
+        scaleY = baseScale * (1 + p * 0.08);
+      } else {
+        const p = (sT - 0.28) / 0.72;
+        const swing = Math.sin(p * Math.PI);
+        offsetX = h.facing * swing * 15;
+        offsetY = -swing * 3;
+        extraRot = h.facing * (0.28 * swing - 0.06 * (1 - swing));
+        scaleX = baseScale * (1 + swing * 0.14);
+        scaleY = baseScale * (1 - swing * 0.08);
+      }
     } else if (h.attackAnim > 0) {
-      if (h.heroId === 'gerald' && !h.weaponSpec) poseKey = 'ally-hero-slash';
-      scale = (poseKey === 'ally-hero-slash' ? 0.49 : baseScale * 1.07);
-      const lunge = Math.sin((h.attackAnim / 0.2) * Math.PI) * (h.heroId === 'gerald' ? 9 : 6);
-      offsetX = h.facing * lunge;
-      if (h.weaponSpec === 'dual_katana') {
-        extraRot = h.facing * Math.sin(timeSec * 56) * 0.16;
+      if (h.heroId === 'ninja' && h.attackKind === 'throw') {
+        // NINJA THROWING STAR WHIP CHOREOGRAPHY: Coil back -> explosive arm-whip release -> damped spring recovery!
+        const aimCos = Math.cos(h.attackAngle);
+        const aimSin = Math.sin(h.attackAngle);
+        if (atkT < 0.24) {
+          // Snappy anticipation coil & hand draw-back
+          const p = atkT / 0.24;
+          offsetX = -h.facing * 5 * p;
+          offsetY = 1.5 * p;
+          extraRot = -h.facing * 0.18 * p;
+          scaleX = baseScale * (1 - 0.08 * p);
+          scaleY = baseScale * (1 + 0.09 * p);
+        } else if (atkT < 0.66) {
+          // Explosive forward whip-throw lunge & torso twist!
+          const p = (atkT - 0.24) / 0.42;
+          const snap = Math.sin(p * Math.PI * 0.75);
+          offsetX = h.facing * (11 * snap) + aimCos * (3 * snap);
+          offsetY = -3.8 * snap + aimSin * (2 * snap);
+          extraRot = h.facing * (0.26 * snap + swingParity * 0.06 * snap);
+          scaleX = baseScale * (1 + 0.13 * snap);
+          scaleY = baseScale * (1 - 0.08 * snap);
+          showAfterimage = true;
+          afterX = h.x - h.facing * 5;
+          afterY = h.y + 8;
+          afterAlpha = 0.42 * (1 - p);
+          afterTint = h.level >= 6 ? 0x38bdf8 : 0x94a3b8;
+        } else {
+          // Crisp follow-through recovery back to combat crouch
+          const p = (atkT - 0.66) / 0.34;
+          const rem = 1 - p;
+          offsetX = h.facing * 5.5 * rem;
+          offsetY = -1.5 * rem;
+          extraRot = h.facing * 0.12 * rem;
+          scaleX = baseScale * (1 + 0.05 * rem);
+          scaleY = baseScale * (1 - 0.03 * rem);
+        }
+
+        // Animated Throwing Hand & Glowing Shuriken Release Glint right on Kage's whipping hand!
+        const handProg = Math.min(1, atkT / 0.5);
+        const whipAng = h.attackAngle + h.facing * swingParity * (1.25 - handProg * 2.05);
+        const shoulderX = h.x + offsetX + h.facing * 4;
+        const shoulderY = h.y - 23 + offsetY;
+        const hx = shoulderX + Math.cos(whipAng) * (15 + handProg * 6);
+        const hy = shoulderY + Math.sin(whipAng) * (11 + handProg * 4);
+        const starCol = h.level >= 6 ? 0x38bdf8 : 0xe2e8f0;
+
+        // Visible throwing-arm motion blur & claw-tip extension snapping along the throw arc!
+        if (atkT >= 0.14 && atkT <= 0.62) {
+          const armAlpha = Math.sin(((atkT - 0.14) / 0.48) * Math.PI);
+          ug.lineStyle(5.2, 0x0f172a, armAlpha * 0.72);
+          ug.beginPath();
+          ug.moveTo(shoulderX, shoulderY);
+          ug.lineTo(hx, hy);
+          ug.strokePath();
+          ug.lineStyle(2.2, starCol, armAlpha * 0.92);
+          ug.beginPath();
+          ug.moveTo(shoulderX + Math.cos(whipAng) * 5, shoulderY + Math.sin(whipAng) * 4);
+          ug.lineTo(hx + Math.cos(whipAng) * 3, hy + Math.sin(whipAng) * 2);
+          ug.strokePath();
+        }
+
+        if (atkT < 0.36) {
+          // Glinting spinning shuriken poised in hand during wind-up / release snap!
+          const sr = (h.level >= 6 ? 6.8 : 5.6) * (1 - atkT * 1.4);
+          const spin = timeSec * 40 * swingParity;
+          ug.lineStyle(2.0, starCol, 0.95);
+          ug.beginPath();
+          ug.moveTo(hx - Math.cos(spin) * sr, hy - Math.sin(spin) * sr);
+          ug.lineTo(hx + Math.cos(spin) * sr, hy + Math.sin(spin) * sr);
+          ug.moveTo(hx - Math.cos(spin + Math.PI * 0.5) * sr, hy - Math.sin(spin + Math.PI * 0.5) * sr);
+          ug.lineTo(hx + Math.cos(spin + Math.PI * 0.5) * sr, hy + Math.sin(spin + Math.PI * 0.5) * sr);
+          ug.strokePath();
+          ug.fillStyle(0xffffff, 0.95);
+          ug.fillCircle(hx, hy, 2.2);
+        }
+      } else if (h.heroId === 'lyra' && h.attackKind === 'bow') {
+        // LYRA RANGER BOW RECOIL: Crisp backward recoil snap (NOT melee lunge!) opposite shot angle!
+        const aimCos = Math.cos(h.attackAngle);
+        const aimSin = Math.sin(h.attackAngle);
+        const isGreat = h.weaponSpec === 'greatbow';
+        const kick = Math.sin(Math.min(1, atkT * 1.6) * Math.PI * 0.5) * Math.pow(1 - atkT, 0.85) * (isGreat ? 8.5 : 5.2);
+        offsetX = -aimCos * kick;
+        offsetY = -aimSin * kick * 0.35 - (isGreat ? kick * 0.25 : 0);
+        extraRot = -h.facing * (isGreat ? 0.16 : 0.1) * (1 - atkT);
+        scaleX = baseScale * (1 - 0.07 * (1 - atkT));
+        scaleY = baseScale * (1 + 0.07 * (1 - atkT));
+      } else if (h.heroId === 'ninja') {
+        // NINJA DUAL KATANA & BASE TWIN DAGGERS: Criss-cross alternating dash slashes + shadow-step afterimage!
+        const isKatana = h.weaponSpec === 'dual_katana';
+        const dashPeak = Math.sin(Math.min(1, atkT * 1.35) * Math.PI);
+        const zigY = swingParity * (isKatana ? 4.5 : 2.5) * dashPeak;
+        offsetX = h.facing * (isKatana ? 13 : 10) * dashPeak;
+        offsetY = -4 * dashPeak + zigY * 0.4;
+        extraRot = h.facing * (swingParity > 0 ? 0.28 : -0.18) * dashPeak;
+        scaleX = baseScale * (1 + 0.13 * dashPeak);
+        scaleY = baseScale * (1 - 0.09 * dashPeak);
+        showAfterimage = dashPeak > 0.25;
+        afterX = h.x - h.facing * 7;
+        afterY = h.y + 8 - zigY * 0.5;
+        afterAlpha = 0.46 * dashPeak;
+        afterTint = isKatana ? (swingParity > 0 ? 0x38bdf8 : 0xf43f5e) : 0x7dd3fc;
+      } else if (h.heroId === 'gerald' && h.weaponSpec === 'greatsword') {
+        // GERALD GIANT GREATSWORD: Heavy overhead rear wind-up -> crushing downward cleave smash!
+        if (atkT < 0.28) {
+          const p = atkT / 0.28;
+          offsetX = -h.facing * 6 * p;
+          offsetY = -3 * p;
+          extraRot = -h.facing * 0.25 * p;
+          scaleX = baseScale * (1 - 0.08 * p);
+          scaleY = baseScale * (1 + 0.1 * p);
+        } else {
+          const p = (atkT - 0.28) / 0.72;
+          const slam = Math.sin(Math.min(1, p * 1.3) * Math.PI);
+          offsetX = h.facing * 14 * slam;
+          offsetY = 2.5 * slam;
+          extraRot = h.facing * (0.31 * slam);
+          scaleX = baseScale * (1 + 0.15 * slam);
+          scaleY = baseScale * (1 - 0.11 * slam);
+          showAfterimage = p < 0.45;
+          afterX = h.x - h.facing * 5;
+          afterY = h.y + 5;
+          afterAlpha = 0.3 * (1 - p / 0.45);
+          afterTint = 0xf59e0b;
+        }
+      } else if (h.heroId === 'gerald' && h.attackKind === 'throw') {
+        // GERALD ANTI-AIR JAVELIN THROW: Lean back -> spear pitch lunge!
+        if (atkT < 0.26) {
+          const p = atkT / 0.26;
+          offsetX = -h.facing * 5 * p;
+          extraRot = -h.facing * 0.24 * p;
+        } else {
+          const p = (atkT - 0.26) / 0.74;
+          const pitch = Math.sin(p * Math.PI);
+          offsetX = h.facing * 10 * pitch;
+          offsetY = -3 * pitch;
+          extraRot = h.facing * 0.26 * pitch;
+          scaleX = baseScale * (1 + 0.1 * pitch);
+          scaleY = baseScale * (1 - 0.06 * pitch);
+        }
+      } else {
+        // Base Paladin Gerald sword swing (anticipation -> snappy slash -> follow-through)
+        if (h.heroId === 'gerald' && !h.weaponSpec) poseKey = 'ally-hero-slash';
+        const slashBase = poseKey === 'ally-hero-slash' ? 0.48 : baseScale;
+        if (atkT < 0.2) {
+          const p = atkT / 0.2;
+          offsetX = -h.facing * 3.5 * p;
+          extraRot = -h.facing * 0.12 * p;
+          scaleX = slashBase * 0.96;
+          scaleY = slashBase * 1.05;
+        } else {
+          const p = (atkT - 0.2) / 0.8;
+          const strike = Math.sin(p * Math.PI);
+          offsetX = h.facing * 10.5 * strike;
+          extraRot = h.facing * 0.18 * strike;
+          scaleX = slashBase * (1 + 0.1 * strike);
+          scaleY = slashBase * (1 - 0.06 * strike);
+        }
       }
     } else if (moving) {
       if (h.heroId === 'gerald' && !h.weaponSpec) {
         const stepFrame = Math.floor(h.walkPhase / 1.8) % 2;
         poseKey = stepFrame === 0 ? 'ally-hero' : 'ally-hero-walk';
-        scale = stepFrame === 0 ? 0.45 : 0.46;
+        scaleX = stepFrame === 0 ? 0.45 : 0.46;
+        scaleY = scaleX;
       }
-      offsetY = -Math.abs(Math.sin(h.walkPhase)) * (h.heroId === 'ninja' ? 4.2 : 3.2);
+      offsetY = -Math.abs(Math.sin(h.walkPhase)) * (h.heroId === 'ninja' ? 4.4 : 3.2);
+      if (h.heroId === 'ninja') {
+        // Iconic forward ninja run lean!
+        extraRot = h.facing * 0.12;
+      }
     } else {
-      scale = baseScale + Math.sin(timeSec * 3.2) * 0.006;
+      const breath = Math.sin(timeSec * 3.2) * 0.008;
+      scaleX = baseScale * (1 - breath * 0.4);
+      scaleY = baseScale * (1 + breath);
     }
 
     setGameSpriteFrame(this.heroSprite, poseKey);
 
     this.heroSprite.setPosition(h.x + offsetX, h.y + 8 + offsetY);
-    this.heroSprite.setScale(scale);
+    this.heroSprite.setScale(scaleX, scaleY);
     this.heroSprite.setFlipX(h.facing < 0);
     this.heroSprite.setRotation(extraRot + (moving && h.attackAnim <= 0 && h.cleaveAnim <= 0 ? Math.sin(h.walkPhase) * 0.05 : 0));
     this.heroSprite.setDepth(10 + h.y * 0.0075);
@@ -1057,20 +1522,112 @@ export class SpriteManager {
       this.heroSprite.clearTint();
     }
 
-    // Ninja Lv.6–10 Shadow Partner translucent violet silhouette trailing behind Kage!
+    // Translucent Dash / Whip-Throw Afterimage Silhouette for Ninja & heavy Hero strikes!
+    if (showAfterimage && afterAlpha > 0.04) {
+      setGameSpriteFrame(this.heroAfterimageSprite, poseKey);
+      this.heroAfterimageSprite
+        .setPosition(afterX, afterY)
+        .setScale(scaleX * 0.96, scaleY * 0.96)
+        .setFlipX(h.facing < 0)
+        .setRotation(extraRot * 0.5)
+        .setDepth(9.97 + h.y * 0.0075)
+        .setTint(afterTint)
+        .setTintMode(Phaser.TintModes.MULTIPLY)
+        .setAlpha(afterAlpha)
+        .setVisible(true);
+    } else if (this.heroAfterimageSprite.visible) {
+      this.heroAfterimageSprite.setVisible(false);
+    }
+
+    // Lyra Live Aiming & Drawn Energy Bowstring Overlay (shows exact bow draw & release toward target!)
+    if (h.heroId === 'lyra' && (h.attackAnim > 0 || h.cleaveAnim > 0 || h.attackCooldown < 0.35)) {
+      const aimA = h.cleaveAnim > 0 ? -Math.PI * 0.5 + h.facing * 0.25 : h.attackAngle;
+      const cos = Math.cos(aimA);
+      const sin = Math.sin(aimA);
+      const px = -sin;
+      const py = cos;
+      const isGreat = h.weaponSpec === 'greatbow';
+      const isTwin = h.weaponSpec === 'twin_bow';
+      const drawAmt =
+        h.cleaveAnim > 0
+          ? Math.max(0, 1 - (1 - h.cleaveAnim / 0.4) * 2.2)
+          : h.attackAnim > 0
+            ? 0
+            : Math.max(0, Math.min(1, 1 - h.attackCooldown / 0.35));
+      const bx = h.x + offsetX + cos * 11;
+      const by = h.y - 22 + offsetY + sin * 8;
+      const limbSpan = (isGreat ? 11.5 : 9) - drawAmt * 1.2;
+      const tipBack = 2.5 + drawAmt * 2.2;
+      const topX = bx - cos * tipBack + px * limbSpan;
+      const topY = by - sin * tipBack + py * limbSpan;
+      const botX = bx - cos * tipBack - px * limbSpan;
+      const botY = by - sin * tipBack - py * limbSpan;
+      const twang = h.attackAnim > 0 ? Math.sin(atkT * Math.PI * 6) * (1 - atkT) * 3.0 : 0;
+      const nockX = bx - cos * (tipBack + 1.5 + drawAmt * 7) + px * twang;
+      const nockY = by - sin * (tipBack + 1.5 + drawAmt * 7) + py * twang;
+
+      // Glowing drawn energy bowstring
+      ug.lineStyle(1.4, isGreat ? 0xfef08a : 0xa7f3d0, h.attackAnim > 0 ? 0.9 * (1 - atkT) : 0.45 + drawAmt * 0.5);
+      ug.beginPath();
+      ug.moveTo(topX, topY);
+      ug.lineTo(nockX, nockY);
+      ug.lineTo(botX, botY);
+      ug.strokePath();
+
+      // Nocked glowing emerald / golden arrow(s) visible during draw!
+      if (drawAmt > 0.15) {
+        const count = isTwin ? 2 : 1;
+        for (let aIdx = 0; aIdx < count; aIdx++) {
+          const sp = count > 1 ? (aIdx === 0 ? -0.1 : 0.1) : 0;
+          const ac = Math.cos(aimA + sp);
+          const as = Math.sin(aimA + sp);
+          const tipX = nockX + ac * (isGreat ? 18 : 14);
+          const tipY = nockY + as * (isGreat ? 18 : 14);
+          ug.lineStyle(isGreat ? 2.4 : 1.8, isGreat ? 0xfbbf24 : 0x34d399, 0.6 + drawAmt * 0.4);
+          ug.beginPath();
+          ug.moveTo(nockX, nockY);
+          ug.lineTo(tipX, tipY);
+          ug.strokePath();
+          ug.fillStyle(0xffffff, 0.9);
+          ug.fillCircle(tipX, tipY, isGreat ? 2.4 : 1.8);
+        }
+      }
+    }
+
+    // Ninja Lv.6–10 Shadow Partner translucent violet silhouette mirroring Kage's throw & slash animations!
     const hasShadowPartner = h.heroId === 'ninja' && h.level >= 6;
     this.shadowPartnerSprite.setVisible(hasShadowPartner);
     if (hasShadowPartner) {
       setGameSpriteFrame(this.shadowPartnerSprite, poseKey);
-      const sLunge = h.shadowAttackAnim > 0 ? Math.sin((h.shadowAttackAnim / 0.2) * Math.PI) * 8 * h.facing : 0;
-      const sHover = Math.sin(timeSec * 6.5) * 3;
-      this.shadowPartnerSprite.setPosition(h.shadowX + sLunge, h.shadowY + 8 + sHover);
-      this.shadowPartnerSprite.setScale(scale * 0.96);
+      const sDur = Math.max(0.08, h.shadowAttackAnimMax || 0.2);
+      const sT = h.shadowAttackAnim > 0 ? Math.max(0, Math.min(1, 1 - h.shadowAttackAnim / sDur)) : 0;
+      let sOffX = 0;
+      let sOffY = Math.sin(timeSec * 6.5) * 3;
+      let sRot = 0;
+      let sScX = baseScale * 0.96;
+      let sScY = baseScale * 0.96;
+      if (h.shadowAttackAnim > 0) {
+        if (sT < 0.24) {
+          const p = sT / 0.24;
+          sOffX = -h.facing * 4 * p;
+          sRot = -h.facing * 0.16 * p;
+        } else {
+          const p = (sT - 0.24) / 0.76;
+          const snap = Math.sin(p * Math.PI);
+          sOffX = h.facing * 10 * snap;
+          sOffY -= 3 * snap;
+          sRot = h.facing * 0.24 * snap;
+          sScX = baseScale * (0.96 + 0.11 * snap);
+          sScY = baseScale * (0.96 - 0.07 * snap);
+        }
+      }
+      this.shadowPartnerSprite.setPosition(h.shadowX + sOffX, h.shadowY + 8 + sOffY);
+      this.shadowPartnerSprite.setScale(sScX, sScY);
       this.shadowPartnerSprite.setFlipX(h.facing < 0);
-      this.shadowPartnerSprite.setRotation(h.shadowAttackAnim > 0 ? h.facing * 0.14 : 0);
+      this.shadowPartnerSprite.setRotation(sRot);
       this.shadowPartnerSprite.setDepth(9.95 + h.shadowY * 0.0075);
       this.shadowPartnerSprite.setTint(0x8b5cf6).setTintMode(Phaser.TintModes.MULTIPLY);
-      this.shadowPartnerSprite.setAlpha(0.58 + (h.shadowAttackAnim > 0 ? 0.22 : Math.sin(timeSec * 5) * 0.08));
+      this.shadowPartnerSprite.setAlpha(0.58 + (h.shadowAttackAnim > 0 ? 0.26 : Math.sin(timeSec * 5) * 0.08));
       this.groundFxGraphics.fillStyle(0x6d28d9, 0.28);
       this.groundFxGraphics.fillEllipse(h.shadowX, h.shadowY + 9, 28, 12);
       this.groundFxGraphics.lineStyle(1.6, 0xa855f7, 0.55);
@@ -1162,7 +1719,6 @@ export class SpriteManager {
     const bob = Math.sin(timeSec * 5.2) * 3.2;
     const tipY = pointerBaseY + bob;
     const pScale = selected ? 1.2 : 1.0;
-    const ug = this.unitHudGraphics;
 
     // Soft golden beacon halo behind the pointer
     ug.fillStyle(0xffd24c, selected ? 0.34 : 0.2);
@@ -1611,6 +2167,7 @@ export class SpriteManager {
   public destroy(): void {
     for (const s of this.plotSprites.values()) s.destroy();
     for (const s of this.towerSprites.values()) s.destroy();
+    for (const s of this.towerTurretSprites.values()) s.destroy();
     for (const s of this.enemySprites.values()) s.destroy();
     for (const s of this.soldierSprites.values()) s.destroy();
     for (const s of this.meteorSprites.values()) s.destroy();
@@ -1622,12 +2179,15 @@ export class SpriteManager {
     this.meteorSpritePool.length = 0;
     this.plotSprites.clear();
     this.towerSprites.clear();
+    this.towerTurretSprites.clear();
+    this.towerVisualAim.clear();
     this.enemySprites.clear();
     this.soldierSprites.clear();
     this.meteorSprites.clear();
     for (const c of this.caveSprites) c.destroy();
     this.caveSprites = [];
     this.heroSprite.destroy();
+    this.heroAfterimageSprite.destroy();
     this.shadowPartnerSprite.destroy();
     this.castleSprite.destroy();
   }
