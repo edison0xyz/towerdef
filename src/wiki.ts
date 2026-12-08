@@ -371,7 +371,7 @@ function renderTowersSection(): string {
   return `
     <section class="wiki-section active" data-section="towers" id="towers">
       <h2>Towers &amp; Standardized Progression</h2>
-      <p class="section-lead">Every tower follows the same 5-level curve: <strong>Lv.1</strong> unlocks Basic Attacks and a Secondary Skill (7s CD; Artillery 5s Catapult), <strong>Lv.2</strong> speeds up attacks and cuts Secondary CD to 6s, <strong>Lv.3</strong> unlocks major upgrades or two branches with a 5s Secondary, <strong>Lv.4</strong> adds +2 chain/bounce jumps and higher DPS, and <strong>Lv.5</strong> unlocks a 10-second Ultimate.</p>
+      <p class="section-lead">Every tower follows the same 5-level base curve: <strong>Lv.1</strong> unlocks Basic Attacks and a Secondary Skill (7s CD; Artillery 5s Catapult), <strong>Lv.2</strong> speeds up attacks and cuts Secondary CD to 6s, <strong>Lv.3</strong> unlocks major upgrades or two branches with a 5s Secondary, <strong>Lv.4</strong> adds +2 chain/bounce jumps and higher DPS, and <strong>Lv.5</strong> unlocks a 10-second Ultimate. Beyond Lv.5, every tower supports <strong>Endless Lv.6+ Overcharge</strong> — paying steeply escalating gold (+68% over Lv.5, ×1.52 each further level) for surging basic, skill, ultimate, and soldier damage to counter massive late-game and Endless Rampage HP scaling.</p>
       <div class="jump-bar">${jumpLinks}</div>
       <div class="row-stack">${rows}</div>
     </section>

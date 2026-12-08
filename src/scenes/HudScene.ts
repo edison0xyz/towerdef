@@ -24,6 +24,7 @@ import { getMapDef, getMapWorldScale, MAP_ORDER, MAPS } from '../rules/maps.ts';
 import { canChooseHeroWeapon, canSpecializeTower, getNextTowerStats, getSellRefund, getUpgradeCost } from '../rules/simulation.ts';
 import { loadProgress } from '../rules/storage.ts';
 import type {
+  DamageBubbleMode,
   DamageSourceKey,
   DifficultyId,
   GameState,
@@ -52,6 +53,7 @@ export class HudScene extends Phaser.Scene {
   private endOverlay!: Phaser.GameObjects.Container;
   private mapSelectOverlay!: Phaser.GameObjects.Container;
   private sellConfirmOverlay!: Phaser.GameObjects.Container;
+  private settingsOverlay!: Phaser.GameObjects.Container;
   private selectedModalMap: MapId = 'highlands';
   private selectedModalDiff: DifficultyId = 'normal';
   private selectedModalHero: HeroId = 'gerald';
@@ -123,11 +125,14 @@ export class HudScene extends Phaser.Scene {
     this.endOverlay = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(135).setVisible(false);
     this.sellConfirmOverlay = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(138).setVisible(false);
     this.mapSelectOverlay = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(140).setVisible(false);
+    this.settingsOverlay = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2).setDepth(142).setVisible(false);
     this.selectedModalMap = this.battle.state.mapId;
     this.selectedModalDiff = this.battle.state.difficulty;
 
     this.input.keyboard?.on('keydown-ESC', () => {
-      if (this.sellConfirmOverlay.visible) {
+      if (this.settingsOverlay.visible) {
+        this.settingsOverlay.setVisible(false);
+      } else if (this.sellConfirmOverlay.visible) {
         this.sellConfirmOverlay.setVisible(false);
       }
     });
@@ -257,39 +262,47 @@ export class HudScene extends Phaser.Scene {
     const curMap = getMapDef(this.battle.state.mapId);
     const curDiff = DIFFICULTIES[this.battle.state.difficulty];
     const stageBtn = this.createTopButton(
-      714,
-      194,
+      696,
+      184,
       `Stage ${curMap.stageNumber}: ${curMap.name.split(' ')[0]} (${curDiff.name})`,
       () => {
         this.battle.consumeUiClick();
         this.openMapSelectModal();
       },
     );
-    stageBtn.setFontSize(13);
+    stageBtn.setFontSize(12.5);
 
     // Wiki button (opens standalone wiki.html in a new browser tab!)
-    const wikiBtn = this.createTopButton(852, 70, '📖 Wiki', () => {
+    const wikiBtn = this.createTopButton(828, 66, '📖 Wiki', () => {
       this.battle.consumeUiClick();
       if (typeof window !== 'undefined') {
         window.open('wiki.html', '_blank', 'noopener,noreferrer');
       }
     });
-    wikiBtn.setFontSize(13).setColor('#ddd6fe');
+    wikiBtn.setFontSize(12.5).setColor('#ddd6fe');
 
     // Right-side control buttons
-    this.speedBtnText = this.createTopButton(934, 82, '1x Speed', () => {
+    this.speedBtnText = this.createTopButton(902, 72, '1x Speed', () => {
       this.battle.consumeUiClick();
       this.battle.toggleSpeed();
     });
-    this.pauseBtnText = this.createTopButton(1022, 82, 'Pause', () => {
+    this.speedBtnText.setFontSize(13.5);
+    this.pauseBtnText = this.createTopButton(978, 68, 'Pause', () => {
       this.battle.consumeUiClick();
       this.battle.togglePause();
     });
-    this.muteBtnText = this.createTopButton(1112, 86, this.isMuted ? 'Muted' : 'SFX On', () => {
+    this.pauseBtnText.setFontSize(13.5);
+    this.muteBtnText = this.createTopButton(1054, 72, this.isMuted ? 'Muted' : 'SFX On', () => {
       this.battle.consumeUiClick();
       this.battle.toggleMute();
     });
-    this.createTopButton(1188, 52, '↻', () => {
+    this.muteBtnText.setFontSize(13.5);
+    const settingsBtn = this.createTopButton(1140, 86, '⚙ Settings', () => {
+      this.battle.consumeUiClick();
+      this.openSettingsModal();
+    });
+    settingsBtn.setFontSize(13).setColor('#ffe478');
+    this.createTopButton(1216, 48, '↻', () => {
       this.battle.consumeUiClick();
       this.battle.restartGame();
     });
@@ -1149,11 +1162,11 @@ export class HudScene extends Phaser.Scene {
     const def = TOWER_DEFS[tower.type];
     if (tower.specialization) {
       const spec = TOWER_SPECIALIZATIONS[tower.specialization];
-      if (tower.level >= 5) return `${spec.lv5Name} Lv.5`;
+      if (tower.level >= 5) return `${spec.lv5Name} Lv.${tower.level}`;
       if (tower.level === 4) return `${spec.lv4Name} Lv.4`;
       return `${spec.name} Lv.3`;
     }
-    if (tower.level >= 5 && def.lv5Name) return `${def.lv5Name} Lv.5`;
+    if (tower.level >= 5 && def.lv5Name) return `${def.lv5Name} Lv.${tower.level}`;
     if (tower.level === 4 && def.lv4Name) return `${def.lv4Name} Lv.4`;
     return `${def.name} Lv.${tower.level}`;
   }
@@ -1388,12 +1401,15 @@ export class HudScene extends Phaser.Scene {
           }
           const spec = tower.specialization ? TOWER_SPECIALIZATIONS[tower.specialization] : null;
           let upgradeTitle = `Upgrade to Lv.${nextLevel} (${upgradeCost}g)`;
-          if (nextLevel === 5) {
+          if (nextLevel >= 6) {
+            upgradeTitle = `⚡ OVERCHARGE Lv.${nextLevel} (${upgradeCost}g)`;
+          } else if (nextLevel === 5) {
             upgradeTitle = `ULTIMATE Lv.5: ${spec ? spec.lv5Name : def.lv5Name ?? def.name} (${upgradeCost}g)`;
           } else if (nextLevel === 4) {
             upgradeTitle = `Upgrade to ${spec ? spec.lv4Name : def.lv4Name ?? def.name} Lv.4 (${upgradeCost}g)`;
           }
-          this.showRadialTooltip(cx, cy + 104, `${upgradeTitle}: ${statDesc}.${ultNote}`);
+          const finalNote = nextLevel >= 6 ? '' : ultNote;
+          this.showRadialTooltip(cx, cy + 104, `${upgradeTitle}: ${statDesc}.${finalNote}`);
         }
       });
       zone.on('pointerout', () => {
@@ -1746,6 +1762,191 @@ export class HudScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     this.pausedOverlay.add([bg, title, sub]);
+  }
+
+  private openSettingsModal(): void {
+    this.settingsOverlay.removeAll(true);
+    const curMode = this.battle.getDamageBubbleMode();
+    const curMuted = this.isMuted;
+
+    const blocker = this.add
+      .zone(0, 0, GAME_WIDTH, GAME_HEIGHT)
+      .setInteractive()
+      .on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+        ev.stopPropagation();
+        this.battle.consumeUiClick();
+        this.settingsOverlay.setVisible(false);
+      });
+
+    const panelW = 540;
+    const panelH = 310;
+    const bg = this.add.graphics();
+    bg.fillStyle(0x090b10, 0.68);
+    bg.fillRect(-GAME_WIDTH / 2, -GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT);
+    bg.fillStyle(0x161b23, 0.98);
+    bg.fillRoundedRect(-panelW / 2, -panelH / 2, panelW, panelH, 16);
+    bg.lineStyle(2.5, 0xd9ae4c, 1);
+    bg.strokeRoundedRect(-panelW / 2, -panelH / 2, panelW, panelH, 16);
+
+    // Stop clicks on panel itself from dismissing modal
+    const panelHit = this.add
+      .zone(0, 0, panelW, panelH)
+      .setInteractive()
+      .on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+        ev.stopPropagation();
+        this.battle.consumeUiClick();
+      });
+
+    const title = this.add
+      .text(0, -118, '⚙ SETTINGS', {
+        fontFamily: FONT_DISPLAY,
+        resolution: TEXT_RESOLUTION,
+        fontSize: '26px',
+        fontStyle: '800',
+        color: '#ffe478',
+      })
+      .setOrigin(0.5);
+
+    const dmgLabel = this.add
+      .text(-230, -68, 'Damage Bubble', {
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
+        fontSize: '15px',
+        fontStyle: 'bold',
+        color: '#f5efe0',
+      })
+      .setOrigin(0, 0.5);
+
+    const modeDescMap: Record<DamageBubbleMode, string> = {
+      graphical: 'Bold stacked hits — Hero stacks up to 8 layers, towers/others cap at 3 layers.',
+      minimal: 'Compact, much smaller numbers so towers and enemies stay completely clear.',
+      disable: 'Hide all floating damage numbers on the battlefield.',
+    };
+
+    const dmgDesc = this.add
+      .text(-230, 8, modeDescMap[curMode], {
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
+        fontSize: '12px',
+        color: '#9fb0c2',
+        wordWrap: { width: 460 },
+      })
+      .setOrigin(0, 0.5);
+
+    this.settingsOverlay.add([blocker, bg, panelHit, title, dmgLabel, dmgDesc]);
+
+    const modes: { id: DamageBubbleMode; label: string }[] = [
+      { id: 'graphical', label: 'Graphical' },
+      { id: 'minimal', label: 'Minimal' },
+      { id: 'disable', label: 'Disable' },
+    ];
+    const btnW = 144;
+    const btnH = 38;
+    modes.forEach((m, idx) => {
+      const bx = -156 + idx * 156;
+      const by = -32;
+      const active = curMode === m.id;
+      const bG = this.add.graphics();
+      const drawB = (hover: boolean) => {
+        bG.clear();
+        bG.fillStyle(active ? 0x2d4a3a : hover ? 0x2e3744 : 0x202630, 1);
+        bG.fillRoundedRect(bx - btnW / 2, by - btnH / 2, btnW, btnH, 9);
+        bG.lineStyle(active ? 2.5 : 1.5, active ? 0x6ee7b7 : hover ? 0xf2cb6c : 0x566270, 1);
+        bG.strokeRoundedRect(bx - btnW / 2, by - btnH / 2, btnW, btnH, 9);
+      };
+      drawB(false);
+      const bTxt = this.add
+        .text(bx, by, active ? `✓ ${m.label}` : m.label, {
+          fontFamily: FONT_UI,
+          resolution: TEXT_RESOLUTION,
+          fontSize: '14px',
+          fontStyle: 'bold',
+          color: active ? '#a7f3d0' : '#e2e8f0',
+        })
+        .setOrigin(0.5);
+      const bZone = this.add.zone(bx, by, btnW, btnH).setInteractive({ useHandCursor: true });
+      bZone.on('pointerover', () => drawB(true));
+      bZone.on('pointerout', () => drawB(false));
+      bZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+        ev.stopPropagation();
+        this.battle.consumeUiClick();
+        this.battle.setDamageBubbleMode(m.id);
+        this.openSettingsModal();
+      });
+      this.settingsOverlay.add([bG, bTxt, bZone]);
+    });
+
+    // Sound FX toggle row inside Settings
+    const sfxLabel = this.add
+      .text(-230, 62, 'Sound Effects (SFX)', {
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
+        fontSize: '15px',
+        fontStyle: 'bold',
+        color: '#f5efe0',
+      })
+      .setOrigin(0, 0.5);
+    const sfxG = this.add.graphics();
+    const sfxX = 148;
+    const sfxY = 62;
+    const drawSfx = (hover: boolean) => {
+      sfxG.clear();
+      sfxG.fillStyle(curMuted ? 0x3f2424 : 0x264435, 1);
+      sfxG.fillRoundedRect(sfxX - 78, sfxY - 17, 156, 34, 9);
+      sfxG.lineStyle(hover ? 2.5 : 1.5, curMuted ? 0xf87171 : 0x6ee7b7, 1);
+      sfxG.strokeRoundedRect(sfxX - 78, sfxY - 17, 156, 34, 9);
+    };
+    drawSfx(false);
+    const sfxTxt = this.add
+      .text(sfxX, sfxY, curMuted ? '🔇 Muted' : '🔊 SFX On', {
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
+        fontSize: '14px',
+        fontStyle: 'bold',
+        color: curMuted ? '#fca5a5' : '#a7f3d0',
+      })
+      .setOrigin(0.5);
+    const sfxZone = this.add.zone(sfxX, sfxY, 156, 34).setInteractive({ useHandCursor: true });
+    sfxZone.on('pointerover', () => drawSfx(true));
+    sfxZone.on('pointerout', () => drawSfx(false));
+    sfxZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+      ev.stopPropagation();
+      this.battle.consumeUiClick();
+      this.battle.toggleMute();
+      this.openSettingsModal();
+    });
+
+    // Close / Done button
+    const doneG = this.add.graphics();
+    const doneY = 118;
+    const drawDone = (hover: boolean) => {
+      doneG.clear();
+      doneG.fillStyle(hover ? 0x4a5568 : 0x2b3340, 1);
+      doneG.fillRoundedRect(-74, doneY - 18, 148, 36, 9);
+      doneG.lineStyle(2, hover ? 0xffe478 : 0x94a3b8, 1);
+      doneG.strokeRoundedRect(-74, doneY - 18, 148, 36, 9);
+    };
+    drawDone(false);
+    const doneTxt = this.add
+      .text(0, doneY, 'Done', {
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
+        fontSize: '15px',
+        fontStyle: 'bold',
+        color: '#ffe478',
+      })
+      .setOrigin(0.5);
+    const doneZone = this.add.zone(0, doneY, 148, 36).setInteractive({ useHandCursor: true });
+    doneZone.on('pointerover', () => drawDone(true));
+    doneZone.on('pointerout', () => drawDone(false));
+    doneZone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
+      ev.stopPropagation();
+      this.battle.consumeUiClick();
+      this.settingsOverlay.setVisible(false);
+    });
+
+    this.settingsOverlay.add([sfxLabel, sfxG, sfxTxt, sfxZone, doneG, doneTxt, doneZone]);
+    this.settingsOverlay.setVisible(true);
   }
 
   private createStartTip(): void {

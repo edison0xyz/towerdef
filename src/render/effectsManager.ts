@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import type { DamageType, EnemyType, GameState, Vec2 } from '../rules/types.ts';
+import type { DamageBubbleMode, DamageSourceKey, DamageType, EnemyType, GameState, Vec2 } from '../rules/types.ts';
 import { getCameraBaseScroll, RENDER_DPR, uiTextStyle } from '../ui/typography.ts';
 import { ensureVfxTextures, sampleFireColor, VFX_TEX } from './vfxTextures.ts';
 
@@ -267,6 +267,7 @@ interface DamageBadgeSlot {
   life: number;
   maxLife: number;
   baseScale: number;
+  scaleMult: number;
   isCrit: boolean;
   active: boolean;
 }
@@ -281,8 +282,12 @@ interface DamageStackColumn {
 
 const MAX_POOLED_LABELS = 48;
 const MAX_POOLED_DAMAGE_BADGES = 96;
-const MAX_DAMAGE_STACK_LAYERS = 8;
-const DAMAGE_STACK_ROW_STEP_Y = 20;
+const MAX_HERO_DAMAGE_STACK_LAYERS = 8;
+const MAX_OTHER_DAMAGE_STACK_LAYERS = 3;
+const HERO_STACK_ROW_STEP_Y = 19;
+const OTHER_STACK_ROW_STEP_Y = 13;
+const MINIMAL_HERO_ROW_STEP_Y = 12;
+const MINIMAL_OTHER_ROW_STEP_Y = 9;
 const DAMAGE_STACK_WINDOW_SEC = 0.85;
 const DAMAGE_STACK_RISE_SPEED = 16;
 const MAX_CORPSES = 48;
@@ -324,6 +329,7 @@ export class EffectsManager {
   private damageStacks = new Map<string, DamageStackColumn>();
   private damageDepthSeq = 0;
   private damageStackPruneTimer = 0;
+  private damageBubbleMode: DamageBubbleMode = 'graphical';
   // Pooled additive glow/flame/plasma & normal smoke/mist volumetric sprites!
   private additivePool: VolumetricSprite[] = [];
   private vaporPool: VolumetricSprite[] = [];
@@ -341,12 +347,28 @@ export class EffectsManager {
   private worldScale = 1;
   private towerPopTimers = new Map<number, number>();
 
-  constructor(scene: Phaser.Scene, worldScale = 1) {
+  constructor(scene: Phaser.Scene, worldScale = 1, damageBubbleMode: DamageBubbleMode = 'graphical') {
     this.scene = scene;
     this.worldScale = worldScale;
+    this.damageBubbleMode = damageBubbleMode;
     ensureVfxTextures(scene);
     this.scorchGraphics = scene.add.graphics().setDepth(4);
     this.fxGraphics = scene.add.graphics().setDepth(35);
+  }
+
+  setDamageBubbleMode(mode: DamageBubbleMode): void {
+    this.damageBubbleMode = mode;
+    if (mode === 'disable') {
+      for (const slot of this.damagePool) {
+        slot.active = false;
+        slot.image.setVisible(false);
+      }
+      this.damageStacks.clear();
+    }
+  }
+
+  getDamageBubbleMode(): DamageBubbleMode {
+    return this.damageBubbleMode;
   }
 
   private acquireVolumetric(additive: boolean, texKey: string, depth: number): VolumetricSprite {
@@ -718,6 +740,7 @@ export class EffectsManager {
         life: 0,
         maxLife: 0.88,
         baseScale: 1 / RENDER_DPR,
+        scaleMult: 1,
         isCrit: false,
         active: false,
       };
@@ -859,6 +882,40 @@ export class EffectsManager {
     slot.canvasTex.refresh();
   }
 
+  /**
+   * Paints compact, clean minimal damage digits onto the pooled HiDPI CanvasTexture:
+   * much smaller and unobtrusive so towers and units stay completely clear.
+   */
+  private paintMinimalDamage(slot: DamageBadgeSlot, valueText: string, isCrit: boolean, isHero: boolean): void {
+    const ctx = slot.canvasTex.getContext();
+    const w = BADGE_CANVAS_W;
+    const h = BADGE_CANVAS_H;
+    ctx.save();
+    ctx.setTransform(RENDER_DPR, 0, 0, RENDER_DPR, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const fontSize = isCrit ? (isHero ? 18 : 16) : isHero ? 16 : 14;
+    ctx.font = `800 ${fontSize}px "Fredoka", "Trebuchet MS", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    const cx = w * 0.5;
+    const cy = h * 0.54;
+    const display = isCrit ? `${valueText}!` : valueText;
+
+    ctx.strokeStyle = 'rgba(12, 9, 14, 0.92)';
+    ctx.lineWidth = isCrit ? 4.4 : 3.6;
+    ctx.strokeText(display, cx, cy);
+
+    ctx.fillStyle = isCrit ? '#ff79c6' : isHero ? '#ffe066' : '#ffd17a';
+    ctx.fillText(display, cx, cy);
+
+    ctx.restore();
+    slot.canvasTex.refresh();
+  }
+
   spawnFloatingText(x: number, y: number, content: string, color: string, fontSize = 15, riseSpeed = 34): void {
     const slot = this.acquireLabel();
     slot.active = true;
@@ -883,30 +940,60 @@ export class EffectsManager {
     isCrit = false,
     stackIndex?: number,
     enemyId?: number,
+    source: DamageSourceKey = 'spells',
   ): void {
-    const stackKey = enemyId !== undefined ? `e:${enemyId}` : `p:${Math.round(x / 46)}:${Math.round(y / 46)}`;
+    if (this.damageBubbleMode === 'disable') return;
+
+    const isMinimal = this.damageBubbleMode === 'minimal';
+    const isHero = source === 'hero';
+    // Only Hero damage stacks high (up to 8 layers); all other damage caps cleanly at 3 layers so towers stay visible!
+    const maxLayers = isHero ? MAX_HERO_DAMAGE_STACK_LAYERS : MAX_OTHER_DAMAGE_STACK_LAYERS;
+    const rowStepY = isMinimal
+      ? isHero
+        ? MINIMAL_HERO_ROW_STEP_Y
+        : MINIMAL_OTHER_ROW_STEP_Y
+      : isHero
+        ? HERO_STACK_ROW_STEP_Y
+        : OTHER_STACK_ROW_STEP_Y;
+    const stackWindow = isHero ? DAMAGE_STACK_WINDOW_SEC : 0.62;
+    const riseSpeed = isHero ? DAMAGE_STACK_RISE_SPEED : 14;
+
+    const laneTag = isHero ? 'h' : 'o';
+    const stackKey =
+      enemyId !== undefined ? `e:${enemyId}:${laneTag}` : `p:${Math.round(x / 46)}:${Math.round(y / 46)}:${laneTag}`;
     const now = this.fxTimeSec;
     let stack = this.damageStacks.get(stackKey);
     let row = 0;
     let spawnX = x;
-    let spawnY = y - 8;
+    let spawnY = y - 6;
 
-    if (stack && now - stack.lastHitTime <= DAMAGE_STACK_WINDOW_SEC) {
+    if (stack && now - stack.lastHitTime <= stackWindow) {
       const dtSincePrev = Math.max(0, now - stack.lastHitTime);
-      const prevCurrentY = stack.lastY - dtSincePrev * DAMAGE_STACK_RISE_SPEED;
-      if (stack.count < MAX_DAMAGE_STACK_LAYERS) {
+      const prevCurrentY = stack.lastY - dtSincePrev * riseSpeed;
+      if (stack.count < maxLayers) {
         row = stack.count;
         spawnX = stack.anchorX;
-        spawnY = prevCurrentY - DAMAGE_STACK_ROW_STEP_Y;
+        spawnY = prevCurrentY - rowStepY;
         stack.count += 1;
         stack.lastY = spawnY;
         stack.lastHitTime = now;
-      } else {
-        // After 8 stacked layers, open a neat neighboring column just like MapleStory boss stacks!
+      } else if (isHero) {
+        // After 8 Hero stacked layers, open a neat neighboring column just like MapleStory boss stacks!
         const nextShift = stack.colShift === 0 ? 1 : stack.colShift === 1 ? -1 : 0;
         row = 0;
-        spawnX = x + nextShift * 54;
-        spawnY = y - 8;
+        spawnX = x + nextShift * (isMinimal ? 34 : 52);
+        spawnY = y - 6;
+        stack.anchorX = spawnX;
+        stack.colShift = nextShift;
+        stack.count = 1;
+        stack.lastY = spawnY;
+        stack.lastHitTime = now;
+      } else {
+        // Non-hero hits stay compact (max 3 layers): recycle cleanly back to row 0 with slight horizontal offset
+        const nextShift = stack.colShift === 0 ? 1 : stack.colShift === 1 ? -1 : 0;
+        row = 0;
+        spawnX = x + nextShift * (isMinimal ? 12 : 16);
+        spawnY = y - 6;
         stack.anchorX = spawnX;
         stack.colShift = nextShift;
         stack.count = 1;
@@ -914,9 +1001,9 @@ export class EffectsManager {
         stack.lastHitTime = now;
       }
     } else {
-      row = stackIndex !== undefined ? stackIndex % MAX_DAMAGE_STACK_LAYERS : 0;
+      row = stackIndex !== undefined ? stackIndex % maxLayers : 0;
       spawnX = x;
-      spawnY = y - 8 - row * DAMAGE_STACK_ROW_STEP_Y;
+      spawnY = y - 6 - row * rowStepY;
       stack = {
         anchorX: spawnX,
         lastY: spawnY,
@@ -927,31 +1014,53 @@ export class EffectsManager {
       this.damageStacks.set(stackKey, stack);
     }
 
-    const jitterX = row % 2 === 0 ? -2.5 : 2.5;
+    const jitterX = row % 2 === 0 ? -2 : 2;
     const slot = this.acquireDamageSlot();
-    this.paintMapleStoryDamage(slot, `${amount}`, isCrit);
+    if (isMinimal) {
+      this.paintMinimalDamage(slot, `${amount}`, isCrit, isHero);
+    } else {
+      this.paintMapleStoryDamage(slot, `${amount}`, isCrit);
+    }
     slot.active = true;
     slot.isCrit = isCrit;
-    slot.vy = -DAMAGE_STACK_RISE_SPEED;
-    // Slower fade (~1.45-1.58s) so up to 8 layers remain stacked visibly with older bottom hits softly fading out!
-    slot.life = isCrit ? 1.58 : 1.45;
+    slot.vy = -riseSpeed;
+    // Hero keeps longer MapleStory stack fade (~1.45-1.58s); non-hero fades crisply (~0.82-0.96s) so towers stay clear!
+    slot.life = isMinimal
+      ? isHero
+        ? isCrit
+          ? 1.15
+          : 1.0
+        : isCrit
+          ? 0.85
+          : 0.72
+      : isHero
+        ? isCrit
+          ? 1.58
+          : 1.45
+        : isCrit
+          ? 0.98
+          : 0.84;
     slot.maxLife = slot.life;
 
     // Strictly monotonic z-depth within [46, 50) so newer higher layers ALWAYS overlap cleanly on top of older layers below!
     this.damageDepthSeq = (this.damageDepthSeq + 1) % 390;
     const depth = 46 + this.damageDepthSeq * 0.01;
 
+    const scaleMult = isMinimal ? (isHero ? 0.88 : 0.72) : isHero ? 1.0 : 0.76;
+    slot.scaleMult = scaleMult;
+    const peak = isCrit ? 1.28 : 1.15;
+
     slot.image
       .setPosition(Math.round(spawnX + jitterX), Math.round(spawnY))
       .setDepth(depth)
       .setAlpha(1)
       .setAngle(0)
-      .setScale(slot.baseScale * (isCrit ? 1.34 : 1.2))
+      .setScale(slot.baseScale * scaleMult * peak)
       .setVisible(true);
 
-    if (isCrit) {
-      this.spawnSparks(x, y, 0xff5ec4, 6);
-      this.spawnSparks(x, y, 0xffe46b, 4);
+    if (isCrit && (!isMinimal || isHero)) {
+      this.spawnSparks(x, y, 0xff5ec4, isHero ? 6 : 3);
+      this.spawnSparks(x, y, 0xffe46b, isHero ? 4 : 2);
     }
   }
 
@@ -2708,11 +2817,11 @@ export class EffectsManager {
         continue;
       }
       const elapsed = 1 - d.life / d.maxLife;
-      const peak = d.isCrit ? 1.34 : 1.2;
-      const settle = d.isCrit ? 1.06 : 0.96;
+      const peak = d.isCrit ? 1.28 : 1.15;
+      const settle = d.isCrit ? 1.04 : 0.94;
       const popScale = elapsed < 0.09 ? peak - (elapsed / 0.09) * (peak - settle) : settle;
       d.image.y += d.vy * realDt;
-      d.image.setScale(d.baseScale * popScale);
+      d.image.setScale(d.baseScale * d.scaleMult * popScale);
       // Hold full opacity for ~48% of life, then gently fade older bottom layers over the remaining ~52%
       const alpha = elapsed < 0.48 ? 1 : Math.max(0, Math.pow(1 - (elapsed - 0.48) / 0.52, 1.3));
       d.image.setAlpha(alpha);

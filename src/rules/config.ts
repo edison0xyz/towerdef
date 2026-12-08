@@ -18,7 +18,7 @@ import type {
   WaveDefinition,
 } from './types.ts';
 
-export const GAME_VERSION = '3.0.0';
+export const GAME_VERSION = '3.1.0';
 export const GAME_WIDTH = 1280;
 export const GAME_HEIGHT = 720;
 export const SELL_REFUND_RATE = 0.7;
@@ -38,6 +38,18 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '3.1.0',
+    date: '2026-12-08',
+    title: 'Damage Bubble Settings, Hero-Only High Stacks & Endless Lv.6+ Tower Overcharge',
+    tags: ['UI', 'BALANCE', 'VFX'],
+    changes: [
+      'Added an in-game ⚙ Settings modal with a Damage Bubble toggle: Graphical (bold MapleStory-style), Minimal (compact & much smaller), or Disable (hidden), persisted locally.',
+      'Rebalanced damage number stacking so towers and other sources cap cleanly at 3 vertical layers (never covering towers), while Hero hits continue stacking high up to 8 layers.',
+      'Unlocked Endless Lv.6+ Overcharge upgrades on every tower: pay steeply escalating gold (+68% at Lv.6, ×1.52 per further level) for surging damage, skill/ultimate power, crit chance, speed, and range.',
+      'Steeply scaled late-game Waves 6–10 mob HP (up to 8.6× on Wave 10), late-wave Boss HP (1.45×), and Endless Rampage HP (×1.42 per tier) alongside higher late-wave & Rampage bounties.',
+    ],
+  },
   {
     version: '3.0.0',
     date: '2026-12-08',
@@ -117,7 +129,7 @@ export const CHANGELOG: ChangelogEntry[] = [
  * Wave HP scaling curve (10 waves on every map):
  * - Fair onboarding on Wave 1, steeply escalating into hard late-game sieges across Waves 4–10
  */
-export const WAVE_HP_MULTIPLIERS = [0.86, 1.0, 1.18, 1.4, 1.68, 2.02, 2.46, 3.0, 3.55, 4.15] as const;
+export const WAVE_HP_MULTIPLIERS = [0.86, 1.0, 1.2, 1.408, 1.697, 2.063, 2.549, 3.165, 6.4, 8.6] as const;
 
 export function getWaveHpMultiplier(waveNumber: number): number {
   if (waveNumber <= 0) return 1.0;
@@ -125,7 +137,7 @@ export function getWaveHpMultiplier(waveNumber: number): number {
     return WAVE_HP_MULTIPLIERS[waveNumber - 1];
   }
   const extra = waveNumber - WAVE_HP_MULTIPLIERS.length;
-  return WAVE_HP_MULTIPLIERS[WAVE_HP_MULTIPLIERS.length - 1] * Math.pow(1.16, extra);
+  return WAVE_HP_MULTIPLIERS[WAVE_HP_MULTIPLIERS.length - 1] * Math.pow(1.42, extra);
 }
 
 export const REINFORCEMENTS_COOLDOWN = 15;
@@ -459,46 +471,46 @@ const CAMPAIGN_ENEMY_DIFFICULTY: Record<MapId, Record<DifficultyId, EnemyDifficu
   highlands: {
     normal: { hpMult: 1.72, speedMult: 1.035, lateHpMult: 1.33 },
     veteran: { hpMult: 2.35, speedMult: 1.1 },
-    heroic: { hpMult: 3.8, speedMult: 1.18 },
+    heroic: { hpMult: 3.724, speedMult: 1.18 },
   },
   frostpeak: {
     normal: { hpMult: 1.67, speedMult: 1.025, lateHpMult: 1.1, bossHpMult: 1.1 },
     veteran: { hpMult: 1.85, speedMult: 1.1 },
-    heroic: { hpMult: 2.29, speedMult: 1.15 },
+    heroic: { hpMult: 2.20985, speedMult: 1.14425 },
   },
   caldera: {
-    normal: { hpMult: 1.71, speedMult: 1.095, lateHpMult: 1.11, bossHpMult: 1.1 },
+    normal: { hpMult: 1.6758, speedMult: 1.06746075, lateHpMult: 1.11, bossHpMult: 1.1 },
     veteran: { hpMult: 1.94, speedMult: 1.1 },
-    heroic: { hpMult: 2.3, speedMult: 1.18 },
+    heroic: { hpMult: 2.277, speedMult: 1.18 },
   },
   shadowmire: {
     normal: {
       hpMult: 1.38, speedMult: 1, lateHpMult: 1.05, bossHpMult: 1.1,
-      finaleBossSpeedMult: 2.05, finaleBossProtection: 0.75, woundedBossLeakCost: 5,
+      finaleBossSpeedMult: 2.3575, finaleBossProtection: 0.83, woundedBossLeakCost: 5,
     },
     veteran: { hpMult: 1.56, speedMult: 1.1 },
-    heroic: { hpMult: 2.05, speedMult: 1.15 },
+    heroic: { hpMult: 2.0705, speedMult: 1.15 },
   },
   citadel: {
     normal: {
-      hpMult: 1.219, speedMult: 1.061, lateHpMult: 1.006, bossHpMult: 1.006,
-      finaleBossSpeedMult: 1.8, woundedBossLeakCost: 5,
+      hpMult: 1.20681, speedMult: 1.05039, lateHpMult: 1.006, bossHpMult: 1.006,
+      finaleBossSpeedMult: 2.052, finaleBossProtection: 0.34, woundedBossLeakCost: 5,
     },
-    veteran: { hpMult: 1.23, speedMult: 1.08 },
+    veteran: { hpMult: 1.2177, speedMult: 1.08 },
     heroic: { hpMult: 1.48, speedMult: 1.13 },
   },
   sunken_dunes: {
     normal: {
       hpMult: 1.3, speedMult: 1.035, lateHpMult: 1.3, bossHpMult: 1.38,
-      finaleBossSpeedMult: 1.9, finaleBossProtection: 0.68, woundedBossLeakCost: 4,
+      finaleBossSpeedMult: 2.128, finaleBossProtection: 0.75, woundedBossLeakCost: 4,
       enemyOverrides: { juggernaut: { maxHp: 106480, armor: 0.79 }, deathknight: { armor: 0.6 } },
     },
-    veteran: { hpMult: 1.42, speedMult: 1.08, lateHpMult: 1.22, bossHpMult: 1.33 },
-    heroic: { hpMult: 1.64, speedMult: 1.13, lateHpMult: 1.12, bossHpMult: 1.2 },
+    veteran: { hpMult: 1.42, speedMult: 1.0638, lateHpMult: 1.22, bossHpMult: 1.33 },
+    heroic: { hpMult: 1.64, speedMult: 1.13565, lateHpMult: 1.12, bossHpMult: 1.2 },
   },
   stormspire: {
     normal: {
-      hpMult: 1.205, speedMult: 1.035, lateHpMult: 1.205, bossHpMult: 1.065,
+      hpMult: 1.1809, speedMult: 1.035, lateHpMult: 1.205, bossHpMult: 1.065,
       finaleBossSpeedMult: 1.4, finaleBossProtection: 0.28, woundedBossLeakCost: 3,
     },
     veteran: { hpMult: 1.24, speedMult: 1.09, lateHpMult: 1.19, bossHpMult: 1.04 },
@@ -512,7 +524,7 @@ export function getCampaignEnemyDifficulty(mapId: MapId, difficulty: DifficultyI
 
 export function getCampaignEnemyHpMultiplier(mapId: MapId, difficulty: DifficultyId, wave: number, isBoss: boolean): number {
   const tuning = getCampaignEnemyDifficulty(mapId, difficulty);
-  if (isBoss) return tuning.hpMult * (tuning.bossHpMult ?? 1);
+  if (isBoss) return tuning.hpMult * (tuning.bossHpMult ?? 1) * (wave >= 8 ? 1.45 : 1);
   const lateProgress = Math.max(0, Math.min(1, (wave - 5) / 5));
   const lateMult = 1 + lateProgress * ((tuning.lateHpMult ?? 1) - 1);
   return getWaveHpMultiplier(wave) * tuning.hpMult * lateMult;

@@ -91,6 +91,7 @@ import type {
   SoldierEntity,
   TargetingMode,
   TowerEntity,
+  TowerLevelStats,
   TowerSpecialization,
   TowerType,
   Vec2,
@@ -364,10 +365,82 @@ export function getTowerByPlot(state: GameState, plotId: string): TowerEntity | 
 }
 
 export function getMaxTowerLevel(_tower: TowerEntity): number {
-  return 5;
+  return Infinity;
 }
 
-export function getTowerStats(tower: TowerEntity) {
+const overchargeStatsCache = new Map<string, TowerLevelStats>();
+
+function roundOverchargeCost(raw: number): number {
+  return Math.max(25, Math.round(raw / 25) * 25);
+}
+
+/**
+ * Endless Late-Game Overcharge Scaling (Lv.6+):
+ * Players pay steeply escalating gold (+68% over Lv.5 at Lv.6, then x1.52 per level),
+ * while damage, skills, burn, ultimate, and soldier power scale up strongly to battle
+ * late-game & Endless Rampage high-HP waves!
+ */
+export function computeOverchargeStats(lv5: TowerLevelStats, level: number): TowerLevelStats {
+  if (level <= 5) return lv5;
+  const over = level - 5;
+  const cost = roundOverchargeCost(lv5.cost * 1.68 * Math.pow(1.52, over - 1));
+  const dmgMult = 1 + 0.42 * over + 0.06 * over * (over - 1);
+  const spdMult = Math.min(1.5, 1 + 0.05 * over);
+  const soldierHpMult = 1 + 0.34 * over + 0.04 * over * (over - 1);
+
+  return {
+    ...lv5,
+    cost,
+    damage: Math.round(lv5.damage * dmgMult),
+    fireRate: lv5.fireRate > 0 ? Number((lv5.fireRate * spdMult).toFixed(2)) : 0,
+    range: Math.round(lv5.range + Math.min(48, over * 8)),
+    critChance: Math.min(0.65, Number(((lv5.critChance ?? 0.1) + 0.025 * over).toFixed(3))),
+    icicleDamage: lv5.icicleDamage !== undefined ? Math.round(lv5.icicleDamage * dmgMult) : undefined,
+    icicleFireRate:
+      lv5.icicleFireRate !== undefined ? Number((lv5.icicleFireRate * spdMult).toFixed(2)) : undefined,
+    burnDps: lv5.burnDps !== undefined ? Math.round(lv5.burnDps * dmgMult) : undefined,
+    spellDamage: lv5.spellDamage !== undefined ? Math.round(lv5.spellDamage * dmgMult) : undefined,
+    ultimateDamage: lv5.ultimateDamage !== undefined ? Math.round(lv5.ultimateDamage * dmgMult) : undefined,
+    soldierHp: lv5.soldierHp !== undefined ? Math.round(lv5.soldierHp * soldierHpMult) : undefined,
+    soldierDamage: lv5.soldierDamage !== undefined ? Math.round(lv5.soldierDamage * dmgMult) : undefined,
+    soldierAttackRate:
+      lv5.soldierAttackRate !== undefined
+        ? Math.min(2.2, Number((lv5.soldierAttackRate * (1 + 0.04 * over)).toFixed(2)))
+        : undefined,
+  };
+}
+
+function getBaseLv5Stats(tower: TowerEntity): TowerLevelStats {
+  if (tower.specialization) {
+    const spec =
+      tower.type === 'archer' && (tower.specialization === 'multishot' || tower.specialization === 'rapid')
+        ? ARCHER_SPECIALIZATIONS[tower.specialization]
+        : tower.type === 'artillery' &&
+            (tower.specialization === 'machine_cannon' || tower.specialization === 'tank_cannon')
+          ? ARTILLERY_SPECIALIZATIONS[tower.specialization]
+          : tower.type === 'hydra' && (tower.specialization === 'fireblast' || tower.specialization === 'tri_hydra')
+            ? HYDRA_SPECIALIZATIONS[tower.specialization]
+            : null;
+    if (spec) return spec.lv5Stats;
+  }
+  const levels = TOWER_DEFS[tower.type].levels;
+  return levels[levels.length - 1];
+}
+
+function getCachedOverchargeStats(tower: TowerEntity, targetLevel: number): TowerLevelStats {
+  const key = `${tower.type}:${tower.specialization ?? ''}:${targetLevel}`;
+  let cached = overchargeStatsCache.get(key);
+  if (!cached) {
+    cached = computeOverchargeStats(getBaseLv5Stats(tower), targetLevel);
+    overchargeStatsCache.set(key, cached);
+  }
+  return cached;
+}
+
+export function getTowerStats(tower: TowerEntity): TowerLevelStats {
+  if (tower.level >= 6) {
+    return getCachedOverchargeStats(tower, tower.level);
+  }
   if (tower.level >= 3 && tower.specialization) {
     const spec =
       tower.type === 'archer' && (tower.specialization === 'multishot' || tower.specialization === 'rapid')
@@ -388,7 +461,10 @@ export function getTowerStats(tower: TowerEntity) {
   return levels[Math.min(levels.length - 1, tower.level - 1)];
 }
 
-export function getNextTowerStats(tower: TowerEntity) {
+export function getNextTowerStats(tower: TowerEntity): TowerLevelStats | null {
+  if (tower.level >= 5) {
+    return getCachedOverchargeStats(tower, tower.level + 1);
+  }
   if (
     (tower.type === 'archer' || tower.type === 'artillery' || tower.type === 'hydra') &&
     tower.specialization &&
@@ -771,7 +847,7 @@ export function upgradeTower(state: GameState, towerId: number): boolean {
   if (cost === null || state.gold < cost) return false;
 
   state.gold -= cost;
-  tower.level = (tower.level + 1) as 1 | 2 | 3 | 4 | 5;
+  tower.level = tower.level + 1;
   tower.totalInvested += cost;
   const nextStats = getTowerStats(tower);
   tower.maxCooldown = nextStats.fireRate > 0 ? 1 / nextStats.fireRate : 1;
@@ -1011,9 +1087,15 @@ export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): En
   const safeLane = laneIndex % lanes.length;
   const start = samplePath(lanes[safeLane], 0);
   const hpMult = state.rampageMode
-    ? diff.hpMult * (def.isBoss ? 1 + (state.rampageTier - 1) * 0.28 : getWaveHpMultiplier(state.totalWaves + state.rampageTier))
+    ? diff.hpMult * (def.isBoss ? 1.65 * Math.pow(1.46, state.rampageTier - 1) : getWaveHpMultiplier(state.totalWaves + state.rampageTier))
     : getCampaignEnemyHpMultiplier(state.mapId, state.difficulty, state.currentWave, Boolean(def.isBoss));
   const scaledHp = Math.round(def.maxHp * hpMult * mapDef.enemyHpMult);
+  const bountyMult = state.rampageMode
+    ? 1.7 + state.rampageTier * 0.28
+    : state.currentWave >= 6
+      ? 1 + (state.currentWave - 5) * 0.14
+      : 1;
+  const scaledBounty = Math.round(def.bounty * bountyMult);
   const scaledSpeed = def.speed * diff.speedMult * (state.rampageMode
     ? 1 + Math.min(0.28, state.rampageTier * 0.025)
     : finaleBoss ? campaign?.finaleBossSpeedMult ?? 1 : 1);
@@ -1046,7 +1128,7 @@ export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): En
     meleeRate: def.meleeRate,
     attackCooldown: 0.3,
     rangedAttackCooldown: 0.45,
-    bounty: def.bounty,
+    bounty: scaledBounty,
     livesCost: def.livesCost,
     radius: def.radius,
     engagedBySoldierId: null,
@@ -1400,6 +1482,7 @@ function damageEnemy(
     damageType,
     resisted,
     isCrit,
+    source,
     stackIndex,
   });
 

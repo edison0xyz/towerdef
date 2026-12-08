@@ -268,20 +268,24 @@ export function runHeadlessSim(
           }
         }
 
-        // 2. Upgrade existing towers
+        // 2. Upgrade existing towers (late-game skilled/balanced push towers into Lv.6+ Overcharge!)
         const maxDesiredLevel =
           archetype === 'lv2_spam'
             ? 2
             : archetype === 'skilled_tall'
-              ? 5
+              ? waveNum >= 8
+                ? 8
+                : 5
               : archetype === 'balanced'
-                ? Math.min(5, 2 + Math.floor(waveNum / 2))
+                ? waveNum >= 9
+                  ? 7
+                  : Math.min(5, 2 + Math.floor(waveNum / 2))
                 : Math.min(4, 1 + Math.floor((waveNum + 1) / 3));
 
-        // Tall player pushes core towers to Lv.4-5 first (highest level < max first); balanced/casual upgrade evenly
+        // Tall player pushes core towers to Lv.4-5 first, then Overcharges key DPS towers; balanced/casual upgrade evenly
         const upgradable = state.towers
           .filter((t) => t.level < maxDesiredLevel)
-          .sort((a, b) => (archetype === 'skilled_tall' ? b.level - a.level : a.level - b.level));
+          .sort((a, b) => (archetype === 'skilled_tall' ? (a.level < 5 && b.level < 5 ? b.level - a.level : a.level - b.level) : a.level - b.level));
 
         for (const t of upgradable) {
           if (canSpecializeTower(t)) {

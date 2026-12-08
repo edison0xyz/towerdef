@@ -31,6 +31,7 @@ import {
 } from '../rules/simulation.ts';
 import { closestPointOnAnyLane } from '../rules/path.ts';
 import type {
+  DamageBubbleMode,
   DifficultyId,
   GameState,
   HeroId,
@@ -49,7 +50,7 @@ import { drawProjectile } from '../render/entityRenderer.ts';
 import { preloadGameSprites, SpriteManager } from '../render/spriteManager.ts';
 import { EffectsManager } from '../render/effectsManager.ts';
 import { soundEngine } from '../audio/soundEngine.ts';
-import { loadProgress, recordRunResult, saveSelection } from '../rules/storage.ts';
+import { loadProgress, recordRunResult, saveDamageBubbleMode, saveSelection } from '../rules/storage.ts';
 import { setupRetinaCamera } from '../ui/typography.ts';
 
 export type InteractionMode =
@@ -110,7 +111,7 @@ export class BattleScene extends Phaser.Scene {
     this.spriteManager = new SpriteManager(this, this.state.mapId);
     this.projectileGraphics = this.add.graphics().setDepth(26);
     this.reticleGraphics = this.add.graphics().setDepth(30);
-    this.effects = new EffectsManager(this, worldScale);
+    this.effects = new EffectsManager(this, worldScale, loadProgress().damageBubbleMode);
     this.getTowerPopScaleBound = (id: number) => this.effects.getTowerPopScale(id);
 
     this.setupWorldInput();
@@ -411,6 +412,16 @@ export class BattleScene extends Phaser.Scene {
     this.events.emit('ui-changed');
   }
 
+  public getDamageBubbleMode(): DamageBubbleMode {
+    return this.effects.getDamageBubbleMode();
+  }
+
+  public setDamageBubbleMode(mode: DamageBubbleMode): void {
+    saveDamageBubbleMode(mode);
+    this.effects.setDamageBubbleMode(mode);
+    this.events.emit('damage-bubble-changed', mode);
+  }
+
   public restartGame(): void {
     const { mapId, difficulty } = this.state;
     const heroId = this.state.hero.heroId;
@@ -453,7 +464,9 @@ export class BattleScene extends Phaser.Scene {
         const spec = tower?.specialization ? TOWER_SPECIALIZATIONS[tower.specialization] : null;
         const accent = tower && tower.level >= 3 && spec ? spec.accentColor : def.accentColor;
         let label = `UPGRADE! Lv.${ev.level}`;
-        if (ev.level >= 5) {
+        if (ev.level >= 6) {
+          label = `⚡ OVERCHARGE Lv.${ev.level}!`;
+        } else if (ev.level === 5) {
           label = `ULTIMATE! ${spec ? spec.lv5Name : def.lv5Name ?? def.name}`;
         } else if (ev.level === 4) {
           label = `${spec ? spec.lv4Name : def.lv4Name ?? def.name} Lv.4!`;
@@ -557,7 +570,17 @@ export class BattleScene extends Phaser.Scene {
         this.effects.spawnHealPulse(ev.x, ev.y, ev.radius, ev.amount);
         break;
       case 'damage_dealt':
-        this.effects.spawnDamageNumber(ev.x, ev.y, ev.amount, ev.damageType, ev.resisted, ev.isCrit, ev.stackIndex, ev.enemyId);
+        this.effects.spawnDamageNumber(
+          ev.x,
+          ev.y,
+          ev.amount,
+          ev.damageType,
+          ev.resisted,
+          ev.isCrit,
+          ev.stackIndex,
+          ev.enemyId,
+          ev.source,
+        );
         if (ev.isCrit) soundEngine.playCritHit();
         break;
       case 'enemy_killed': {

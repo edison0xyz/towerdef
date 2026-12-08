@@ -27,6 +27,7 @@ import {
   getShinobiAuraSpeedMult,
   getTowerByPlot,
   getTowerStats,
+  getUpgradeCost,
   getWarriorRallyMult,
   isSoldierInspiredByHero,
   isTowerEmpoweredByShinobi,
@@ -324,7 +325,7 @@ test('all 7 campaign maps, multi-cave spawning (Caldera/Shadowmire/Citadel/Sunsc
   assert.ok(farMove && farMove.x > 1650 && farMove.y > 900, 'Hero should move freely across expanded grand-map coordinates');
 });
 
-test('campaign enemy health and speed climb on every map without changing Rampage scaling', () => {
+test('campaign enemy health and speed climb on every map while Rampage uses its own scaling', () => {
   for (const mapId of MAP_ORDER) {
     const map = getMapDef(mapId);
     for (let wave = 1; wave <= 10; wave++) {
@@ -643,8 +644,8 @@ test('Ice Lv4/5 has extended range, casts Frost Nova, and bounces Frost Bolt up 
     assert.equal(lv4Stats.bounceCount, 4, 'Ice Lv4 Frost Bolt should bounce 4 times (5 enemies total)');
     assert.equal(upgradeTower(state, ice.id), true);
     assert.equal(ice.level, 5);
-    assert.equal(upgradeTower(state, ice.id), false, 'Ice Lv5 should be max level');
     const lv5Stats = getTowerStats(ice);
+    assert.ok((getUpgradeCost(ice) ?? 0) > lv5Stats.cost * 1.5, 'Ice Lv5 should allow expensive Lv6+ Overcharge upgrades');
     assert.ok(lv5Stats.damage > lv4Stats.damage, 'Ice Lv5 should increase damage');
     assert.ok((lv5Stats.icicleFireRate ?? 0) > (lv4Stats.icicleFireRate ?? 0), 'Ice Lv5 should increase bolt attack speed');
     assert.ok((lv5Stats.critChance ?? 0) > (lv4Stats.critChance ?? 0), 'Ice Lv5 should increase crit rate');
@@ -1427,8 +1428,8 @@ test('Barracks scales from Lv.1 (2 infantry) to Lv.5 (10 lower-damage infantry),
     const lv4Stats = getTowerStats(barracks);
     assert.equal(upgradeTower(state, barracks.id), true); // Lv.5 -> Imperial Vanguard (10 elite troops + Royal Charge Ultimate)
     assert.equal(barracks.level, 5);
-    assert.equal(upgradeTower(state, barracks.id), false, 'Barracks Lv.5 should be standardized max level');
     const lv5Stats = getTowerStats(barracks);
+    assert.ok((getUpgradeCost(barracks) ?? 0) > lv5Stats.cost * 1.5, 'Barracks Lv.5 should expose expensive Lv.6+ Overcharge upgrade');
     assert.ok((lv5Stats.soldierDamage ?? 0) > (lv4Stats.soldierDamage ?? 0), 'Barracks Lv.5 should increase infantry damage');
     assert.ok((lv5Stats.soldierAttackRate ?? 0) > (lv4Stats.soldierAttackRate ?? 0), 'Barracks Lv.5 should increase attack speed');
     assert.ok((lv5Stats.critChance ?? 0) > (lv4Stats.critChance ?? 0), 'Barracks Lv.5 should increase crit rate');
@@ -1526,8 +1527,8 @@ test('100x stat scaling with variance, +1 tower upgrade level (speed/damage/crit
     assert.ok(getNextTowerStats(archer), 'Lv.4 specialized Archer should expose Lv.5 next stats');
     assert.equal(upgradeTower(state, archer.id), true, 'Lv.4 specialized Archer should upgrade to Lv.5');
     assert.equal(archer.level, 5);
-    assert.equal(upgradeTower(state, archer.id), false, 'Lv.5 Archer should be max level');
     const aLv5 = getTowerStats(archer);
+    assert.ok((getUpgradeCost(archer) ?? 0) > aLv5.cost * 1.5, 'Lv.5 Archer should expose expensive Lv.6+ Overcharge upgrade');
     assert.ok(aLv5.damage > aLv4.damage, 'Archer Lv.5 should increase damage');
     assert.ok(aLv5.fireRate > aLv4.fireRate, 'Archer Lv.5 should increase attack speed');
     assert.ok((aLv5.critChance ?? 0) > (aLv4.critChance ?? 0), 'Archer Lv.5 should increase critical rate');
@@ -1541,8 +1542,8 @@ test('100x stat scaling with variance, +1 tower upgrade level (speed/damage/crit
     const hLv4 = getTowerStats(hydra);
     assert.equal(upgradeTower(state, hydra.id), true, 'Lv.4 specialized Hydra should upgrade to Lv.5');
     assert.equal(hydra.level, 5);
-    assert.equal(upgradeTower(state, hydra.id), false, 'Lv.5 Hydra should be max level');
     const hLv5 = getTowerStats(hydra);
+    assert.ok((getUpgradeCost(hydra) ?? 0) > hLv5.cost * 1.5, 'Lv.5 Hydra should expose expensive Lv.6+ Overcharge upgrade');
     assert.ok(hLv5.damage > hLv4.damage && hLv5.fireRate > hLv4.fireRate && (hLv5.critChance ?? 0) > (hLv4.critChance ?? 0));
 
     // 3. Verify Archer Lv.5 Knockback Windblast: standardized 5s cooldown, pushes up to 6 enemies back along the lane!
@@ -1862,7 +1863,7 @@ test('Hero tuning (scaling crit, Radiant Cleave heal), 3-Hero Roster (Gerald/Lyr
     assert.ok(art1v1 * 4 > mage1v1 * 2.0, 'Artillery Tank Cannon Lv.5 4-mob AoE DPS must outclass Mage primary DPS');
     assert.ok(ice1v1 < mage1v1 * 0.55, 'Ice Lv.5 raw DPS should stay modest while compensating with stronger Freeze/Slow CC');
     assert.ok((iceLv5.freezeDuration ?? 0) >= 2.0 && (iceLv5.slowFactor ?? 0) >= 0.7, 'Ice Lv.5 should deliver strong freeze & slow CC');
-    assert.equal(GAME_VERSION, '3.0.0');
+    assert.equal(GAME_VERSION, '3.1.0');
 
     // 3f. Artillery Catapult & Lv.3-5 Cannons have the longest range; Tank Cannon Lv.4 bounces 3x + stuns + burns; Machine Cannon fires 3-shot rotary!
     for (let lv = 0; lv < 2; lv++) {
@@ -2225,4 +2226,76 @@ test('v3.0.0: Shinobi Lv.5+ Map-Wide Shadow Tempo Aura boosts Crit & Attack Spee
   } finally {
     setSimulationRng(() => Math.random());
   }
+});
+
+test('v3.1.0: Endless Lv.6+ Overcharge tower upgrades scale gold steeply & boost damage, late-game/Rampage HP scales steeply, and damage_dealt tags hero vs tower source', () => {
+  const state = createGameState('highlands', 'normal', 'ninja');
+  state.gold = 100000;
+  const plots = getMapDef('highlands').plots;
+  const lane = getMapLanes('highlands')[0];
+
+  // 1. Upgrade a Mage tower past Lv.5 -> Lv.6 -> Lv.7 -> Lv.8 and verify steep gold + strong damage scaling
+  const mage = buildTower(state, plots[0].id, 'mage')!;
+  for (let i = 0; i < 4; i++) assert.equal(upgradeTower(state, mage.id), true);
+  assert.equal(mage.level, 5);
+  const lv5Stats = getTowerStats(mage);
+  const lv6Cost = getUpgradeCost(mage);
+  assert.ok(lv6Cost !== null && lv6Cost > lv5Stats.cost * 1.5, `Lv.6 Overcharge cost (${lv6Cost}) must be much higher than Lv.5 (${lv5Stats.cost})`);
+
+  assert.equal(upgradeTower(state, mage.id), true);
+  assert.equal(mage.level, 6);
+  const lv6Stats = getTowerStats(mage);
+  assert.ok(lv6Stats.damage > lv5Stats.damage * 1.35, 'Lv.6 Overcharge must significantly increase tower damage');
+  assert.ok((lv6Stats.ultimateDamage ?? 0) > (lv5Stats.ultimateDamage ?? 0) * 1.35, 'Lv.6 Overcharge must scale ultimate damage');
+
+  const lv7Cost = getUpgradeCost(mage);
+  assert.ok(lv7Cost !== null && lv7Cost > lv6Cost * 1.4, 'Lv.7 cost must escalate steeply above Lv.6');
+  assert.equal(upgradeTower(state, mage.id), true);
+  assert.equal(upgradeTower(state, mage.id), true);
+  assert.equal(mage.level, 8);
+  const lv8Stats = getTowerStats(mage);
+  assert.ok(lv8Stats.damage > lv5Stats.damage * 2.4, 'Lv.8 Overcharge must deliver huge late-game damage');
+  assert.ok(getUpgradeCost(mage) !== null, 'Towers must remain endlessly upgradable past Lv.8');
+
+  // Also check Barracks Lv.6 Overcharge powers up all 10 soldiers cleanly!
+  const bar = buildTower(state, plots[1].id, 'barracks')!;
+  for (let i = 0; i < 4; i++) assert.equal(upgradeTower(state, bar.id), true);
+  const barLv5 = getTowerStats(bar);
+  assert.equal(upgradeTower(state, bar.id), true);
+  assert.equal(bar.level, 6);
+  const barLv6 = getTowerStats(bar);
+  assert.ok((barLv6.soldierDamage ?? 0) > (barLv5.soldierDamage ?? 0) * 1.35);
+  assert.ok((barLv6.soldierHp ?? 0) > (barLv5.soldierHp ?? 0) * 1.25);
+
+  // 2. Late-game Waves 8-10 and Rampage Mode mob HP & bounties scale steeply!
+  assert.equal(getWaveHpMultiplier(8), 3.165);
+  assert.equal(getWaveHpMultiplier(9), 6.4);
+  assert.ok(getWaveHpMultiplier(10) >= 8.0, `Wave 10 HP mult (${getWaveHpMultiplier(10)}) must be >= 8.0x`);
+  assert.ok(getWaveHpMultiplier(13) > getWaveHpMultiplier(10) * 2.5, 'Rampage HP must scale steeply past Wave 10');
+  state.currentWave = 10;
+  const w10Boss = spawnEnemy(state, 'dragon');
+  state.currentWave = 5;
+  const w5Boss = spawnEnemy(state, 'dragon');
+  assert.ok(w10Boss.maxHp > w5Boss.maxHp * 1.35, 'Wave 10 campaign bosses must have boosted late-game HP');
+  assert.ok(w10Boss.bounty > w5Boss.bounty * 1.5, 'Wave 10 enemies must grant higher late-game gold bounties');
+
+  // 3. damage_dealt events tag `source` so Hero hits stack up to 8 layers while tower hits cap at 3 layers
+  const near = closestPointOnPath(lane, mage.x, mage.y);
+  const target = spawnEnemy(state, 'troll');
+  target.hp = 900000;
+  target.maxHp = 900000;
+  target.pathDistance = near.distance;
+  target.x = near.x;
+  target.y = near.y;
+  state.hero.x = near.x + 12;
+  state.hero.y = near.y;
+  state.hero.rallyX = near.x + 12;
+  state.hero.rallyY = near.y;
+  state.hero.attackCooldown = 0;
+  mage.cooldown = 0;
+  drainEvents(state);
+  stepSimulation(state, 0.05);
+  const dmgEvents = drainEvents(state).filter((e) => e.type === 'damage_dealt');
+  assert.ok(dmgEvents.some((e) => e.source === 'hero'), 'Hero attacks must emit damage_dealt with source="hero"');
+  assert.ok(dmgEvents.some((e) => e.source === 'mage'), 'Tower attacks must emit damage_dealt with tower source');
 });
