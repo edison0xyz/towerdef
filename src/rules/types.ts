@@ -88,6 +88,10 @@ export interface TowerLevelStats {
   icicleDamage?: number;
   icicleFireRate?: number;
   icicleTargetCount?: number;
+  burstCount?: number;
+  bounceCount?: number;
+  bounceRadius?: number;
+  bounceDamageMult?: number;
   chainCount?: number;
   chainRadius?: number;
   chainFalloff?: number;
@@ -235,6 +239,8 @@ export interface TowerEntity {
   secondaryCooldown: number;
   fireAnim: number;
   aimAngle: number;
+  burstRemaining?: number;
+  burstTimer?: number;
   headCooldowns?: number[];
   headFireAnims?: number[];
   headAimAngles?: number[];
@@ -387,6 +393,13 @@ export interface ProjectileEntity {
   slowDuration?: number;
   burnDps?: number;
   burnDuration?: number;
+  stunDuration?: number;
+  bouncesRemaining?: number;
+  bounceRadius?: number;
+  bounceDamageMult?: number;
+  bounceLaneIndex?: number;
+  bouncePathDist?: number;
+  hitEnemyIds?: number[];
   speed: number;
   progress: number;
   flightDuration: number;
