@@ -98,9 +98,47 @@ import type {
 } from './types.ts';
 
 const SOLDIER_MOVE_SPEED = 132;
-// Reusable per-tick lookup maps (cleared in-place, zero GC allocation per tick)
+// Reusable per-tick lookup maps & spatial hash grid (cleared in-place, zero GC allocation per tick)
 const tickEnemyById = new Map<number, EnemyEntity>();
 const tickSoldierById = new Map<number, SoldierEntity>();
+
+const SPATIAL_CELL_SHIFT = 7; // 128px uniform cells
+const SPATIAL_KEY_STRIDE = 1024;
+const spatialGrid = new Map<number, EnemyEntity[]>();
+const spatialActiveKeys: number[] = [];
+let spatialSourceEnemies: EnemyEntity[] | null = null;
+const targetScoreScratch: { enemy: EnemyEntity; score: number }[] = [];
+
+function rebuildEnemySpatialGrid(enemies: EnemyEntity[]): void {
+  for (let i = 0; i < spatialActiveKeys.length; i++) {
+    const bucket = spatialGrid.get(spatialActiveKeys[i]);
+    if (bucket) bucket.length = 0;
+  }
+  spatialActiveKeys.length = 0;
+
+  if (enemies.length <= 16) {
+    spatialSourceEnemies = null;
+    return;
+  }
+
+  spatialSourceEnemies = enemies;
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (e.hp <= 0) continue;
+    const cx = (e.x >> SPATIAL_CELL_SHIFT) + 64;
+    const cy = (e.y >> SPATIAL_CELL_SHIFT) + 64;
+    const key = cy * SPATIAL_KEY_STRIDE + cx;
+    let bucket = spatialGrid.get(key);
+    if (!bucket) {
+      bucket = [];
+      spatialGrid.set(key, bucket);
+    }
+    if (bucket.length === 0) {
+      spatialActiveKeys.push(key);
+    }
+    bucket.push(e);
+  }
+}
 const SOLDIER_INTERCEPT_RADIUS = 66;
 const MELEE_ENGAGE_DISTANCE = 20;
 const SOLDIER_REGEN_DELAY = 3.5;
@@ -1561,6 +1599,22 @@ function damageSoldier(state: GameState, soldier: SoldierEntity, rawDamage: numb
   }
 }
 
+function scoreEnemyForTargeting(
+  enemy: EnemyEntity,
+  mode: TargetingMode,
+  dSq: number,
+  lanes?: { totalLength: number }[],
+): number {
+  if (mode === 'first') {
+    const len = lanes?.[enemy.laneIndex]?.totalLength ?? 1;
+    return lanes ? enemy.pathDistance / Math.max(1, len) : enemy.pathDistance;
+  }
+  if (mode === 'strongest') {
+    return enemy.hp * 1000 + enemy.pathDistance * 0.01;
+  }
+  return -dSq;
+}
+
 export function selectTowerTargets(
   enemies: EnemyEntity[],
   originX: number,
@@ -1572,30 +1626,66 @@ export function selectTowerTargets(
   lanes?: { totalLength: number }[],
 ): EnemyEntity[] {
   const rangeSq = range * range;
-  const scored: { enemy: EnemyEntity; score: number }[] = [];
+  let count = 0;
 
-  for (const enemy of enemies) {
-    if (enemy.hp <= 0) continue;
-    if (enemy.flying && !canHitFlying) continue;
+  const evalEnemy = (enemy: EnemyEntity) => {
+    if (enemy.hp <= 0) return;
+    if (enemy.flying && !canHitFlying) return;
     const dx = enemy.x - originX;
     const dy = enemy.y - originY;
     const dSq = dx * dx + dy * dy;
-    if (dSq > rangeSq) continue;
-
-    let score = 0;
-    if (mode === 'first') {
-      const len = lanes?.[enemy.laneIndex]?.totalLength ?? 1;
-      score = lanes ? enemy.pathDistance / Math.max(1, len) : enemy.pathDistance;
-    } else if (mode === 'strongest') {
-      score = enemy.hp * 1000 + enemy.pathDistance * 0.01;
+    if (dSq > rangeSq) return;
+    const score = scoreEnemyForTargeting(enemy, mode, dSq, lanes);
+    if (count < targetScoreScratch.length) {
+      targetScoreScratch[count].enemy = enemy;
+      targetScoreScratch[count].score = score;
     } else {
-      score = -dSq;
+      targetScoreScratch.push({ enemy, score });
     }
-    scored.push({ enemy, score });
+    count++;
+  };
+
+  if (spatialSourceEnemies === enemies && range < 640) {
+    const minCx = ((originX - range) >> SPATIAL_CELL_SHIFT) + 64;
+    const maxCx = ((originX + range) >> SPATIAL_CELL_SHIFT) + 64;
+    const minCy = ((originY - range) >> SPATIAL_CELL_SHIFT) + 64;
+    const maxCy = ((originY + range) >> SPATIAL_CELL_SHIFT) + 64;
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      const rowOffset = cy * SPATIAL_KEY_STRIDE;
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const bucket = spatialGrid.get(rowOffset + cx);
+        if (!bucket || bucket.length === 0) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          evalEnemy(bucket[i]);
+        }
+      }
+    }
+  } else {
+    for (let i = 0; i < enemies.length; i++) {
+      evalEnemy(enemies[i]);
+    }
   }
 
-  scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, maxTargets).map((s) => s.enemy);
+  // Partial selection sort for top maxTargets (avoids full O(n log n) sort & intermediate arrays!)
+  const take = Math.min(maxTargets, count);
+  const out: EnemyEntity[] = new Array(take);
+  for (let k = 0; k < take; k++) {
+    let bestIdx = k;
+    let bestScore = targetScoreScratch[k].score;
+    for (let j = k + 1; j < count; j++) {
+      if (targetScoreScratch[j].score > bestScore) {
+        bestScore = targetScoreScratch[j].score;
+        bestIdx = j;
+      }
+    }
+    if (bestIdx !== k) {
+      const tmp = targetScoreScratch[k];
+      targetScoreScratch[k] = targetScoreScratch[bestIdx];
+      targetScoreScratch[bestIdx] = tmp;
+    }
+    out[k] = targetScoreScratch[k].enemy;
+  }
+  return out;
 }
 
 export function selectTowerTarget(
@@ -1611,27 +1701,38 @@ export function selectTowerTarget(
   let bestEnemy: EnemyEntity | null = null;
   let bestScore = -Infinity;
 
-  for (let i = 0; i < enemies.length; i++) {
-    const enemy = enemies[i];
-    if (enemy.hp <= 0) continue;
-    if (enemy.flying && !canHitFlying) continue;
+  const evalEnemy = (enemy: EnemyEntity) => {
+    if (enemy.hp <= 0) return;
+    if (enemy.flying && !canHitFlying) return;
     const dx = enemy.x - originX;
     const dy = enemy.y - originY;
     const dSq = dx * dx + dy * dy;
-    if (dSq > rangeSq) continue;
-
-    let score: number;
-    if (mode === 'first') {
-      const len = lanes?.[enemy.laneIndex]?.totalLength ?? 1;
-      score = lanes ? enemy.pathDistance / Math.max(1, len) : enemy.pathDistance;
-    } else if (mode === 'strongest') {
-      score = enemy.hp * 1000 + enemy.pathDistance * 0.01;
-    } else {
-      score = -dSq;
-    }
+    if (dSq > rangeSq) return;
+    const score = scoreEnemyForTargeting(enemy, mode, dSq, lanes);
     if (score > bestScore) {
       bestScore = score;
       bestEnemy = enemy;
+    }
+  };
+
+  if (spatialSourceEnemies === enemies && range < 640) {
+    const minCx = ((originX - range) >> SPATIAL_CELL_SHIFT) + 64;
+    const maxCx = ((originX + range) >> SPATIAL_CELL_SHIFT) + 64;
+    const minCy = ((originY - range) >> SPATIAL_CELL_SHIFT) + 64;
+    const maxCy = ((originY + range) >> SPATIAL_CELL_SHIFT) + 64;
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      const rowOffset = cy * SPATIAL_KEY_STRIDE;
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const bucket = spatialGrid.get(rowOffset + cx);
+        if (!bucket || bucket.length === 0) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          evalEnemy(bucket[i]);
+        }
+      }
+    }
+  } else {
+    for (let i = 0; i < enemies.length; i++) {
+      evalEnemy(enemies[i]);
     }
   }
   return bestEnemy;
@@ -1763,12 +1864,13 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
   }
 
-  // Build O(1) entity lookup tables once per tick (eliminates O(N^2) .find() scans)
+  // Build O(1) entity lookup tables & spatial hash grid once per tick
   tickEnemyById.clear();
   for (let i = 0; i < state.enemies.length; i++) {
     const e = state.enemies[i];
     if (e.hp > 0) tickEnemyById.set(e.id, e);
   }
+  rebuildEnemySpatialGrid(state.enemies);
   tickSoldierById.clear();
   for (let i = 0; i < state.soldiers.length; i++) {
     const s = state.soldiers[i];
@@ -3596,6 +3698,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       state.events.push({ type: 'game_ended', status: 'victory', score: state.score, stars });
     }
   }
+  spatialSourceEnemies = null;
 }
 
 function hitEnemiesInLine(

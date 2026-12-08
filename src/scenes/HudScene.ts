@@ -98,6 +98,9 @@ export class HudScene extends Phaser.Scene {
   private lastWave = -1;
   private lastPaused: boolean | null = null;
   private lastSpeed: number | null = null;
+  private lastBossRenderKey = '';
+  private lastSpellRenderKey = '';
+  private lastSkullRenderKey = '';
   private isMuted = false;
 
   constructor() {
@@ -113,6 +116,9 @@ export class HudScene extends Phaser.Scene {
     this.lastWave = -1;
     this.lastPaused = null;
     this.lastSpeed = null;
+    this.lastBossRenderKey = '';
+    this.lastSpellRenderKey = '';
+    this.lastSkullRenderKey = '';
 
     this.createTopHud();
     this.createBossBar();
@@ -373,9 +379,17 @@ export class HudScene extends Phaser.Scene {
   private renderBossBar(state: GameState): void {
     const boss = state.enemies.find((e) => e.isBoss && e.hp > 0);
     if (!boss) {
-      this.bossBarContainer.setVisible(false);
+      if (this.bossBarContainer.visible) {
+        this.bossBarContainer.setVisible(false);
+        this.lastBossRenderKey = '';
+      }
       return;
     }
+    const hpRounded = Math.ceil(boss.hp);
+    const bossKey = `${boss.id}:${hpRounded}:${boss.maxHp}`;
+    if (bossKey === this.lastBossRenderKey) return;
+    this.lastBossRenderKey = bossKey;
+
     this.bossBarContainer.setVisible(true);
     const bossDef = ENEMY_DEFS[boss.type];
     const bossLabel = `${bossDef.name.toUpperCase()} BOSS`;
@@ -613,8 +627,16 @@ export class HudScene extends Phaser.Scene {
   }
 
   private renderSpells(state: GameState): void {
-    this.spellGraphics.clear();
     const mode = this.battle.interactionMode;
+    const spR = state.spells.reinforcements;
+    const spM = state.spells.meteor;
+    const hero = state.hero;
+    const modeTag = mode.kind === 'spell_target' ? `sp:${mode.spell}` : mode.kind;
+    const spellKey = `${modeTag}|${Math.ceil(spR.cooldownRemaining * 10)}|${Math.ceil(spM.cooldownRemaining * 10)}|${hero.alive ? 1 : 0}|${Math.ceil(hero.hp)}|${hero.maxHp}|${Math.floor(hero.xp)}|${hero.level}|${hero.weaponSpec ?? ''}|${Math.ceil(hero.respawnTimer * 10)}`;
+    if (spellKey === this.lastSpellRenderKey) return;
+    this.lastSpellRenderKey = spellKey;
+
+    this.spellGraphics.clear();
 
     const drawSpellBtn = (
       x: number,
@@ -964,8 +986,16 @@ export class HudScene extends Phaser.Scene {
 
     const baseScale = this.skullContainers.length >= 4 ? 0.84 : 1;
     const pulse = baseScale * (1 + Math.sin(this.time.now / 220) * 0.08);
-    this.skullContainers.forEach((container, idx) => {
+    for (const container of this.skullContainers) {
       container.setScale(pulse);
+    }
+
+    const cdTenths = state.waveCountdown !== null ? Math.ceil(state.waveCountdown * 10) : -1;
+    const skullKey = `${state.currentWave}:${cdTenths}:${this.skullContainers.length}`;
+    if (skullKey === this.lastSkullRenderKey) return;
+    this.lastSkullRenderKey = skullKey;
+
+    this.skullContainers.forEach((_container, idx) => {
       const g = this.skullGraphicsList[idx];
       const lbl = this.skullLabels[idx];
       g.clear();

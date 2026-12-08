@@ -46,7 +46,7 @@ import {
   drawBattlefieldMap,
   type MapAnimatedLayers,
 } from '../render/mapRenderer.ts';
-import { drawProjectile } from '../render/entityRenderer.ts';
+import { ProjectileRenderer } from '../render/entityRenderer.ts';
 import { preloadGameSprites, SpriteManager } from '../render/spriteManager.ts';
 import { EffectsManager } from '../render/effectsManager.ts';
 import { soundEngine } from '../audio/soundEngine.ts';
@@ -71,7 +71,7 @@ export class BattleScene extends Phaser.Scene {
   private spriteManager!: SpriteManager;
   private castleDamageFlash = 0;
   private rangeGraphics!: Phaser.GameObjects.Graphics;
-  private projectileGraphics!: Phaser.GameObjects.Graphics;
+  private projectileRenderer!: ProjectileRenderer;
   private reticleGraphics!: Phaser.GameObjects.Graphics;
   private effects!: EffectsManager;
   private getTowerPopScaleBound!: (id: number) => number;
@@ -109,7 +109,7 @@ export class BattleScene extends Phaser.Scene {
 
     this.rangeGraphics = this.add.graphics().setDepth(6);
     this.spriteManager = new SpriteManager(this, this.state.mapId);
-    this.projectileGraphics = this.add.graphics().setDepth(26);
+    this.projectileRenderer = new ProjectileRenderer(this);
     this.reticleGraphics = this.add.graphics().setDepth(30);
     this.effects = new EffectsManager(this, worldScale, loadProgress().damageBubbleMode);
     this.getTowerPopScaleBound = (id: number) => this.effects.getTowerPopScale(id);
@@ -124,6 +124,7 @@ export class BattleScene extends Phaser.Scene {
 
     this.events.once('shutdown', () => {
       this.spriteManager.destroy();
+      this.projectileRenderer.destroy();
       this.effects.destroy();
     });
   }
@@ -848,11 +849,8 @@ export class BattleScene extends Phaser.Scene {
       this.castleDamageFlash,
     );
 
-    // 3. Projectiles
-    this.projectileGraphics.clear();
-    for (const p of this.state.projectiles) {
-      drawProjectile(this.projectileGraphics, p);
-    }
+    // 3. Pooled WebGL-batched Projectiles
+    this.projectileRenderer.sync(this.state.projectiles);
 
     // 5. Targeting reticle for spells or rally point picking
     this.reticleGraphics.clear();
