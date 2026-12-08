@@ -25,6 +25,14 @@ import {
   HERO_ROSTER,
   HERO_WEAPON_DEFS,
   HYDRA_SPECIALIZATIONS,
+  LOOTBOX_BASE_INTERVAL,
+  LOOTBOX_BUFF_DURATION,
+  LOOTBOX_BUFF_MAX_DURATION,
+  LOOTBOX_DAMAGE_BONUS,
+  LOOTBOX_MAX_ACTIVE,
+  LOOTBOX_MIN_INTERVAL,
+  LOOTBOX_SPEED_BONUS,
+  LOOTBOX_TTL,
   METEOR_COOLDOWN,
   METEOR_DAMAGE,
   METEOR_FALL_DURATION,
@@ -68,6 +76,8 @@ import type {
   HeroId,
   HeroWeaponSpec,
   HydraSpecialization,
+  LootboxEntity,
+  LootboxRewardType,
   MapId,
   SoldierEntity,
   TargetingMode,
@@ -78,6 +88,9 @@ import type {
 } from './types.ts';
 
 const SOLDIER_MOVE_SPEED = 132;
+// Reusable per-tick lookup maps (cleared in-place, zero GC allocation per tick)
+const tickEnemyById = new Map<number, EnemyEntity>();
+const tickSoldierById = new Map<number, SoldierEntity>();
 const SOLDIER_INTERCEPT_RADIUS = 66;
 const MELEE_ENGAGE_DISTANCE = 20;
 const SOLDIER_REGEN_DELAY = 3.5;
@@ -255,6 +268,16 @@ export function createGameState(
     projectiles: [],
     pendingMeteors: [],
     burnZones: [],
+    lootboxes: [],
+    lootboxSpawnTimer: 24,
+    lootBuffs: {
+      attackSpeedTimer: 0,
+      attackSpeedBonus: 0,
+      damageTimer: 0,
+      damageBonus: 0,
+    },
+    lastLeakTime: -999,
+    lootboxesOpened: 0,
     spells: {
       reinforcements: {
         type: 'reinforcements',
@@ -1018,6 +1041,226 @@ function damageHero(state: GameState, rawDamage: number): void {
   }
 }
 
+export function getLootboxDamageMult(state: GameState): number {
+  return state.lootBuffs.damageTimer > 0 ? 1 + state.lootBuffs.damageBonus : 1;
+}
+
+export function getLootboxAttackSpeedMult(state: GameState): number {
+  return state.lootBuffs.attackSpeedTimer > 0 ? 1 + state.lootBuffs.attackSpeedBonus : 1;
+}
+
+/**
+ * Computes a smooth 0..1 struggle score from live battlefield state.
+ * Higher struggle accelerates random lootbox drops to help players stage comebacks.
+ */
+export function computePlayerStruggleScore(state: GameState): number {
+  const lanes = getMapLanes(state.mapId);
+  const lifeLossRatio = state.maxLives > 0 ? Math.max(0, 1 - state.lives / state.maxLives) : 0;
+  let score = lifeLossRatio * 0.65;
+
+  if (state.elapsedTime - state.lastLeakTime <= 15 && state.lastLeakTime >= 0) {
+    score += 0.3;
+  }
+  if (!state.hero.alive) {
+    score += 0.2;
+  }
+
+  let dangerCount = 0;
+  for (let i = 0; i < state.enemies.length; i++) {
+    const e = state.enemies[i];
+    if (e.hp <= 0) continue;
+    const lane = lanes[e.laneIndex];
+    if (lane && e.pathDistance / Math.max(1, lane.totalLength) >= 0.75) {
+      dangerCount++;
+      if (dangerCount >= 3) break;
+    }
+  }
+  score += Math.min(0.35, dangerCount * 0.14);
+  return Math.max(0, Math.min(1, score));
+}
+
+export function getLootboxSpawnInterval(state: GameState): number {
+  const struggle = computePlayerStruggleScore(state);
+  return LOOTBOX_BASE_INTERVAL - struggle * (LOOTBOX_BASE_INTERVAL - LOOTBOX_MIN_INTERVAL);
+}
+
+export function spawnRandomLootbox(
+  state: GameState,
+  forcedReward?: LootboxRewardType,
+): LootboxEntity | null {
+  if (state.status !== 'playing') return null;
+  if (state.lootboxes.length >= LOOTBOX_MAX_ACTIVE) return null;
+
+  const mapDef = getMapDef(state.mapId);
+  const worldScale = getMapWorldScale(state.mapId);
+  const worldW = getMapWorldWidth(state.mapId);
+  const worldH = getMapWorldHeight(state.mapId);
+  const minX = Math.max(120, Math.round(130 / worldScale));
+  const maxX = Math.min(worldW - 140, worldW - Math.round(130 / worldScale));
+  const minY = Math.max(92, Math.round(86 / worldScale));
+  const maxY = Math.min(worldH - 96, worldH - Math.round(88 / worldScale));
+  const dockMaxX = Math.round(315 / worldScale);
+  const dockMinY = Math.round(585 / worldScale);
+
+  let chosenX = worldW * 0.5;
+  let chosenY = worldH * 0.5;
+  let found = false;
+
+  for (let attempt = 0; attempt < 28; attempt++) {
+    const cx = minX + simulationRng() * Math.max(40, maxX - minX);
+    const cy = minY + simulationRng() * Math.max(40, maxY - minY);
+
+    // Stay clear of bottom-left spell/hero HUD dock
+    if (cx < dockMaxX && cy > dockMinY) continue;
+    // Stay clear of castle & caves
+    if (Math.hypot(cx - mapDef.castlePos.x, cy - mapDef.castlePos.y) < 120) continue;
+    let blocked = false;
+    for (const cave of mapDef.caves) {
+      if (Math.hypot(cx - cave.x, cy - cave.y) < 95) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+    // Stay clear of build plots so chests don't obscure tower clicks
+    for (const plot of mapDef.plots) {
+      if (Math.hypot(cx - plot.x, cy - plot.y) < 56) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+    // Spread out from other active lootboxes
+    for (const lb of state.lootboxes) {
+      if (Math.hypot(cx - lb.x, cy - lb.y) < 105) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+
+    chosenX = Math.round(cx);
+    chosenY = Math.round(cy);
+    found = true;
+    break;
+  }
+
+  if (!found) {
+    chosenX = Math.round(worldW * (0.35 + simulationRng() * 0.3));
+    chosenY = Math.round(worldH * (0.35 + simulationRng() * 0.3));
+  }
+
+  let reward: LootboxRewardType;
+  if (forcedReward) {
+    reward = forcedReward;
+  } else {
+    const r = simulationRng();
+    const struggle = computePlayerStruggleScore(state);
+    // Slightly higher gold & combat buff synergy when struggling
+    const goldThreshold = struggle >= 0.45 ? 0.34 : 0.38;
+    const speedThreshold = goldThreshold + 0.33;
+    reward = r < goldThreshold ? 'gold' : r < speedThreshold ? 'attack_speed' : 'damage';
+  }
+
+  const box: LootboxEntity = {
+    id: state.nextEntityId++,
+    x: chosenX,
+    y: chosenY,
+    reward,
+    age: 0,
+    ttl: LOOTBOX_TTL,
+  };
+  state.lootboxes.push(box);
+  state.events.push({ type: 'lootbox_spawned', id: box.id, x: box.x, y: box.y, reward: box.reward });
+  return box;
+}
+
+export function collectLootbox(
+  state: GameState,
+  lootboxId: number,
+): { reward: LootboxRewardType; goldAmount?: number; bonusPct?: number; duration?: number } | null {
+  if (state.status !== 'playing') return null;
+  const idx = state.lootboxes.findIndex((b) => b.id === lootboxId);
+  if (idx < 0) return null;
+  const box = state.lootboxes[idx];
+  state.lootboxes.splice(idx, 1);
+  state.lootboxesOpened += 1;
+
+  const struggle = computePlayerStruggleScore(state);
+  if (box.reward === 'gold') {
+    const waveNum = Math.max(1, state.currentWave);
+    const baseGold = 40 + waveNum * 8 + (state.rampageMode ? state.rampageTier * 10 : 0);
+    const goldAmount = Math.round(baseGold * (1 + struggle * 0.3));
+    state.gold += goldAmount;
+    state.events.push({
+      type: 'lootbox_opened',
+      id: box.id,
+      x: box.x,
+      y: box.y,
+      reward: 'gold',
+      goldAmount,
+    });
+    return { reward: 'gold', goldAmount };
+  }
+
+  if (box.reward === 'attack_speed') {
+    state.lootBuffs.attackSpeedBonus = LOOTBOX_SPEED_BONUS;
+    state.lootBuffs.attackSpeedTimer = Math.min(
+      LOOTBOX_BUFF_MAX_DURATION,
+      state.lootBuffs.attackSpeedTimer + LOOTBOX_BUFF_DURATION,
+    );
+    const bonusPct = Math.round(LOOTBOX_SPEED_BONUS * 100);
+    state.events.push({
+      type: 'lootbox_opened',
+      id: box.id,
+      x: box.x,
+      y: box.y,
+      reward: 'attack_speed',
+      bonusPct,
+      duration: Math.round(state.lootBuffs.attackSpeedTimer),
+    });
+    return { reward: 'attack_speed', bonusPct, duration: Math.round(state.lootBuffs.attackSpeedTimer) };
+  }
+
+  state.lootBuffs.damageBonus = LOOTBOX_DAMAGE_BONUS;
+  state.lootBuffs.damageTimer = Math.min(
+    LOOTBOX_BUFF_MAX_DURATION,
+    state.lootBuffs.damageTimer + LOOTBOX_BUFF_DURATION,
+  );
+  const bonusPct = Math.round(LOOTBOX_DAMAGE_BONUS * 100);
+  state.events.push({
+    type: 'lootbox_opened',
+    id: box.id,
+    x: box.x,
+    y: box.y,
+    reward: 'damage',
+    bonusPct,
+    duration: Math.round(state.lootBuffs.damageTimer),
+  });
+  return { reward: 'damage', bonusPct, duration: Math.round(state.lootBuffs.damageTimer) };
+}
+
+export function collectLootboxAt(
+  state: GameState,
+  x: number,
+  y: number,
+  hitRadius = 38,
+): { id: number; x: number; y: number; reward: LootboxRewardType; goldAmount?: number; bonusPct?: number; duration?: number } | null {
+  let best: LootboxEntity | null = null;
+  let bestD = hitRadius;
+  for (const lb of state.lootboxes) {
+    const d = Math.hypot(lb.x - x, lb.y - y);
+    if (d <= bestD) {
+      bestD = d;
+      best = lb;
+    }
+  }
+  if (!best) return null;
+  const res = collectLootbox(state, best.id);
+  if (!res) return null;
+  return { id: best.id, x: best.x, y: best.y, ...res };
+}
+
 function damageEnemy(
   state: GameState,
   enemy: EnemyEntity,
@@ -1030,9 +1273,10 @@ function damageEnemy(
   armorPierce = 0,
 ): void {
   if (enemy.hp <= 0) return;
+  const boostedRaw = rawDamage * getLootboxDamageMult(state);
   const effArmor = enemy.armor * (1 - Math.max(0, Math.min(1, armorPierce)));
   const { damage: postArmor, resisted } = computeDamageAfterArmor(
-    rawDamage,
+    boostedRaw,
     damageType,
     effArmor,
     enemy.magicResist,
@@ -1181,7 +1425,34 @@ export function selectTowerTarget(
   canHitFlying = true,
   lanes?: { totalLength: number }[],
 ): EnemyEntity | null {
-  return selectTowerTargets(enemies, originX, originY, range, mode, canHitFlying, 1, lanes)[0] ?? null;
+  const rangeSq = range * range;
+  let bestEnemy: EnemyEntity | null = null;
+  let bestScore = -Infinity;
+
+  for (let i = 0; i < enemies.length; i++) {
+    const enemy = enemies[i];
+    if (enemy.hp <= 0) continue;
+    if (enemy.flying && !canHitFlying) continue;
+    const dx = enemy.x - originX;
+    const dy = enemy.y - originY;
+    const dSq = dx * dx + dy * dy;
+    if (dSq > rangeSq) continue;
+
+    let score: number;
+    if (mode === 'first') {
+      const len = lanes?.[enemy.laneIndex]?.totalLength ?? 1;
+      score = lanes ? enemy.pathDistance / Math.max(1, len) : enemy.pathDistance;
+    } else if (mode === 'strongest') {
+      score = enemy.hp * 1000 + enemy.pathDistance * 0.01;
+    } else {
+      score = -dSq;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestEnemy = enemy;
+    }
+  }
+  return bestEnemy;
 }
 
 export function selectFirstTarget(
@@ -1308,6 +1579,18 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
   }
 
+  // Build O(1) entity lookup tables once per tick (eliminates O(N^2) .find() scans)
+  tickEnemyById.clear();
+  for (let i = 0; i < state.enemies.length; i++) {
+    const e = state.enemies[i];
+    if (e.hp > 0) tickEnemyById.set(e.id, e);
+  }
+  tickSoldierById.clear();
+  for (let i = 0; i < state.soldiers.length; i++) {
+    const s = state.soldiers[i];
+    if (s.hp > 0) tickSoldierById.set(s.id, s);
+  }
+
   // 3b. Burning Crater Zones (from Artillery & Hydra)
   for (let i = state.burnZones.length - 1; i >= 0; i--) {
     const bz = state.burnZones[i];
@@ -1315,9 +1598,13 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     bz.tickTimer -= dt;
     if (bz.tickTimer <= 0) {
       bz.tickTimer += 0.5;
-      for (const enemy of state.enemies) {
+      for (let j = 0; j < state.enemies.length; j++) {
+        const enemy = state.enemies[j];
         if (enemy.hp <= 0 || enemy.flying) continue;
-        if (Math.hypot(enemy.x - bz.x, enemy.y - bz.y) <= bz.radius + enemy.radius) {
+        const rSum = bz.radius + enemy.radius;
+        const bdx = enemy.x - bz.x;
+        const bdy = enemy.y - bz.y;
+        if (bdx * bdx + bdy * bdy <= rSum * rSum) {
           enemy.burnTimer = Math.max(enemy.burnTimer, 1.8);
           damageEnemy(state, enemy, bz.dps * 0.5, 'explosive', true, undefined, CRIT_CHANCE, bz.source ?? 'artillery');
         }
@@ -1328,13 +1615,45 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
   }
 
+  // 3c. Adaptive Random Battlefield Lootboxes & Active Buff Timers
+  if (state.lootBuffs.attackSpeedTimer > 0) {
+    state.lootBuffs.attackSpeedTimer = Math.max(0, state.lootBuffs.attackSpeedTimer - dt);
+    if (state.lootBuffs.attackSpeedTimer === 0) state.lootBuffs.attackSpeedBonus = 0;
+  }
+  if (state.lootBuffs.damageTimer > 0) {
+    state.lootBuffs.damageTimer = Math.max(0, state.lootBuffs.damageTimer - dt);
+    if (state.lootBuffs.damageTimer === 0) state.lootBuffs.damageBonus = 0;
+  }
+  for (let i = state.lootboxes.length - 1; i >= 0; i--) {
+    const lb = state.lootboxes[i];
+    lb.age += dt;
+    if (lb.age >= lb.ttl) {
+      state.lootboxes.splice(i, 1);
+    }
+  }
+  if (state.waveInProgress || state.enemies.length > 0 || state.rampageMode) {
+    const adaptiveInterval = getLootboxSpawnInterval(state);
+    // Clamp remaining timer down smoothly when player starts struggling mid-interval!
+    if (state.lootboxSpawnTimer > adaptiveInterval) {
+      state.lootboxSpawnTimer = adaptiveInterval;
+    }
+    state.lootboxSpawnTimer -= dt;
+    if (state.lootboxSpawnTimer <= 0) {
+      if (state.lootboxes.length < LOOTBOX_MAX_ACTIVE) {
+        spawnRandomLootbox(state);
+      }
+      state.lootboxSpawnTimer = getLootboxSpawnInterval(state) * (0.85 + simulationRng() * 0.3);
+    }
+  }
+
   // 4. Tower attacks (Archer, Ice Frost Nova + Icicle Spear, Mage Chain Lightning, Artillery)
+  const lootAtkDt = dt * getLootboxAttackSpeedMult(state);
   for (const tower of state.towers) {
     const def = TOWER_DEFS[tower.type];
     const stats = getTowerStats(tower);
 
-    tower.cooldown = Math.max(0, tower.cooldown - dt);
-    tower.secondaryCooldown = Math.max(0, tower.secondaryCooldown - dt);
+    tower.cooldown = Math.max(0, tower.cooldown - (tower.type === 'ice' ? dt : lootAtkDt));
+    tower.secondaryCooldown = Math.max(0, tower.secondaryCooldown - (tower.type === 'ice' ? lootAtkDt : dt));
     tower.fireAnim = Math.max(0, tower.fireAnim - dt * 2.8);
 
     // 4-0. Barracks — respawns fallen infantry up to Lv.1 (1) .. Lv.5 (5)
@@ -1535,7 +1854,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       const speed = stats.projectileSpeed ?? 540;
 
       for (let hIdx = 0; hIdx < headCount; hIdx++) {
-        tower.headCooldowns[hIdx] = Math.max(0, tower.headCooldowns[hIdx] - dt);
+        tower.headCooldowns[hIdx] = Math.max(0, tower.headCooldowns[hIdx] - lootAtkDt);
         tower.headFireAnims![hIdx] = Math.max(0, tower.headFireAnims![hIdx] - dt * 3.0);
         if (tower.headCooldowns[hIdx] > 0) continue;
 
@@ -2088,7 +2407,8 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       continue;
     }
 
-    const target = p.targetEnemyId !== null ? state.enemies.find((e) => e.id === p.targetEnemyId && e.hp > 0) : null;
+    const rawTarget = p.targetEnemyId !== null ? tickEnemyById.get(p.targetEnemyId) : undefined;
+    const target = rawTarget && rawTarget.hp > 0 ? rawTarget : null;
     if (target) {
       p.targetX = target.x;
       p.targetY = target.y - (target.flying ? 26 : 6);
@@ -2235,7 +2555,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
     s.hurtFlash = Math.max(0, s.hurtFlash - dt);
     s.attackAnim = Math.max(0, s.attackAnim - dt);
-    s.attackCooldown = Math.max(0, s.attackCooldown - dt);
+    s.attackCooldown = Math.max(0, s.attackCooldown - lootAtkDt);
     if (s.buffTimer && s.buffTimer > 0) {
       s.buffTimer = Math.max(0, s.buffTimer - dt);
     }
@@ -2249,24 +2569,31 @@ export function stepSimulation(state: GameState, rawDt: number): void {
       }
     }
 
-    let enemy = s.engagedEnemyId !== null ? state.enemies.find((e) => e.id === s.engagedEnemyId && e.hp > 0) : undefined;
+    const rawEngaged = s.engagedEnemyId !== null ? tickEnemyById.get(s.engagedEnemyId) : undefined;
+    let enemy = rawEngaged && rawEngaged.hp > 0 ? rawEngaged : undefined;
     if (!enemy) {
       s.engagedEnemyId = null;
       let candidate: EnemyEntity | undefined;
-      for (const e of state.enemies) {
+      const interceptSq = SOLDIER_INTERCEPT_RADIUS * SOLDIER_INTERCEPT_RADIUS;
+      for (let j = 0; j < state.enemies.length; j++) {
+        const e = state.enemies[j];
         if (e.hp <= 0 || e.flying || e.engagedBySoldierId !== null || e.engagedByHero) continue;
-        const dFromRally = Math.hypot(e.x - s.rallyX, e.y - s.rallyY);
-        if (dFromRally <= SOLDIER_INTERCEPT_RADIUS) {
+        const edx = e.x - s.rallyX;
+        const edy = e.y - s.rallyY;
+        if (edx * edx + edy * edy <= interceptSq) {
           if (!candidate || e.pathDistance > candidate.pathDistance) {
             candidate = e;
           }
         }
       }
       if (!candidate) {
-        for (const e of state.enemies) {
-          if (e.hp <= 0 || e.flying) continue;
-          const dFromRally = Math.hypot(e.x - s.rallyX, e.y - s.rallyY);
-          if (dFromRally <= SOLDIER_INTERCEPT_RADIUS * 0.85 && e.isBoss) {
+        const bossInterceptSq = (SOLDIER_INTERCEPT_RADIUS * 0.85) * (SOLDIER_INTERCEPT_RADIUS * 0.85);
+        for (let j = 0; j < state.enemies.length; j++) {
+          const e = state.enemies[j];
+          if (e.hp <= 0 || e.flying || !e.isBoss) continue;
+          const edx = e.x - s.rallyX;
+          const edy = e.y - s.rallyY;
+          if (edx * edx + edy * edy <= bossInterceptSq) {
             candidate = e;
             break;
           }
@@ -2559,10 +2886,8 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     }
 
     // Flying enemies never get blocked by ground units!
-    const blocker =
-      !e.flying && e.engagedBySoldierId !== null
-        ? state.soldiers.find((s) => s.id === e.engagedBySoldierId && s.hp > 0)
-        : undefined;
+    const rawBlocker = !e.flying && e.engagedBySoldierId !== null ? tickSoldierById.get(e.engagedBySoldierId) : undefined;
+    const blocker = rawBlocker && rawBlocker.hp > 0 ? rawBlocker : undefined;
     const heroBlocking = !e.flying && e.engagedByHero && state.hero.alive && state.hero.engagedEnemyId === e.id;
 
     if (heroBlocking || blocker) {
@@ -2613,6 +2938,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
     if (e.pathDistance >= lane.totalLength) {
       state.enemies.splice(i, 1);
       state.lives = Math.max(0, state.lives - e.livesCost);
+      state.lastLeakTime = state.elapsedTime;
       const endPt = lane.waypoints[lane.waypoints.length - 1];
       state.events.push({
         type: 'enemy_leaked',
@@ -2744,9 +3070,10 @@ function stepHero(state: GameState, dt: number): void {
   h.cleaveAnim = Math.max(0, h.cleaveAnim - dt);
   h.sweepAnim = Math.max(0, h.sweepAnim - dt);
   h.shadowAttackAnim = Math.max(0, h.shadowAttackAnim - dt);
-  h.attackCooldown = Math.max(0, h.attackCooldown - dt);
+  const heroAtkDt = dt * getLootboxAttackSpeedMult(state);
+  h.attackCooldown = Math.max(0, h.attackCooldown - heroAtkDt);
   h.cleaveCooldown = Math.max(0, h.cleaveCooldown - dt);
-  h.airAttackCooldown = Math.max(0, h.airAttackCooldown - dt);
+  h.airAttackCooldown = Math.max(0, h.airAttackCooldown - heroAtkDt);
 
   // Smooth Ninja Shadow Partner trailing position
   if (h.heroId === 'ninja') {

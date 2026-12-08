@@ -15,6 +15,7 @@ import {
   castMeteorStrike,
   castReinforcements,
   chooseHeroWeapon,
+  collectLootboxAt,
   commandHeroMove,
   createGameState,
   cycleTowerTargeting,
@@ -72,6 +73,7 @@ export class BattleScene extends Phaser.Scene {
   private projectileGraphics!: Phaser.GameObjects.Graphics;
   private reticleGraphics!: Phaser.GameObjects.Graphics;
   private effects!: EffectsManager;
+  private getTowerPopScaleBound!: (id: number) => number;
   private pointerWorld = { x: GAME_WIDTH / 2, y: GAME_HEIGHT / 2 };
   private uiClickConsumedAt = -1;
 
@@ -109,6 +111,7 @@ export class BattleScene extends Phaser.Scene {
     this.projectileGraphics = this.add.graphics().setDepth(26);
     this.reticleGraphics = this.add.graphics().setDepth(30);
     this.effects = new EffectsManager(this, worldScale);
+    this.getTowerPopScaleBound = (id: number) => this.effects.getTowerPopScale(id);
 
     this.setupWorldInput();
     if (!this.scene.isActive('hud')) {
@@ -195,6 +198,14 @@ export class BattleScene extends Phaser.Scene {
         } else {
           this.effects.spawnFloatingText(x, y - 12, 'Click on the road!', '#ff857a', 14, 24);
         }
+        return;
+      }
+
+      // Highest priority normal click: open a random battlefield Lootbox!
+      const lootHitR = Math.min(48, 36 / worldScale);
+      const lootRes = collectLootboxAt(this.state, x, y, lootHitR);
+      if (lootRes) {
+        this.events.emit('ui-changed');
         return;
       }
 
@@ -664,6 +675,43 @@ export class BattleScene extends Phaser.Scene {
       case 'spell_cast':
         if (ev.spell === 'reinforcements') soundEngine.playReinforcements();
         break;
+      case 'lootbox_spawned': {
+        const col = ev.reward === 'attack_speed' ? 0x38bdf8 : ev.reward === 'damage' ? 0xff6b35 : 0xffd24c;
+        this.effects.spawnBuildDust(ev.x, ev.y, col);
+        this.effects.spawnFloatingText(ev.x, ev.y - 24, 'Loot Chest!', '#ffe478', 13, 22);
+        soundEngine.playCoinChime();
+        break;
+      }
+      case 'lootbox_opened': {
+        if (ev.reward === 'gold') {
+          this.effects.spawnBuildDust(ev.x, ev.y, 0xffd24c);
+          this.effects.spawnFloatingText(ev.x, ev.y - 24, `+${ev.goldAmount ?? 0}g TREASURE!`, '#ffe159', 18, 42);
+          soundEngine.playCoinChime();
+        } else if (ev.reward === 'attack_speed') {
+          this.effects.spawnBuildDust(ev.x, ev.y, 0x38bdf8);
+          this.effects.spawnFloatingText(
+            ev.x,
+            ev.y - 24,
+            `⚡ +${ev.bonusPct ?? 20}% ATK SPEED (${ev.duration ?? 10}s)!`,
+            '#7ae7ff',
+            16,
+            42,
+          );
+          soundEngine.playUpgradeFanfare();
+        } else {
+          this.effects.spawnBuildDust(ev.x, ev.y, 0xff6b35);
+          this.effects.spawnFloatingText(
+            ev.x,
+            ev.y - 24,
+            `⚔ +${ev.bonusPct ?? 22}% DAMAGE (${ev.duration ?? 10}s)!`,
+            '#ff9f5a',
+            16,
+            42,
+          );
+          soundEngine.playHeroLevelUp();
+        }
+        break;
+      }
       case 'game_ended': {
         const won = ev.status === 'victory';
         if (won) soundEngine.playVictory();
@@ -744,7 +792,7 @@ export class BattleScene extends Phaser.Scene {
       selectedPlotId,
       selectedTowerId,
       this.interactionMode.kind === 'hero_move',
-      (id) => this.effects.getTowerPopScale(id),
+      this.getTowerPopScaleBound,
       this.castleDamageFlash,
     );
 

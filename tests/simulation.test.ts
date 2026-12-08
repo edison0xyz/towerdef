@@ -9,12 +9,18 @@ import {
   castMeteorStrike,
   castReinforcements,
   chooseHeroWeapon,
+  collectLootbox,
+  collectLootboxAt,
   commandHeroMove,
   computeDamageAfterArmor,
+  computePlayerStruggleScore,
   createGameState,
   cycleTowerTargeting,
   drainEvents,
   enterRampageMode,
+  getLootboxAttackSpeedMult,
+  getLootboxDamageMult,
+  getLootboxSpawnInterval,
   getNextTowerStats,
   getSellRefund,
   getTowerByPlot,
@@ -30,6 +36,7 @@ import {
   setBarracksRally,
   setSimulationRng,
   spawnEnemy,
+  spawnRandomLootbox,
   specializeArcherTower,
   specializeHydraTower,
   stepSimulation,
@@ -1859,6 +1866,81 @@ test('Hero tuning (scaling crit, Radiant Cleave heal), 3-Hero Roster (Gerald/Lyr
       stepSimulation(sTrack, 0.05);
     }
     assert.ok(sTrack.damageStats.spells > 0, 'Meteor damage must accrue to damageStats.spells');
+  } finally {
+    setSimulationRng(() => Math.random());
+  }
+});
+
+test('Random battlefield lootboxes grant gold, attack speed, or damage buffs and drop faster when struggling', () => {
+  setSimulationRng(() => 0.5);
+  try {
+    const state = createGameState('sunken_dunes', 'normal', 'gerald');
+    state.currentWave = 4;
+
+    // 1. Calm player (full lives, hero alive, no threats) -> base interval (~42s)
+    const calmStruggle = computePlayerStruggleScore(state);
+    const calmInterval = getLootboxSpawnInterval(state);
+    assert.equal(calmStruggle, 0, 'Full-health calm state should have 0 struggle score');
+    assert.ok(calmInterval >= 40, `Expected calm lootbox interval >= 40s, got ${calmInterval}`);
+
+    // 2. Struggling player (low lives + recent leak + hero dead + enemy near castle) -> up to 3x faster drop rate!
+    state.lives = 5;
+    state.lastLeakTime = state.elapsedTime;
+    state.hero.alive = false;
+    const lane0 = getMapLanes('sunken_dunes')[0];
+    const dangerMob = spawnEnemy(state, 'orc', 0);
+    dangerMob.pathDistance = lane0.totalLength * 0.85;
+    const highStruggle = computePlayerStruggleScore(state);
+    const fastInterval = getLootboxSpawnInterval(state);
+    assert.ok(highStruggle >= 0.85, `Expected high struggle score >= 0.85, got ${highStruggle}`);
+    assert.ok(fastInterval <= 18, `Expected struggling drop interval <= 18s, got ${fastInterval}`);
+    assert.ok(fastInterval < calmInterval * 0.45, 'Struggling players must receive lootboxes more than 2x faster');
+
+    // 3. Spawning lootboxes places them cleanly inside world bounds without overlapping plots
+    const goldBox = spawnRandomLootbox(state, 'gold')!;
+    assert.ok(goldBox, 'Should spawn a gold lootbox');
+    const plots = getMapDef('sunken_dunes').plots;
+    for (const p of plots) {
+      assert.ok(Math.hypot(goldBox.x - p.x, goldBox.y - p.y) >= 40, 'Lootbox should avoid overlapping build plots');
+    }
+
+    // 4. Clicking/collecting gold lootbox grants bonus gold and emits lootbox_opened
+    const goldBefore = state.gold;
+    drainEvents(state);
+    const goldRes = collectLootboxAt(state, goldBox.x + 8, goldBox.y - 6, 40);
+    assert.ok(goldRes && goldRes.reward === 'gold' && (goldRes.goldAmount ?? 0) >= 60);
+    assert.equal(state.gold, goldBefore + (goldRes!.goldAmount ?? 0));
+    assert.ok(drainEvents(state).some((e) => e.type === 'lootbox_opened' && e.reward === 'gold'));
+
+    // 5. Attack speed & damage lootboxes activate timed buffs that accelerate cooldowns & amplify damage
+    const spdBox = spawnRandomLootbox(state, 'attack_speed')!;
+    const dmgBox = spawnRandomLootbox(state, 'damage')!;
+    assert.ok(collectLootbox(state, spdBox.id)?.reward === 'attack_speed');
+    assert.ok(collectLootbox(state, dmgBox.id)?.reward === 'damage');
+    assert.ok(getLootboxAttackSpeedMult(state) >= 1.19, 'Attack speed lootbox must boost attack speed by +20%');
+    assert.ok(getLootboxDamageMult(state) >= 1.21, 'Damage lootbox must boost damage by +22%');
+
+    // Verify actual damage boost applies inside simulation (isolate dummy target)
+    state.enemies.length = 0;
+    const plot = plots[0];
+    const mage = buildTower(state, plot.id, 'mage')!;
+    const near = closestPointOnPath(lane0, plot.x, plot.y);
+    const dummy = spawnEnemy(state, 'troll', 0);
+    dummy.pathDistance = near.distance;
+    dummy.x = near.x;
+    dummy.y = near.y;
+    const baseDmg = getTowerStats(mage).damage;
+    const hpBefore = dummy.hp;
+    mage.cooldown = 0;
+    stepSimulation(state, 0.02);
+    const dealt = hpBefore - dummy.hp;
+    assert.ok(dealt > baseDmg * 1.12, `Expected lootbox-boosted Mage hit > ${Math.round(baseDmg * 1.12)}, got ${dealt}`);
+
+    // 6. Verify unclicked lootboxes expire cleanly after TTL
+    const expBox = spawnRandomLootbox(state, 'gold')!;
+    expBox.age = expBox.ttl - 0.02;
+    stepSimulation(state, 0.05);
+    assert.equal(state.lootboxes.some((b) => b.id === expBox.id), false, 'Expired lootbox should despawn');
   } finally {
     setSimulationRng(() => Math.random());
   }

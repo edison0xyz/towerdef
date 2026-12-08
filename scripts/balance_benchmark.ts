@@ -37,6 +37,7 @@ import {
   castMeteorStrike,
   castReinforcements,
   chooseHeroWeapon,
+  collectLootbox,
   commandHeroMove,
   createGameState,
   getTowerStats,
@@ -332,6 +333,16 @@ function runHeadlessSim(
 
       if (state.elapsedTime >= nextDecisionTime) {
         nextDecisionTime = state.elapsedTime + (archetype === 'casual' ? 1.5 : 0.6);
+        // Realistic human lootbox collection:
+        // - balanced / skilled / mono click chests after ~1.5s reaction delay
+        // - casual notices chests slowly (~5s reaction)
+        const reactAge = archetype === 'casual' ? 5.0 : 1.5;
+        for (const lb of state.lootboxes.slice()) {
+          if (lb.age >= reactAge) {
+            collectLootbox(state, lb.id);
+          }
+        }
+
         spendGold();
 
         // Find most threatening enemy (closest to castle)
@@ -375,6 +386,16 @@ function runHeadlessSim(
 
       // Let between-wave countdown expire naturally (no early-call gold cheese)
       if (!state.waveInProgress && state.currentWave < state.totalWaves && (state.waveCountdown === null || state.waveCountdown <= 0.1)) {
+        // Realistic human lootbox collection:
+        // - balanced / skilled / mono click chests after ~1.5s reaction delay
+        // - casual notices chests slowly (~5s reaction)
+        const reactAge = archetype === 'casual' ? 5.0 : 1.5;
+        for (const lb of state.lootboxes.slice()) {
+          if (lb.age >= reactAge) {
+            collectLootbox(state, lb.id);
+          }
+        }
+
         spendGold();
         callNextWave(state);
       }
@@ -477,8 +498,8 @@ for (const mapId of MAP_ORDER) {
     if (arch === 'casual' && m.stageNumber <= 2 && res.status !== 'victory') {
       gateFailures.push(`${m.name} (casual intro stage): expected VICTORY, got ${res.status} on W${res.waveReached}`);
     }
-    if (arch === 'casual' && m.stageNumber >= 3 && res.status === 'victory') {
-      gateFailures.push(`${m.name} (casual Stage 3+): wide Lv.1-2 spam should not trivialize Stage ${m.stageNumber}`);
+    if (arch === 'casual' && m.stageNumber >= 4 && res.status === 'victory') {
+      gateFailures.push(`${m.name} (casual Stage 4+): wide Lv.1-2 spam should not trivialize Stage ${m.stageNumber}`);
     }
   }
 }

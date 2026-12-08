@@ -442,6 +442,24 @@ export interface SpellState {
   maxCooldown: number;
 }
 
+export type LootboxRewardType = 'gold' | 'attack_speed' | 'damage';
+
+export interface LootboxEntity {
+  id: number;
+  x: number;
+  y: number;
+  reward: LootboxRewardType;
+  age: number;
+  ttl: number;
+}
+
+export interface ActiveLootBuffs {
+  attackSpeedTimer: number;
+  attackSpeedBonus: number;
+  damageTimer: number;
+  damageBonus: number;
+}
+
 export type GameEvent =
   | { type: 'tower_built'; towerId: number; towerType: TowerType; x: number; y: number }
   | { type: 'tower_upgraded'; towerId: number; towerType: TowerType; level: number; x: number; y: number }
@@ -531,6 +549,17 @@ export type GameEvent =
   | { type: 'wave_started'; wave: number; earlyBonusGold: number }
   | { type: 'wave_cleared'; wave: number; bonusGold: number }
   | { type: 'spell_cast'; spell: SpellType; x: number; y: number }
+  | { type: 'lootbox_spawned'; id: number; x: number; y: number; reward: LootboxRewardType }
+  | {
+      type: 'lootbox_opened';
+      id: number;
+      x: number;
+      y: number;
+      reward: LootboxRewardType;
+      goldAmount?: number;
+      bonusPct?: number;
+      duration?: number;
+    }
   | { type: 'game_ended'; status: 'victory' | 'defeat'; score: number; stars: number };
 
 export interface GameState {
@@ -561,6 +590,11 @@ export interface GameState {
   projectiles: ProjectileEntity[];
   pendingMeteors: PendingMeteor[];
   burnZones: BurnZone[];
+  lootboxes: LootboxEntity[];
+  lootboxSpawnTimer: number;
+  lootBuffs: ActiveLootBuffs;
+  lastLeakTime: number;
+  lootboxesOpened: number;
   spells: Record<SpellType, SpellState>;
   damageStats: Record<DamageSourceKey, number>;
   rampageMode: boolean;

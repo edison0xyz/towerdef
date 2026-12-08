@@ -59,6 +59,7 @@ export class HudScene extends Phaser.Scene {
   private bossBarGraphics!: Phaser.GameObjects.Graphics;
   private bossTitleText!: Phaser.GameObjects.Text;
   private bossHpText!: Phaser.GameObjects.Text;
+  private lootBuffText!: Phaser.GameObjects.Text;
 
   // Global spell buttons & Hero portrait (bottom-left)
   private spellGraphics!: Phaser.GameObjects.Graphics;
@@ -109,6 +110,7 @@ export class HudScene extends Phaser.Scene {
 
     this.createTopHud();
     this.createBossBar();
+    this.createLootBuffBanner();
     this.createSpellButtons();
     this.createHeroWeaponPicker();
     this.createNextWaveSkull();
@@ -137,6 +139,7 @@ export class HudScene extends Phaser.Scene {
       this.heroWeaponPicker.setVisible(state.status === 'playing' && canChooseHeroWeapon(state.hero));
       this.renderSkull(state);
       this.renderBossBar(state);
+      this.renderLootBuffBanner(state);
       this.startTipBanner.setVisible(state.currentWave === 0 && this.battle.interactionMode.kind === 'idle');
     };
     const onMuteSync = (muted: boolean) => {
@@ -390,7 +393,50 @@ export class HudScene extends Phaser.Scene {
     this.bossBarGraphics.fillRoundedRect(-w / 2, 0, w, h, 4);
     this.bossBarGraphics.fillStyle(barFill, 1);
     this.bossBarGraphics.fillRoundedRect(-w / 2, 0, w * ratio, h, 4);
-    this.bossHpText.setText(`${Math.ceil(boss.hp).toLocaleString()} / ${boss.maxHp.toLocaleString()}`);
+    const hpStr = `${Math.ceil(boss.hp).toLocaleString()} / ${boss.maxHp.toLocaleString()}`;
+    if (this.bossHpText.text !== hpStr) {
+      this.bossHpText.setText(hpStr);
+    }
+  }
+
+  private createLootBuffBanner(): void {
+    this.lootBuffText = this.add
+      .text(GAME_WIDTH / 2, 72, '', {
+        fontFamily: FONT_UI,
+        resolution: TEXT_RESOLUTION,
+        fontSize: '13px',
+        fontStyle: 'bold',
+        color: '#ffe478',
+        backgroundColor: 'rgba(18, 22, 28, 0.9)',
+        padding: { x: 12, y: 5 },
+      })
+      .setOrigin(0.5)
+      .setDepth(96)
+      .setVisible(false);
+  }
+
+  private renderLootBuffBanner(state: GameState): void {
+    const parts: string[] = [];
+    if (state.lootBuffs.attackSpeedTimer > 0) {
+      parts.push(`⚡ +${Math.round(state.lootBuffs.attackSpeedBonus * 100)}% ATK SPEED (${Math.ceil(state.lootBuffs.attackSpeedTimer)}s)`);
+    }
+    if (state.lootBuffs.damageTimer > 0) {
+      parts.push(`⚔ +${Math.round(state.lootBuffs.damageBonus * 100)}% DAMAGE (${Math.ceil(state.lootBuffs.damageTimer)}s)`);
+    }
+    if (parts.length === 0) {
+      this.lootBuffText.setVisible(false);
+      return;
+    }
+    const label = parts.join('   |   ');
+    if (this.lootBuffText.text !== label) {
+      this.lootBuffText.setText(label);
+    }
+    // Shift below Boss bar when a boss is active so they never overlap
+    const yPos = this.bossBarContainer.visible ? 108 : 72;
+    if (this.lootBuffText.y !== yPos) {
+      this.lootBuffText.setY(yPos);
+    }
+    this.lootBuffText.setVisible(true);
   }
 
   private createSpellButtons(): void {
@@ -591,7 +637,9 @@ export class HudScene extends Phaser.Scene {
         const h = 64 * frac;
         this.spellGraphics.fillStyle(0x0b0d10, 0.72);
         this.spellGraphics.fillRoundedRect(x - 32, y + 32 - h, 64, h, 8);
-        cdText.setText(`${Math.ceil(sp.cooldownRemaining)}s`).setVisible(true);
+        const cdStr = `${Math.ceil(sp.cooldownRemaining)}s`;
+        if (cdText.text !== cdStr) cdText.setText(cdStr);
+        cdText.setVisible(true);
       } else {
         cdText.setVisible(false);
       }
@@ -646,7 +694,10 @@ export class HudScene extends Phaser.Scene {
     this.spellGraphics.fillStyle(0xffd24c, 0.9);
     this.spellGraphics.fillRect(hx - 24, hy + 25, 48 * xpRatio, 2.5);
 
-    this.heroLevelText.setText(`Lv${h.level}`);
+    const lvStr = `Lv${h.level}`;
+    if (this.heroLevelText.text !== lvStr) {
+      this.heroLevelText.setText(lvStr);
+    }
     if (h.weaponSpec) {
       const badgeMap: Record<HeroWeaponSpec, { txt: string; bg: string }> = {
         greatsword: { txt: '2H SWD', bg: '#b45309' },
@@ -657,10 +708,10 @@ export class HudScene extends Phaser.Scene {
         claw: { txt: h.level >= 6 ? 'BLUE★' : 'CLAW', bg: '#0284c7' },
       };
       const b = badgeMap[h.weaponSpec];
-      this.heroWeaponBadge
-        .setText(b.txt)
-        .setBackgroundColor(b.bg)
-        .setVisible(true);
+      if (this.heroWeaponBadge.text !== b.txt) {
+        this.heroWeaponBadge.setText(b.txt).setBackgroundColor(b.bg);
+      }
+      this.heroWeaponBadge.setVisible(true);
     } else {
       this.heroWeaponBadge.setVisible(false);
     }
@@ -670,7 +721,9 @@ export class HudScene extends Phaser.Scene {
       const curH = 64 * frac;
       this.spellGraphics.fillStyle(0x0b0d10, 0.75);
       this.spellGraphics.fillRoundedRect(hx - 32, hy + 32 - curH, 64, curH, 8);
-      this.heroCdText.setText(`${Math.ceil(h.respawnTimer)}s`).setVisible(true);
+      const hCdStr = `${Math.ceil(h.respawnTimer)}s`;
+      if (this.heroCdText.text !== hCdStr) this.heroCdText.setText(hCdStr);
+      this.heroCdText.setVisible(true);
     } else {
       this.heroCdText.setVisible(false);
     }
@@ -680,15 +733,17 @@ export class HudScene extends Phaser.Scene {
 
     if (mode.kind === 'spell_target') {
       const name = mode.spell === 'reinforcements' ? 'Reinforcements (2 Soldiers)' : 'Meteor Strike (AoE Blast)';
-      this.modeHintText.setText(`Click the road to cast ${name} (Right-click or Esc to cancel)`).setVisible(true);
+      const hint = `Click the road to cast ${name} (Right-click or Esc to cancel)`;
+      if (this.modeHintText.text !== hint) this.modeHintText.setText(hint);
+      this.modeHintText.setVisible(true);
     } else if (mode.kind === 'barracks_rally') {
-      this.modeHintText
-        .setText('Click inside the blue circle to move Barracks soldiers (Right-click or Esc to cancel)')
-        .setVisible(true);
+      const hint = 'Click inside the blue circle to move Barracks soldiers (Right-click or Esc to cancel)';
+      if (this.modeHintText.text !== hint) this.modeHintText.setText(hint);
+      this.modeHintText.setVisible(true);
     } else if (mode.kind === 'hero_move') {
-      this.modeHintText
-        .setText(`Click anywhere on the map to move ${h.name} (Right-click or Esc to cancel)`)
-        .setVisible(true);
+      const hint = `Click anywhere on the map to move ${h.name} (Right-click or Esc to cancel)`;
+      if (this.modeHintText.text !== hint) this.modeHintText.setText(hint);
+      this.modeHintText.setVisible(true);
     } else {
       this.modeHintText.setVisible(false);
     }
@@ -2315,8 +2370,11 @@ export class HudScene extends Phaser.Scene {
       const secs = Math.floor(state.rampageElapsed);
       const mins = Math.floor(secs / 60);
       const rem = String(secs % 60).padStart(2, '0');
-      this.waveText.setText(`🔥 RAMP T${state.rampageTier} ${mins}:${rem}`);
-      this.waveText.setColor('#ff9f43');
+      const rampTxt = `🔥 RAMP T${state.rampageTier} ${mins}:${rem}`;
+      if (this.waveText.text !== rampTxt) {
+        this.waveText.setText(rampTxt);
+        this.waveText.setColor('#ff9f43');
+      }
       this.lastWave = -999;
     } else if (state.currentWave !== this.lastWave) {
       this.lastWave = state.currentWave;

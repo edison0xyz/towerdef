@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import type { EnemyEntity, GameState, HeroEntity, MapId, SoldierEntity, TowerEntity } from '../rules/types.ts';
 import { getMapDef } from '../rules/maps.ts';
-import { getTowerByPlot, isSoldierInspiredByHero, isTowerRalliedByWarrior } from '../rules/simulation.ts';
+import { isSoldierInspiredByHero, isTowerRalliedByWarrior } from '../rules/simulation.ts';
 
 export const SPRITE_KEYS = [
   'tower-archer-1',
@@ -109,6 +109,14 @@ export class SpriteManager {
   private enemySprites = new Map<number, Phaser.GameObjects.Image>();
   private soldierSprites = new Map<number, Phaser.GameObjects.Image>();
   private meteorSprites = new Map<number, Phaser.GameObjects.Image>();
+  private enemySpritePool: Phaser.GameObjects.Image[] = [];
+  private soldierSpritePool: Phaser.GameObjects.Image[] = [];
+  private meteorSpritePool: Phaser.GameObjects.Image[] = [];
+  private activeTowerIds = new Set<number>();
+  private activeSoldierIds = new Set<number>();
+  private activeEnemyIds = new Set<number>();
+  private activeMeteorIds = new Set<number>();
+  private occupiedPlotIds = new Set<string>();
   private caveSprites: Phaser.GameObjects.Image[] = [];
   private heroSprite: Phaser.GameObjects.Image;
   private shadowPartnerSprite: Phaser.GameObjects.Image;
@@ -186,12 +194,16 @@ export class SpriteManager {
       this.castleSprite.clearTint();
     }
 
-    // 0. Empty carved stone build plots
+    // 0. Empty carved stone build plots (O(T + P) via reusable Set instead of O(P * T))
     const mapDef = getMapDef(this.mapId);
+    this.occupiedPlotIds.clear();
+    for (let i = 0; i < state.towers.length; i++) {
+      this.occupiedPlotIds.add(state.towers[i].plotId);
+    }
     for (const plot of mapDef.plots) {
       const spr = this.plotSprites.get(plot.id);
       if (!spr) continue;
-      const occupied = Boolean(getTowerByPlot(state, plot.id));
+      const occupied = this.occupiedPlotIds.has(plot.id);
       spr.setVisible(!occupied);
       if (!occupied) {
         const isSelected = selectedPlotId === plot.id;
@@ -205,53 +217,55 @@ export class SpriteManager {
     }
 
     // 1. Towers
-    const activeTowerIds = new Set<number>();
+    this.activeTowerIds.clear();
     for (const tower of state.towers) {
-      activeTowerIds.add(tower.id);
+      this.activeTowerIds.add(tower.id);
       const rallied = isTowerRalliedByWarrior(state, tower.type);
       this.syncTower(tower, timeSec, tower.id === selectedTowerId, getTowerPopScale(tower.id), rallied);
     }
     for (const [id, spr] of this.towerSprites.entries()) {
-      if (!activeTowerIds.has(id)) {
+      if (!this.activeTowerIds.has(id)) {
         spr.destroy();
         this.towerSprites.delete(id);
       }
     }
 
-    // 2. Soldiers (from Reinforcements spell)
-    const activeSoldierIds = new Set<number>();
+    // 2. Soldiers (pooled sprites)
+    this.activeSoldierIds.clear();
     for (const soldier of state.soldiers) {
-      activeSoldierIds.add(soldier.id);
+      this.activeSoldierIds.add(soldier.id);
       const inspired = isSoldierInspiredByHero(state, soldier);
       this.syncSoldier(soldier, inspired);
     }
     for (const [id, spr] of this.soldierSprites.entries()) {
-      if (!activeSoldierIds.has(id)) {
-        spr.destroy();
+      if (!this.activeSoldierIds.has(id)) {
+        spr.setVisible(false).clearTint();
+        this.soldierSpritePool.push(spr);
         this.soldierSprites.delete(id);
       }
     }
 
-    // 3. Hero (Sir Gerald with sword-fighting animations!)
+    // 3. Hero
     this.syncHero(state.hero, timeSec, heroSelected);
 
-    // 4. Monsters (multi-pose walking + chilled frost visuals!)
-    const activeEnemyIds = new Set<number>();
+    // 4. Monsters (pooled sprites)
+    this.activeEnemyIds.clear();
     for (const enemy of state.enemies) {
-      activeEnemyIds.add(enemy.id);
+      this.activeEnemyIds.add(enemy.id);
       this.syncEnemy(enemy, timeSec);
     }
     for (const [id, spr] of this.enemySprites.entries()) {
-      if (!activeEnemyIds.has(id)) {
-        spr.destroy();
+      if (!this.activeEnemyIds.has(id)) {
+        spr.setVisible(false).clearTint();
+        this.enemySpritePool.push(spr);
         this.enemySprites.delete(id);
       }
     }
 
-    // 5. Hand-painted Falling Meteors
-    const activeMeteorIds = new Set<number>();
+    // 5. Hand-painted Falling Meteors (pooled sprites)
+    this.activeMeteorIds.clear();
     for (const m of state.pendingMeteors) {
-      activeMeteorIds.add(m.id);
+      this.activeMeteorIds.add(m.id);
       const t = Math.min(1, m.elapsed / m.duration);
       const startX = m.targetX - 210;
       const startY = m.targetY - 410;
@@ -260,7 +274,12 @@ export class SpriteManager {
 
       let spr = this.meteorSprites.get(m.id);
       if (!spr) {
-        spr = this.scene.add.image(curX, curY, 'fx-meteor').setDepth(34);
+        const pooled = this.meteorSpritePool.pop();
+        if (pooled) {
+          spr = pooled.setPosition(curX, curY).setVisible(true).setDepth(34);
+        } else {
+          spr = this.scene.add.image(curX, curY, 'fx-meteor').setDepth(34);
+        }
         this.meteorSprites.set(m.id, spr);
       }
       spr.setPosition(curX, curY);
@@ -276,8 +295,9 @@ export class SpriteManager {
       this.groundFxGraphics.fillEllipse(m.targetX, m.targetY + 4, 24 + t * 44, 12 + t * 22);
     }
     for (const [id, spr] of this.meteorSprites.entries()) {
-      if (!activeMeteorIds.has(id)) {
-        spr.destroy();
+      if (!this.activeMeteorIds.has(id)) {
+        spr.setVisible(false);
+        this.meteorSpritePool.push(spr);
         this.meteorSprites.delete(id);
       }
     }
@@ -329,6 +349,68 @@ export class SpriteManager {
       this.groundFxGraphics.fillEllipse(bz.x, bz.y + 4, rx * 0.45, ry * 0.45);
       this.groundFxGraphics.lineStyle(2.0, 0xff7b29, 0.58 * fade * pulse);
       this.groundFxGraphics.strokeEllipse(bz.x, bz.y + 4, rx * 1.92, ry * 1.92);
+    }
+
+    // 5c. Random Battlefield Lootboxes (clickable treasure chests with pulsing aura & sparkles)
+    for (const lb of state.lootboxes) {
+      const rem = lb.ttl - lb.age;
+      // Blink rapidly in final 4.5s to signal imminent despawn
+      const blink = rem < 4.5 ? (Math.sin(timeSec * 18) > -0.25 ? 1 : 0.32) : 1;
+      const popIn = Math.min(1, lb.age / 0.24);
+      const bob = Math.sin(timeSec * 5.2 + lb.id * 1.7) * 3.5;
+      const pulse = 0.8 + Math.sin(timeSec * 6.5 + lb.id) * 0.2;
+      const glowColor =
+        lb.reward === 'attack_speed' ? 0x38bdf8 : lb.reward === 'damage' ? 0xff6b35 : 0xffd24c;
+
+      // Ground halo beacon
+      this.groundFxGraphics.fillStyle(glowColor, 0.2 * pulse * blink);
+      this.groundFxGraphics.fillEllipse(lb.x, lb.y + 8, 56 * popIn, 32 * popIn);
+      this.groundFxGraphics.lineStyle(2.2, glowColor, 0.85 * pulse * blink);
+      this.groundFxGraphics.strokeEllipse(lb.x, lb.y + 8, (46 + pulse * 10) * popIn, (26 + pulse * 6) * popIn);
+
+      // Soft ground shadow
+      const ug = this.unitHudGraphics;
+      ug.fillStyle(0x100b08, 0.48 * blink);
+      ug.fillEllipse(lb.x, lb.y + 10, 34 * popIn, 14 * popIn);
+
+      // Hand-drawn wooden & gold-banded treasure chest
+      const cx = lb.x;
+      const cy = lb.y - 2 + bob;
+      const w = 30 * popIn;
+      const h = 22 * popIn;
+
+      // Subtle rising light beam
+      ug.fillStyle(glowColor, 0.14 * pulse * blink);
+      ug.fillTriangle(cx - w * 0.45, cy - 2, cx + w * 0.45, cy - 2, cx, cy - 36 * popIn);
+
+      // Chest body (rich mahogany)
+      ug.fillStyle(0x6b3a1e, blink);
+      ug.fillRoundedRect(cx - w * 0.5, cy - h * 0.25, w, h * 0.72, 4);
+      // Chest arched lid (warmer chestnut)
+      ug.fillStyle(0x8c4f28, blink);
+      ug.fillRoundedRect(cx - w * 0.53, cy - h * 0.68, w * 1.06, h * 0.5, 5);
+      // Gold trim bands & border
+      ug.lineStyle(2.2, 0xffd24c, blink);
+      ug.strokeRoundedRect(cx - w * 0.5, cy - h * 0.25, w, h * 0.72, 4);
+      ug.strokeRoundedRect(cx - w * 0.53, cy - h * 0.68, w * 1.06, h * 0.5, 5);
+      // Vertical gold straps
+      ug.fillStyle(0xf5c443, blink);
+      ug.fillRect(cx - w * 0.28, cy - h * 0.68, 3.2 * popIn, h * 1.14);
+      ug.fillRect(cx + w * 0.28 - 3.2 * popIn, cy - h * 0.68, 3.2 * popIn, h * 1.14);
+      // Center lock clasp tinted by subtle aura
+      ug.fillStyle(0x1b140d, blink);
+      ug.fillRoundedRect(cx - 4.5 * popIn, cy - h * 0.28, 9 * popIn, 8.5 * popIn, 2);
+      ug.fillStyle(glowColor, blink);
+      ug.fillCircle(cx, cy - h * 0.08, 3.0 * popIn);
+
+      // Orbiting shimmer sparkles
+      for (let sp = 0; sp < 3; sp++) {
+        const a = timeSec * 3.1 + lb.id + (sp * Math.PI * 2) / 3;
+        const sx = cx + Math.cos(a) * 20 * popIn;
+        const sy = cy - 4 + Math.sin(a) * 11 * popIn;
+        ug.fillStyle(0xfff6c2, 0.9 * blink);
+        ug.fillCircle(sx, sy, 2.2);
+      }
     }
   }
 
@@ -672,7 +754,12 @@ export class SpriteManager {
   private syncSoldier(s: SoldierEntity, inspired: boolean): void {
     let spr = this.soldierSprites.get(s.id);
     if (!spr) {
-      spr = this.scene.add.image(s.x, s.y + 6, 'ally-soldier').setOrigin(0.5, 0.92);
+      const pooled = this.soldierSpritePool.pop();
+      if (pooled) {
+        spr = pooled.setPosition(s.x, s.y + 6).setOrigin(0.5, 0.92).setAlpha(1).setRotation(0).clearTint().setVisible(true);
+      } else {
+        spr = this.scene.add.image(s.x, s.y + 6, 'ally-soldier').setOrigin(0.5, 0.92);
+      }
       this.soldierSprites.set(s.id, spr);
     }
 
@@ -981,7 +1068,19 @@ export class SpriteManager {
 
     let spr = this.enemySprites.get(e.id);
     if (!spr) {
-      spr = this.scene.add.image(e.x, e.y + 6, texKey).setOrigin(0.5, e.flying ? 0.55 : 0.92);
+      const pooled = this.enemySpritePool.pop();
+      if (pooled) {
+        if (pooled.texture.key !== texKey) pooled.setTexture(texKey);
+        spr = pooled
+          .setPosition(e.x, e.y + 6)
+          .setOrigin(0.5, e.flying ? 0.55 : 0.92)
+          .setAlpha(1)
+          .setRotation(0)
+          .clearTint()
+          .setVisible(true);
+      } else {
+        spr = this.scene.add.image(e.x, e.y + 6, texKey).setOrigin(0.5, e.flying ? 0.55 : 0.92);
+      }
       this.enemySprites.set(e.id, spr);
     } else if (spr.texture.key !== texKey) {
       spr.setTexture(texKey);
@@ -1364,6 +1463,12 @@ export class SpriteManager {
     for (const s of this.enemySprites.values()) s.destroy();
     for (const s of this.soldierSprites.values()) s.destroy();
     for (const s of this.meteorSprites.values()) s.destroy();
+    for (const s of this.enemySpritePool) s.destroy();
+    for (const s of this.soldierSpritePool) s.destroy();
+    for (const s of this.meteorSpritePool) s.destroy();
+    this.enemySpritePool.length = 0;
+    this.soldierSpritePool.length = 0;
+    this.meteorSpritePool.length = 0;
     this.plotSprites.clear();
     this.towerSprites.clear();
     this.enemySprites.clear();

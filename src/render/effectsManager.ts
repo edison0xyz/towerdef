@@ -312,6 +312,10 @@ export class EffectsManager {
   // Pooled additive glow/flame/plasma & normal smoke/mist volumetric sprites!
   private additivePool: VolumetricSprite[] = [];
   private vaporPool: VolumetricSprite[] = [];
+  private additiveCursor = 0;
+  private vaporCursor = 0;
+  private corpseSpritePool: Phaser.GameObjects.Image[] = [];
+  private blastSpritePool: Phaser.GameObjects.Image[] = [];
   private fxTimeSec = 0;
   private ambientTimer = 0;
   private trailTimer = 0;
@@ -333,9 +337,22 @@ export class EffectsManager {
   private acquireVolumetric(additive: boolean, texKey: string, depth: number): VolumetricSprite {
     const pool = additive ? this.additivePool : this.vaporPool;
     const cap = additive ? MAX_ADDITIVE_SPRITES : MAX_VAPOR_SPRITES;
-    let slot = pool.find((s) => !s.active);
+    const len = pool.length;
+    let slot: VolumetricSprite | undefined;
+    if (len > 0) {
+      const start = (additive ? this.additiveCursor : this.vaporCursor) % len;
+      for (let i = 0; i < len; i++) {
+        const idx = (start + i) % len;
+        if (!pool[idx].active) {
+          slot = pool[idx];
+          if (additive) this.additiveCursor = (idx + 1) % len;
+          else this.vaporCursor = (idx + 1) % len;
+          break;
+        }
+      }
+    }
     if (!slot) {
-      if (pool.length < cap) {
+      if (len < cap) {
         const sprite = this.scene.add
           .image(-999, -999, texKey)
           .setVisible(false)
@@ -366,7 +383,11 @@ export class EffectsManager {
         };
         pool.push(slot);
       } else {
-        slot = pool.reduce((oldest, cur) => (cur.life < oldest.life ? cur : oldest), pool[0]);
+        let oldest = pool[0];
+        for (let i = 1; i < len; i++) {
+          if (pool[i].life < oldest.life) oldest = pool[i];
+        }
+        slot = oldest;
       }
     }
     if (slot.sprite.texture.key !== texKey) {
@@ -1713,10 +1734,19 @@ export class EffectsManager {
     }
 
     if (this.scene.textures.exists('fx-explosion')) {
-      const blast = this.scene.add
-        .image(x, y - 6, 'fx-explosion')
-        .setDepth(36)
-        .setAngle((Math.random() - 0.5) * 40);
+      const pooledBlast = this.blastSpritePool.pop();
+      const blast = pooledBlast
+        ? pooledBlast
+            .setPosition(x, y - 6)
+            .setDepth(36)
+            .setAngle((Math.random() - 0.5) * 40)
+            .setAlpha(1)
+            .clearTint()
+            .setVisible(true)
+        : this.scene.add
+            .image(x, y - 6, 'fx-explosion')
+            .setDepth(36)
+            .setAngle((Math.random() - 0.5) * 40);
       if (isFireblast) {
         blast.setTint(0xff9c42);
       }
@@ -2005,7 +2035,10 @@ export class EffectsManager {
     if (this.scene.textures.exists(texKey)) {
       if (this.corpses.length >= MAX_CORPSES) {
         const old = this.corpses.shift();
-        old?.sprite.destroy();
+        if (old) {
+          old.sprite.setVisible(false).clearTint();
+          this.corpseSpritePool.push(old.sprite);
+        }
       }
       const scale =
         enemyType === 'goblin'
@@ -2035,13 +2068,29 @@ export class EffectsManager {
                                 : enemyType === 'elderdragon' || enemyType === 'voiddragon'
                                   ? 0.74
                                   : 0.66;
-      const spr = this.scene.add
-        .image(x, y + 6, texKey)
-        .setOrigin(0.5, 0.78)
-        .setScale(scale, scale)
-        .setFlipX(facing < 0)
-        .setTint(enemyType === 'golem' ? 0x5c4742 : 0x705454)
-        .setDepth(5);
+      const pooledCorpse = this.corpseSpritePool.pop();
+      let spr: Phaser.GameObjects.Image;
+      if (pooledCorpse) {
+        if (pooledCorpse.texture.key !== texKey) pooledCorpse.setTexture(texKey);
+        spr = pooledCorpse
+          .setPosition(x, y + 6)
+          .setOrigin(0.5, 0.78)
+          .setAngle(0)
+          .setScale(scale, scale)
+          .setFlipX(facing < 0)
+          .setAlpha(1)
+          .setTint(enemyType === 'golem' ? 0x5c4742 : 0x705454)
+          .setDepth(5)
+          .setVisible(true);
+      } else {
+        spr = this.scene.add
+          .image(x, y + 6, texKey)
+          .setOrigin(0.5, 0.78)
+          .setScale(scale, scale)
+          .setFlipX(facing < 0)
+          .setTint(enemyType === 'golem' ? 0x5c4742 : 0x705454)
+          .setDepth(5);
+      }
       const corpseLife = isBoss ? 24 : 14;
       this.corpses.push({
         sprite: spr,
@@ -2307,7 +2356,8 @@ export class EffectsManager {
       const c = this.corpses[i];
       c.life -= realDt;
       if (c.life <= 0) {
-        c.sprite.destroy();
+        c.sprite.setVisible(false).clearTint();
+        this.corpseSpritePool.push(c.sprite);
         this.corpses.splice(i, 1);
         continue;
       }
@@ -2451,7 +2501,8 @@ export class EffectsManager {
       const b = this.blastSprites[i];
       b.life -= realDt;
       if (b.life <= 0) {
-        b.sprite.destroy();
+        b.sprite.setVisible(false).clearTint();
+        this.blastSpritePool.push(b.sprite);
         this.blastSprites.splice(i, 1);
         continue;
       }
@@ -3057,6 +3108,10 @@ export class EffectsManager {
     stepPool(this.vaporPool);
     stepPool(this.additivePool);
 
+    // Enforce soft particle cap so Rampage hordes stay smooth
+    if (this.particles.length > 340) {
+      this.particles.splice(0, this.particles.length - 340);
+    }
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= realDt;
@@ -3119,6 +3174,10 @@ export class EffectsManager {
     }
     for (const b of this.blastSprites) b.sprite.destroy();
     for (const c of this.corpses) c.sprite.destroy();
+    for (const s of this.blastSpritePool) s.destroy();
+    for (const s of this.corpseSpritePool) s.destroy();
+    this.blastSpritePool = [];
+    this.corpseSpritePool = [];
     for (const s of this.additivePool) s.sprite.destroy();
     for (const s of this.vaporPool) s.sprite.destroy();
     this.labelPool = [];

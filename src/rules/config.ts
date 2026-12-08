@@ -46,6 +46,8 @@ export const CHANGELOG: ChangelogEntry[] = [
       'Added Stage 6 — Sunscorch Labyrinth (Desert Canyon biome): 3-cave dual-crossroads braided desert maze with 24 build plots, ~2× longer winding routes, tougher enemies, and 10 custom waves culminating in a Magma Golem & Elder Dragon assault.',
       'Added Stage 7 — Stormspire Sanctum (Storm Highlands biome): massive 4-cave triple-nexus spiral fortress with 28 build plots, sprawling long lanes, fortified high-HP armies, and 10 siege waves culminating in an Abyssal Void Dragon + Elder Dragon cataclysm.',
       'Calibrated wave HP scaling, Obsidian Citadel economy, and Sunscorch/Stormspire wave pacing against an automated empirical balance benchmark (npm run benchmark) so every map is fair and beatable with upgraded mixed defenses without allowing mono-tower spam.',
+      'Added random battlefield Lootboxes across every map that unlock bonus gold, +20% attack speed, or +22% damage buffs — with an adaptive drop-rate director that spawns crates up to 3× faster when a player is struggling.',
+      'Performance optimizations: O(1) per-tick entity indexing & zero-alloc single-target selection in simulation, sprite pooling for enemies/soldiers/meteors/corpses/blasts, rotating VFX pool cursors, and dirty-checked Canvas2D HUD text updates.',
       'Rebalanced tower identities: Mage & Archers excel at high single-target DPS, Artillery has the longest range and fires slow heavy blasts (upgrading to 3-shot bouncing stun salvos at Lv.4+), Ice fires Frost Bolts from Lv.1 (bouncing up to 5 slowed enemies at Lv.4+) alongside Frost Nova, Hydra specializes in AoE fire burn, and Barracks deploys twice as many soldiers per level with doubled rally range and lower per-soldier damage.',
       'Added a dedicated Hero Selection screen before battle and refined onboarding text across the title screen and HUD.',
       'Upgraded Kage (Base, Dual Katana, Claw) and Sir Gerald (Greatsword) hero artwork to match the Kingdom Rush painted style, scaled heroes slightly smaller, lifted hero health bars cleanly above the head, and added an animated golden overhead pointer.',
@@ -116,6 +118,16 @@ export const METEOR_COOLDOWN = 40;
 export const METEOR_DAMAGE = 21000;
 export const METEOR_RADIUS = 102;
 export const METEOR_FALL_DURATION = 0.45;
+
+// Random Battlefield Lootboxes (adaptive drop rate increases up to 3x when struggling)
+export const LOOTBOX_BASE_INTERVAL = 42;
+export const LOOTBOX_MIN_INTERVAL = 14;
+export const LOOTBOX_TTL = 20;
+export const LOOTBOX_MAX_ACTIVE = 3;
+export const LOOTBOX_SPEED_BONUS = 0.2;
+export const LOOTBOX_DAMAGE_BONUS = 0.22;
+export const LOOTBOX_BUFF_DURATION = 10;
+export const LOOTBOX_BUFF_MAX_DURATION = 16;
 
 export const HERO_MOVE_SPEED = 154;
 export const HERO_INTERCEPT_RADIUS = 76;
