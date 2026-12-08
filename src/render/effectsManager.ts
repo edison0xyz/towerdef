@@ -2239,6 +2239,318 @@ export class EffectsManager {
     this.addTrauma(0.12);
   }
 
+  /** Mage Lv.1–5 Secondary Skill: Blazing single-target Thunder Spear! */
+  spawnThunderSpear(fromX: number, fromY: number, toX: number, toY: number): void {
+    const angle = Math.atan2(toY - fromY, toX - fromX);
+    const len = Math.hypot(toX - fromX, toY - fromY);
+    this.lineBeams.push({
+      fromX,
+      fromY,
+      angle,
+      length: len,
+      width: 22,
+      kind: 'spear',
+      life: 0.28,
+      maxLife: 0.28,
+    });
+    this.spawnChainLightning(
+      [
+        { x: fromX, y: fromY },
+        { x: toX, y: toY },
+      ],
+      4,
+    );
+    this.shockwaves.push({
+      x: toX,
+      y: toY,
+      radius: 8,
+      maxRadius: 54,
+      life: 0.28,
+      maxLife: 0.28,
+      color: 0x93c5fd,
+      lineWidth: 4.5,
+    });
+    this.spawnSparks(toX, toY, 0xbae6fd, 12);
+    this.addTrauma(0.1);
+  }
+
+  /** Mage Lv.5 Ultimate: LIGHTNING STORM (3s thundercloud storm!) */
+  spawnUltimateLightningStorm(x: number, y: number, radius: number, _duration: number): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 20,
+      maxRadius: radius * 1.15,
+      life: 0.65,
+      maxLife: 0.65,
+      color: 0x60a5fa,
+      lineWidth: 8,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 10,
+      maxRadius: radius * 0.85,
+      life: 0.48,
+      maxLife: 0.48,
+      color: 0xc084fc,
+      lineWidth: 5,
+    });
+    this.spawnFloatingText(x, y - 62, '⚡ LIGHTNING STORM!', '#93c5fd', 20, 44);
+    this.addTrauma(0.28);
+  }
+
+  /** Individual continuous sky bolt during Mage Lv.5 Lightning Storm */
+  spawnUltimateStormBolt(cloudX: number, cloudY: number, targetX: number, targetY: number): void {
+    const startX = cloudX + (Math.random() - 0.5) * 90;
+    const startY = cloudY - 96;
+    this.spawnChainLightning(
+      [
+        { x: startX, y: startY },
+        { x: targetX, y: targetY },
+      ],
+      5,
+    );
+    this.shockwaves.push({
+      x: targetX,
+      y: targetY,
+      radius: 6,
+      maxRadius: 42,
+      life: 0.24,
+      maxLife: 0.24,
+      color: 0x7dd3fc,
+      lineWidth: 3.5,
+    });
+    this.spawnSparks(targetX, targetY, 0xe0f2fe, 8);
+    this.addTrauma(0.06);
+  }
+
+  /** Ice Lv.5 Ultimate: AVALANCHE (giant rolling snowball down a line of fire!) */
+  spawnUltimateAvalanche(x: number, y: number, angle: number, maxDistance: number, radius: number): void {
+    this.lineBeams.push({
+      fromX: x,
+      fromY: y,
+      angle,
+      length: maxDistance,
+      width: radius * 1.25,
+      kind: 'spear',
+      life: 0.55,
+      maxLife: 0.55,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 12,
+      maxRadius: radius * 1.5,
+      life: 0.48,
+      maxLife: 0.48,
+      color: 0x7dd3fc,
+      lineWidth: 6,
+    });
+    for (let i = 0; i < 24; i++) {
+      const a = angle + (Math.random() - 0.5) * 0.9;
+      const spd = 90 + Math.random() * 190;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 35,
+        life: 0.45 + Math.random() * 0.35,
+        maxLife: 0.8,
+        size: 3.8 + Math.random() * 3.5,
+        color: i % 2 === 0 ? 0xf0f9ff : 0x38bdf8,
+        gravity: 160,
+      });
+    }
+    this.spawnFloatingText(x, y - 48, '❄ AVALANCHE!', '#bae6fd', 20, 44);
+    this.addTrauma(0.28);
+  }
+
+  /** Archer Lv.5 Ultimate: RAIN OF ARROWS (wide AoE sky volley!) */
+  spawnUltimateArrowRain(x: number, y: number, radius: number, arrowCount: number): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 18,
+      maxRadius: radius * 1.08,
+      life: 0.62,
+      maxLife: 0.62,
+      color: 0x34d399,
+      lineWidth: 7.5,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 10,
+      maxRadius: radius * 0.78,
+      life: 0.46,
+      maxLife: 0.46,
+      color: 0xfde047,
+      lineWidth: 4.5,
+    });
+    const count = Math.max(16, Math.min(28, arrowCount));
+    for (let i = 0; i < count; i++) {
+      const a = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.35;
+      const r = Math.sqrt(Math.random()) * radius * 0.92;
+      const ax = x + Math.cos(a) * r;
+      const ay = y + Math.sin(a) * r * 0.72;
+      this.slashStreaks.push({
+        x: ax,
+        y: ay - 36,
+        angle: Math.PI * 0.47 + (Math.random() - 0.5) * 0.14,
+        length: 52,
+        color: i % 3 === 0 ? 0xfef08a : i % 3 === 1 ? 0x34d399 : 0xffffff,
+        life: 0.34,
+        maxLife: 0.34,
+      });
+      this.spawnSparks(ax, ay, 0xa7f3d0, 2);
+    }
+    this.spawnFloatingText(x, y - 56, '🏹 RAIN OF ARROWS!', '#6ee7b7', 20, 44);
+    this.addTrauma(0.22);
+  }
+
+  /** Fire Lv.5 Ultimate: INFERNO (map-wide circular fire shockwave + 20 chaining firebolts!) */
+  spawnUltimateFireInferno(x: number, y: number, mapRadius: number): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 26,
+      maxRadius: Math.min(1150, mapRadius),
+      life: 0.85,
+      maxLife: 0.85,
+      color: 0xff4500,
+      lineWidth: 11,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 18,
+      maxRadius: Math.min(880, mapRadius * 0.78),
+      life: 0.68,
+      maxLife: 0.68,
+      color: 0xfbbf24,
+      lineWidth: 7,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 12,
+      maxRadius: Math.min(540, mapRadius * 0.48),
+      life: 0.5,
+      maxLife: 0.5,
+      color: 0xfff3bf,
+      lineWidth: 4.5,
+    });
+    this.spawnExplosion(x, y, 145, true, true);
+    for (let i = 0; i < 36; i++) {
+      const a = (Math.PI * 2 * i) / 36;
+      const spd = 140 + Math.random() * 240;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 45,
+        life: 0.45 + Math.random() * 0.4,
+        maxLife: 0.85,
+        size: 4 + Math.random() * 3.5,
+        color: i % 3 === 0 ? 0xff4500 : i % 3 === 1 ? 0xff9f1c : 0xfff3bf,
+        gravity: 90,
+      });
+    }
+    this.spawnFloatingText(x, y - 62, '🔥 INFERNO!', '#ff7b29', 22, 48);
+    this.addTrauma(0.38);
+  }
+
+  /** Artillery Lv.5 Ultimate: CARPET BOMBARDMENT (6 heavy siege shells along the road!) */
+  spawnUltimateBombardment(x: number, y: number, targets: Vec2[], radius: number): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 12,
+      maxRadius: 92,
+      life: 0.42,
+      maxLife: 0.42,
+      color: 0xff8b2b,
+      lineWidth: 6.5,
+    });
+    for (const pt of targets) {
+      this.shockwaves.push({
+        x: pt.x,
+        y: pt.y,
+        radius: radius * 0.25,
+        maxRadius: radius * 0.9,
+        life: 0.52,
+        maxLife: 0.52,
+        color: 0xef4444,
+        lineWidth: 3.2,
+      });
+    }
+    this.spawnFloatingText(x, y - 56, '💥 BOMBARDMENT!', '#ffb74d', 20, 44);
+    this.addTrauma(0.3);
+  }
+
+  /** Barracks Lv.5 Ultimate: ROYAL CHARGE (golden shockwave stun & full squad heal!) */
+  spawnUltimateRoyalCharge(x: number, y: number, radius: number): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 16,
+      maxRadius: radius * 1.15,
+      life: 0.62,
+      maxLife: 0.62,
+      color: 0xffd24c,
+      lineWidth: 8.5,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 10,
+      maxRadius: radius * 0.8,
+      life: 0.45,
+      maxLife: 0.45,
+      color: 0x60a5fa,
+      lineWidth: 5,
+    });
+    this.upgradeBeams.push({
+      x,
+      y,
+      width: 58,
+      height: 150,
+      color: 0xffe478,
+      life: 0.55,
+      maxLife: 0.55,
+    });
+    this.spawnSparks(x, y, 0xffe478, 22);
+    this.spawnFloatingText(x, y - 54, '⚔ ROYAL CHARGE!', '#ffe478', 20, 44);
+    this.addTrauma(0.24);
+  }
+
+  /** Shinobi Lv.5+ Map-Wide Shadow Tempo Aura cast visual! */
+  spawnShinobiAura(x: number, y: number, critPct: number, speedPct: number): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 18,
+      maxRadius: 210,
+      life: 0.58,
+      maxLife: 0.58,
+      color: 0x38bdf8,
+      lineWidth: 6.5,
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 10,
+      maxRadius: 150,
+      life: 0.44,
+      maxLife: 0.44,
+      color: 0xc084fc,
+      lineWidth: 4.2,
+    });
+    this.spawnSparks(x, y, 0x7dd3fc, 16);
+    this.spawnFloatingText(x, y - 50, `SHADOW AURA +${critPct}% CRIT / +${speedPct}% SPD!`, '#7dd3fc', 14, 38);
+  }
+
   spawnHeroLevelUp(x: number, y: number, level: number): void {
     this.upgradeBeams.push({
       x,

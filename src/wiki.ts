@@ -1,10 +1,14 @@
 import {
   ARCHER_SPEC_ORDER,
   ARCHER_SPECIALIZATIONS,
+  ARTILLERY_SPEC_ORDER,
+  ARTILLERY_SPECIALIZATIONS,
   CHANGELOG,
   ENEMY_DEFS,
   GAME_VERSION,
   getShadowPartnerMult,
+  getShinobiCritBonus,
+  getShinobiSpeedBonus,
   getWarriorRallyBonus,
   HERO_ORDER,
   HERO_ROSTER,
@@ -15,7 +19,7 @@ import {
   TOWER_ORDER,
 } from './rules/config.ts';
 import { MAP_ORDER, MAPS } from './rules/maps.ts';
-import type { DamageType, EnemyType, TowerType } from './rules/types.ts';
+import type { DamageType, EnemyType, TowerLevelStats, TowerSpecializationDef, TowerType } from './rules/types.ts';
 
 function dmgBadgeClass(dt: DamageType): string {
   if (dt === 'fire') return 'fire';
@@ -32,66 +36,102 @@ function towerIcon(type: TowerType): string {
   return `assets/sprites/tower-${type}-4.png`;
 }
 
+function formatLevelRow(type: TowerType, label: string, lv: TowerLevelStats): string {
+  const dmg =
+    type === 'barracks'
+      ? `${lv.soldierCount ?? 2}× ${(lv.soldierDamage ?? 0).toLocaleString()}`
+      : type === 'archer' && (lv.multiTargetCount ?? 1) > 1
+        ? `${lv.multiTargetCount}× ${lv.damage.toLocaleString()}`
+        : type === 'artillery' && (lv.burstCount ?? 1) > 1
+          ? `${lv.burstCount}× ${lv.damage.toLocaleString()}`
+          : type === 'hydra' && (lv.independentHeads ?? 1) > 1
+            ? `${lv.independentHeads}× ${lv.damage.toLocaleString()}`
+            : type === 'ice' && (lv.icicleDamage ?? 0) > 0
+              ? `${(lv.icicleDamage ?? 0).toLocaleString()} Bolt / ${lv.damage.toLocaleString()} Nova`
+              : lv.damage.toLocaleString();
+
+  const rate = type === 'barracks' ? `${(lv.soldierAttackRate ?? 1).toFixed(2)}/s` : `${lv.fireRate.toFixed(2)}/s`;
+  const rangeStr =
+    type === 'artillery' && lv.secondaryRange && lv.secondaryRange > lv.range
+      ? `${lv.range} (${lv.secondaryRange} Catapult)`
+      : `${lv.range}`;
+
+  const traits: string[] = [];
+  if (type === 'ice' && (lv.bounceCount ?? 0) > 0) {
+    traits.push(`Bounces to ${(lv.bounceCount ?? 0) + 1} foes`);
+  }
+  if (type === 'mage') {
+    traits.push((lv.chainCount ?? 1) > 1 ? `Chains ${lv.chainCount} foes` : 'Single target');
+  }
+  if (type === 'artillery' && (lv.bounceCount ?? 0) > 0) {
+    traits.push(`${lv.bounceCount} road bounce${(lv.bounceCount ?? 0) > 1 ? 's' : ''} + stun`);
+  }
+  if (lv.burnDps && lv.burnDuration) {
+    traits.push(`Burn ${lv.burnDps.toLocaleString()}/s (${lv.burnDuration}s)`);
+  }
+  if (lv.soldierHp) {
+    traits.push(`${lv.soldierHp.toLocaleString()} HP`);
+  }
+  if (lv.spellName && lv.spellCooldown) {
+    traits.push(`${lv.spellName} (${lv.spellCooldown}s)`);
+  }
+  if (lv.ultimateName) {
+    traits.push(`<strong>ULT: ${lv.ultimateName} (${lv.ultimateCooldown ?? 10}s)</strong>`);
+  }
+
+  return `<tr><td>${label}</td><td>${lv.cost}g</td><td>${dmg}</td><td>${rate}</td><td>${rangeStr}</td><td>${traits.join(', ') || '—'}</td></tr>`;
+}
+
+function renderSpecBranchBox(type: TowerType, s: TowerSpecializationDef): string {
+  const rows = [
+    formatLevelRow(type, `Lv.3 ${s.shortName}`, s.lv3Stats),
+    formatLevelRow(type, `Lv.4 ${s.lv4Name}`, s.lv4Stats),
+    formatLevelRow(type, `Lv.5 ${s.lv5Name}`, s.lv5Stats),
+  ].join('');
+  const ult = s.lv5Stats.ultimateName
+    ? `<div style="margin-top:6px;"><strong>Lv.5 Ultimate — ${s.lv5Stats.ultimateName} (${s.lv5Stats.ultimateCooldown ?? 10}s CD):</strong> ${s.lv5Stats.ultimateDescription}</div>`
+    : '';
+  return `
+    <div class="skill-box">
+      <strong>Lv.3–5 Branch — ${s.name} → ${s.lv4Name} → ${s.lv5Name}:</strong> ${s.description}
+      <table style="margin-top:6px;">
+        <thead><tr><th>Tier</th><th>Cost</th><th>Damage</th><th>Rate</th><th>Range</th><th>Trait / Skill</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      ${ult}
+    </div>
+  `;
+}
+
 function renderTowersSection(): string {
   const cards = TOWER_ORDER.map((type) => {
     const def = TOWER_DEFS[type];
-    const rows = def.levels
-      .map((lv, idx) => {
-        const dmg =
-          type === 'barracks'
-            ? `${(lv.soldierCount ?? 1)}× ${(lv.soldierDamage ?? 0).toLocaleString()}`
-            : type === 'artillery' && (lv.burstCount ?? 1) > 1
-              ? `${lv.burstCount}× ${lv.damage.toLocaleString()}`
-              : type === 'ice' && (lv.icicleDamage ?? 0) > 0
-                ? `${lv.damage.toLocaleString()} Nova / ${(lv.icicleDamage ?? 0).toLocaleString()} Bolt`
-                : lv.damage.toLocaleString();
-        const rate = type === 'barracks' ? `${(lv.soldierAttackRate ?? 1).toFixed(2)}/s` : `${lv.fireRate.toFixed(2)}/s`;
-        const extra =
-          type === 'artillery' && (lv.bounceCount ?? 0) > 0
-            ? `${lv.burstCount ?? 1}-shot salvo, ${lv.bounceCount} road bounces + stun`
-            : type === 'ice' && (lv.bounceCount ?? 0) > 0
-              ? `Frost Bolt bounces up to ${(lv.bounceCount ?? 0) + 1} enemies, ${lv.spellName ?? 'Frost Nova'}`
-              : type === 'ice' && (lv.icicleDamage ?? 0) > 0
-                ? `Frost Bolt + ${Math.round((lv.slowFactor ?? 0) * 100)}% slow Nova`
-                : lv.spellName
-                  ? `${lv.spellName} (${lv.spellCooldown}s)`
-                  : lv.chainCount
-                    ? `${lv.chainCount} chain`
-                    : lv.splashRadius
-                      ? `${lv.splashRadius}px AoE`
-                      : lv.soldierHp
-                        ? `${lv.soldierHp.toLocaleString()} HP`
-                        : '—';
-        return `<tr><td>Lv.${idx + 1}</td><td>${lv.cost}g</td><td>${dmg}</td><td>${rate}</td><td>${lv.range}</td><td>${extra}</td></tr>`;
-      })
-      .join('');
+    const isBranching = type === 'archer' || type === 'artillery' || type === 'hydra';
+    const baseLevels = isBranching ? def.levels.slice(0, 2) : def.levels;
+    const rows = baseLevels.map((lv, idx) => formatLevelRow(type, `Lv.${idx + 1}`, lv)).join('');
 
     let branchHtml = '';
     if (type === 'archer') {
-      branchHtml = ARCHER_SPEC_ORDER.map((specId) => {
-        const s = ARCHER_SPECIALIZATIONS[specId];
-        return `<div class="skill-box"><strong>Lv.4–5 Branch — ${s.name} → ${s.lv5Name}:</strong> ${s.description}<br/>
-          Lv.4: ${s.stats.cost}g • ${s.stats.damage.toLocaleString()} DMG @ ${s.stats.fireRate}/s • Range ${s.stats.range} • Active: <strong>${s.stats.spellName}</strong> (${s.stats.spellCooldown}s CD, pushes ${s.stats.knockbackMaxTargets} foes)<br/>
-          Lv.5: ${s.lv5Stats.cost}g • ${s.lv5Stats.damage.toLocaleString()} DMG @ ${s.lv5Stats.fireRate}/s • Range ${s.lv5Stats.range}</div>`;
-      }).join('');
+      branchHtml = ARCHER_SPEC_ORDER.map((specId) => renderSpecBranchBox(type, ARCHER_SPECIALIZATIONS[specId])).join('');
+    } else if (type === 'artillery') {
+      branchHtml = ARTILLERY_SPEC_ORDER.map((specId) => renderSpecBranchBox(type, ARTILLERY_SPECIALIZATIONS[specId])).join('');
     } else if (type === 'hydra') {
-      branchHtml = HYDRA_SPEC_ORDER.map((specId) => {
-        const s = HYDRA_SPECIALIZATIONS[specId];
-        return `<div class="skill-box"><strong>Lv.4–5 Branch — ${s.name} → ${s.lv5Name}:</strong> ${s.description}<br/>
-          Lv.4: ${s.stats.cost}g • ${s.stats.damage.toLocaleString()} DMG @ ${s.stats.fireRate}/s • Burn ${s.stats.burnDps}/s • Active: <strong>${s.stats.spellName}</strong> (${s.stats.spellCooldown}s CD, ${s.stats.spellRadius}px radius)<br/>
-          Lv.5: ${s.lv5Stats.cost}g • ${s.lv5Stats.damage.toLocaleString()} DMG @ ${s.lv5Stats.fireRate}/s • Burn ${s.lv5Stats.burnDps}/s</div>`;
-      }).join('');
+      branchHtml = HYDRA_SPEC_ORDER.map((specId) => renderSpecBranchBox(type, HYDRA_SPECIALIZATIONS[specId])).join('');
     } else {
-      const lv4 = def.levels[3];
-      const skillLine = lv4?.spellName
-        ? `<strong>Signature Skill — ${lv4.spellName} (${lv4.spellCooldown}s CD):</strong> ${def.lv4Description ?? def.description}`
-        : `<strong>Upgrade Path:</strong> ${def.lv4Description ?? def.description}`;
-      branchHtml = `<div class="skill-box">${skillLine}${def.lv5Name ? `<br/><strong>Lv.5 ${def.lv5Name}:</strong> ${def.lv5Description}` : ''}${def.lv6Name ? `<br/><strong>Lv.6 ${def.lv6Name}:</strong> ${def.lv6Description}` : ''}</div>`;
+      const lv1 = def.levels[0];
+      const lv5 = def.levels[4];
+      branchHtml = `
+        <div class="skill-box">
+          <strong>Secondary Skill (Lv.1–5):</strong> <strong>${lv1?.spellName ?? 'Active'}</strong> casts every 7s at Lv.1, 6s at Lv.2, and 5s at Lv.3–5.<br/>
+          <strong>Lv.4 Power Spike — ${def.lv4Name ?? 'Tier 4'}:</strong> ${def.lv4Description ?? def.description}<br/>
+          <strong>Lv.5 Ultimate — ${lv5?.ultimateName ?? def.lv5Name ?? 'Apex'} (${lv5?.ultimateCooldown ?? 10}s CD):</strong> ${lv5?.ultimateDescription ?? def.lv5Description ?? ''}
+        </div>
+      `;
     }
 
     const rallyBadge =
       type === 'archer' || type === 'barracks' || type === 'artillery'
-        ? `<span class="badge boss">Red Aura: Warrior Rally Eligible</span>`
+        ? `<span class="badge boss">Warrior Rally Eligible</span>`
         : '';
 
     return `
@@ -105,8 +145,9 @@ function renderTowersSection(): string {
         </div>
         <div class="badges">
           <span class="badge ${dmgBadgeClass(def.damageType)}">${def.damageType.toUpperCase()} DMG</span>
-          <span class="badge">${def.canHitFlying ? 'Ground & Air' : type === 'artillery' ? 'Ground (Lv.4+ Hits Air)' : 'Ground Only'}</span>
+          <span class="badge">${def.canHitFlying ? 'Ground & Air' : type === 'artillery' ? 'Ground (Lv.3+ Machine Cannon Hits Air)' : 'Ground Only'}</span>
           ${rallyBadge}
+          <span class="badge magic">Shinobi Shadow Tempo Eligible</span>
         </div>
         <table>
           <thead><tr><th>Tier</th><th>Cost</th><th>Damage</th><th>Rate</th><th>Range</th><th>Trait / Skill</th></tr></thead>
@@ -119,8 +160,8 @@ function renderTowersSection(): string {
 
   return `
     <section id="towers">
-      <h2>Towers &amp; Skills</h2>
-      <p class="section-lead">Every tower gains a signature active skill by Level 4 and reaches apex mastery at Level 5 (Level 6 for Barracks). Archer, Barracks, and Artillery also benefit from Sir Gerald's Lv.5+ Map-Wide Rally (+10% to +50% damage, marked with a glowing red aura beneath each tower).</p>
+      <h2>Towers &amp; Standardized Lv.1–5 Progression</h2>
+      <p class="section-lead">All 6 towers share a unified 5-level structure: <strong>Lv.1</strong> unlocks Basic Attacks plus a Secondary Skill (7s cooldown; Artillery fires a 5s Long-Range Catapult), <strong>Lv.2</strong> speeds up attacks and cuts Secondary cooldown to 6s, <strong>Lv.3</strong> unlocks major upgrades or two distinct branches (Archer, Artillery, Fire) with a 5s Secondary, <strong>Lv.4</strong> boosts speed, damage, and adds +2 jumps to chain and bounce attacks, and <strong>Lv.5</strong> unlocks a 10-second <strong>Ultimate</strong>. Sir Gerald's Lv.5+ Rally buffs Archer, Barracks, and Artillery damage; Shinobi's Lv.5+ Shadow Tempo Aura boosts Critical Rate and Attack Speed for <strong>every tower on the map, including Mages</strong>.</p>
       <div class="grid">${cards}</div>
     </section>
   `;
@@ -151,6 +192,12 @@ function renderHeroesSection(): string {
         </div>
       `;
     } else if (heroId === 'ninja') {
+      const auraSteps = [5, 6, 7, 8, 9, 10]
+        .map(
+          (lv) =>
+            `Lv.${lv}: +${Math.round(getShinobiCritBonus(lv) * 100)}% Crit / +${Math.round(getShinobiSpeedBonus(lv) * 100)}% Spd`,
+        )
+        .join(' · ');
       const spSteps = [6, 7, 8, 9, 10]
         .map((lv) => {
           const pct = Math.round(getShadowPartnerMult(lv) * 100);
@@ -159,7 +206,11 @@ function renderHeroesSection(): string {
         .join(' · ');
       specialHtml = `
         <div class="skill-box">
-          <strong>Lv.6–10 Passive — Shadow Partner:</strong> Summons a shadow clone attacking alongside Kage on basic hits, 6-hit Savage Blow, Throwing Stars, and 6s mobbing skills.<br/>
+          <strong>Lv.5+ Passive — Shadow Tempo Map-Wide Aura:</strong> Boosts Critical Rate and Attack Speed for <strong>ALL towers across the entire map, including Mages</strong> (buffed towers emit a violet-cyan aura). Lasts <strong>15s</strong>; recasts every <strong>10s</strong> while alive.<br/>
+          Scaling: ${auraSteps}
+        </div>
+        <div class="skill-box">
+          <strong>Lv.6–10 Passive — Shadow Partner:</strong> Summons a shadow clone attacking alongside Shinobi on basic hits, 6-hit Savage Blow, Throwing Stars, and 6s mobbing skills.<br/>
           Scaling: ${spSteps}
         </div>
         <div class="skill-box">

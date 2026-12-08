@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import type { EnemyEntity, GameState, HeroEntity, MapId, SoldierEntity, TowerEntity } from '../rules/types.ts';
 import { getMapDef } from '../rules/maps.ts';
-import { isSoldierInspiredByHero, isTowerRalliedByWarrior } from '../rules/simulation.ts';
+import { isSoldierInspiredByHero, isTowerEmpoweredByShinobi, isTowerRalliedByWarrior } from '../rules/simulation.ts';
 
 export const SPRITE_KEYS = [
   'tower-archer-1',
@@ -218,10 +218,11 @@ export class SpriteManager {
 
     // 1. Towers
     this.activeTowerIds.clear();
+    const shinobiAuraActive = isTowerEmpoweredByShinobi(state);
     for (const tower of state.towers) {
       this.activeTowerIds.add(tower.id);
       const rallied = isTowerRalliedByWarrior(state, tower.type);
-      this.syncTower(tower, timeSec, tower.id === selectedTowerId, getTowerPopScale(tower.id), rallied);
+      this.syncTower(tower, timeSec, tower.id === selectedTowerId, getTowerPopScale(tower.id), rallied, shinobiAuraActive);
     }
     for (const [id, spr] of this.towerSprites.entries()) {
       if (!this.activeTowerIds.has(id)) {
@@ -412,15 +413,114 @@ export class SpriteManager {
         ug.fillCircle(sx, sy, 2.2);
       }
     }
+
+    // 5d. Mage Lv.5 Ultimate: Active Lightning Storm Zones (3s rolling thundercloud & ionized ground field)
+    for (const sz of state.stormZones) {
+      const fade = Math.min(1, sz.remaining / 0.45);
+      const pulse = 0.8 + Math.sin(timeSec * 14 + sz.id) * 0.2;
+      const gg = this.groundFxGraphics;
+      const ug = this.unitHudGraphics;
+
+      // Ionized storm ground zone
+      gg.fillStyle(0x3b82f6, 0.14 * fade * pulse);
+      gg.fillCircle(sz.x, sz.y, sz.radius);
+      gg.lineStyle(2.8, 0x7dd3fc, 0.72 * fade * pulse);
+      gg.strokeCircle(sz.x, sz.y, sz.radius);
+      gg.lineStyle(1.6, 0xc084fc, 0.55 * fade);
+      gg.strokeCircle(sz.x, sz.y, sz.radius * (0.62 + 0.12 * Math.sin(timeSec * 8 + sz.id)));
+
+      // Roiling dark stormcloud canopy overhead
+      const cloudY = sz.y - 88;
+      const puffCount = 5;
+      for (let c = 0; c < puffCount; c++) {
+        const ang = timeSec * 0.8 + (c * Math.PI * 2) / puffCount + sz.id;
+        const px = sz.x + Math.cos(ang) * (sz.radius * 0.34);
+        const py = cloudY + Math.sin(ang) * 14;
+        ug.fillStyle(0x1e1b4b, 0.68 * fade);
+        ug.fillEllipse(px, py, 94, 48);
+        ug.fillStyle(0x312e81, 0.52 * fade);
+        ug.fillEllipse(px - 6, py - 6, 68, 34);
+      }
+      // Electric violet-cyan core flash inside cloud
+      ug.fillStyle(0x93c5fd, 0.38 * fade * pulse);
+      ug.fillEllipse(sz.x, cloudY + 4, 92, 32);
+    }
+
+    // 5e. Ice Lv.5 Ultimate: Giant Rolling Avalanche Snowball!
+    for (const av of state.avalanches) {
+      const progress = Math.min(1, av.distanceTraveled / Math.max(1, av.maxDistance));
+      const fade = progress > 0.84 ? Math.max(0, 1 - (progress - 0.84) / 0.16) : 1;
+      const grow = 0.72 + Math.min(1, progress * 1.4) * 0.42;
+      const r = 30 * grow;
+      const spin = av.distanceTraveled * 0.085;
+      const gg = this.groundFxGraphics;
+      const ug = this.unitHudGraphics;
+
+      // Frozen ground wake trail behind the snowball
+      const trailLen = Math.min(av.distanceTraveled, 140);
+      const backX = av.x - Math.cos(av.angle) * trailLen;
+      const backY = av.y - Math.sin(av.angle) * trailLen;
+      gg.lineStyle(r * 1.5, 0x7dd3fc, 0.24 * fade);
+      gg.beginPath();
+      gg.moveTo(backX, backY + 8);
+      gg.lineTo(av.x, av.y + 8);
+      gg.strokePath();
+      gg.lineStyle(r * 0.85, 0xe0f2fe, 0.32 * fade);
+      gg.beginPath();
+      gg.moveTo(backX, backY + 8);
+      gg.lineTo(av.x, av.y + 8);
+      gg.strokePath();
+
+      // Ground shadow under giant snowball
+      ug.fillStyle(0x0f172a, 0.44 * fade);
+      ug.fillEllipse(av.x, av.y + r * 0.65, r * 2.1, r * 0.9);
+
+      // Outer frosty blizzard halo
+      ug.fillStyle(0x38bdf8, 0.24 * fade);
+      ug.fillCircle(av.x, av.y - r * 0.25, r * 1.38);
+      // Giant snow boulder body
+      ug.fillStyle(0xbae6fd, 0.96 * fade);
+      ug.fillCircle(av.x, av.y - r * 0.25, r);
+      ug.fillStyle(0xf0f9ff, 0.98 * fade);
+      ug.fillCircle(av.x - r * 0.18, av.y - r * 0.42, r * 0.78);
+      ug.lineStyle(2.4, 0x38bdf8, 0.9 * fade);
+      ug.strokeCircle(av.x, av.y - r * 0.25, r);
+
+      // Rotating embedded glacial ice chunks & snow ridges showing rolling motion
+      for (let k = 0; k < 5; k++) {
+        const a = spin + (k * Math.PI * 2) / 5;
+        const cx = av.x + Math.cos(a) * (r * 0.56);
+        const cy = av.y - r * 0.25 + Math.sin(a) * (r * 0.56);
+        ug.fillStyle(k % 2 === 0 ? 0x38bdf8 : 0x7dd3fc, 0.85 * fade);
+        ug.fillCircle(cx, cy, r * 0.2);
+      }
+      // Flying snow spray flakes around the snowball
+      for (let f = 0; f < 4; f++) {
+        const fa = -av.angle + (f - 1.5) * 0.55 + Math.sin(timeSec * 20 + f) * 0.2;
+        const fx = av.x + Math.cos(fa) * (r * 1.35);
+        const fy = av.y - r * 0.2 + Math.sin(fa) * (r * 1.1);
+        ug.fillStyle(0xffffff, 0.85 * fade);
+        ug.fillCircle(fx, fy, 3.2);
+      }
+    }
   }
 
-  private syncTower(tower: TowerEntity, timeSec: number, selected: boolean, popScale: number, rallied = false): void {
+  private syncTower(
+    tower: TowerEntity,
+    timeSec: number,
+    selected: boolean,
+    popScale: number,
+    rallied = false,
+    shinobiEmpowered = false,
+  ): void {
     const maxSpriteTier = tower.type === 'barracks' ? 5 : 4;
     const spriteTier = Math.min(maxSpriteTier, tower.level);
     const texKey =
-      (tower.type === 'archer' || tower.type === 'hydra') && tower.level >= 4 && tower.specialization
+      (tower.type === 'archer' || tower.type === 'hydra') && tower.level >= 3 && tower.specialization
         ? `tower-${tower.type}-4-${tower.specialization}`
-        : `tower-${tower.type}-${spriteTier}`;
+        : tower.type === 'artillery' && tower.level >= 3 && tower.specialization
+          ? 'tower-artillery-4'
+          : `tower-${tower.type}-${spriteTier}`;
     let spr = this.towerSprites.get(tower.id);
     if (!spr) {
       spr = this.scene.add.image(tower.x, tower.y + 12, texKey).setOrigin(0.5, 0.9);
@@ -459,8 +559,18 @@ export class SpriteManager {
       gg.lineStyle(1.3, 0xfca5a5, 0.5 * rPulse);
       gg.strokeEllipse(tower.x, tower.y + 8, 72 * popScale, 42 * popScale);
     }
-    const isMaxAura = tower.type === 'barracks' ? tower.level >= 5 : tower.level >= 4;
-    const isUltimateTier = tower.type === 'barracks' ? tower.level >= 6 : tower.level >= 5;
+    // Shimmering cyan-violet aura below ALL towers (including Mages!) boosted by Shinobi Lv.5+ Shadow Tempo Aura!
+    if (shinobiEmpowered) {
+      const sPulse = 0.6 + Math.sin(timeSec * 6.4 + tower.id * 1.3) * 0.22;
+      gg.fillStyle(0x38bdf8, 0.13 * sPulse);
+      gg.fillEllipse(tower.x, tower.y + 8, 88 * popScale, 52 * popScale);
+      gg.lineStyle(2.2, 0x38bdf8, 0.78 * sPulse);
+      gg.strokeEllipse(tower.x, tower.y + 8, 88 * popScale, 52 * popScale);
+      gg.lineStyle(1.4, 0xc084fc, 0.65 * sPulse);
+      gg.strokeEllipse(tower.x, tower.y + 8, 76 * popScale, 44 * popScale);
+    }
+    const isMaxAura = tower.level >= 4;
+    const isUltimateTier = tower.level >= 5;
     if (isMaxAura) {
       // High-tier towers get a rich rotating geometric rune aura; ultimate Lv.5/Lv.6 adds a golden sovereign outer ring!
       const flare = tower.fireAnim;

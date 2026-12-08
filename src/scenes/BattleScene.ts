@@ -450,22 +450,15 @@ export class BattleScene extends Phaser.Scene {
       case 'tower_upgraded': {
         const tower = this.state.towers.find((t) => t.id === ev.towerId);
         const def = TOWER_DEFS[ev.towerType];
-        const accent =
-          tower && tower.level >= 4 && tower.specialization
-            ? TOWER_SPECIALIZATIONS[tower.specialization].accentColor
-            : def.accentColor;
+        const spec = tower?.specialization ? TOWER_SPECIALIZATIONS[tower.specialization] : null;
+        const accent = tower && tower.level >= 3 && spec ? spec.accentColor : def.accentColor;
         let label = `UPGRADE! Lv.${ev.level}`;
-        if (ev.towerType === 'barracks') {
-          if (ev.level >= 6) label = `MAX! ${def.lv6Name ?? 'Imperial Vanguard'}`;
-          else if (ev.level === 5) label = 'Royal Citadel Lv.5!';
-        } else if (ev.level >= 5) {
-          label = tower?.specialization
-            ? `MAX! ${TOWER_SPECIALIZATIONS[tower.specialization].lv5Name}`
-            : `MAX! ${def.lv5Name ?? def.lv4Name ?? def.name}`;
+        if (ev.level >= 5) {
+          label = `ULTIMATE! ${spec ? spec.lv5Name : def.lv5Name ?? def.name}`;
         } else if (ev.level === 4) {
-          label = tower?.specialization
-            ? `${TOWER_SPECIALIZATIONS[tower.specialization].name} Lv.4!`
-            : `${def.lv4Name ?? def.name} Lv.4!`;
+          label = `${spec ? spec.lv4Name : def.lv4Name ?? def.name} Lv.4!`;
+        } else if (ev.level === 3 && spec) {
+          label = `${spec.name} Lv.3!`;
         }
         this.effects.spawnTowerUpgrade(ev.x, ev.y, ev.level, label, accent);
         soundEngine.playUpgradeFanfare();
@@ -511,6 +504,42 @@ export class BattleScene extends Phaser.Scene {
       case 'mage_tempest':
         this.effects.spawnMageTempest(ev.fromX, ev.fromY, ev.strikes);
         soundEngine.playChainLightning(5);
+        break;
+      case 'mage_thunder_spear':
+        this.effects.spawnThunderSpear(ev.fromX, ev.fromY, ev.toX, ev.toY);
+        soundEngine.playThunderSpear();
+        break;
+      case 'ult_mage_storm':
+        this.effects.spawnUltimateLightningStorm(ev.x, ev.y, ev.radius, ev.duration);
+        soundEngine.playUltimateLightningStorm();
+        break;
+      case 'ult_mage_storm_bolt':
+        this.effects.spawnUltimateStormBolt(ev.x, ev.y, ev.targetX, ev.targetY);
+        soundEngine.playChainLightning(2);
+        break;
+      case 'ult_ice_avalanche':
+        this.effects.spawnUltimateAvalanche(ev.x, ev.y, ev.angle, ev.maxDistance, ev.radius);
+        soundEngine.playUltimateAvalanche();
+        break;
+      case 'ult_archer_rain':
+        this.effects.spawnUltimateArrowRain(ev.x, ev.y, ev.radius, ev.arrowCount);
+        soundEngine.playUltimateArrowRain();
+        break;
+      case 'ult_fire_inferno':
+        this.effects.spawnUltimateFireInferno(ev.x, ev.y, ev.mapRadius);
+        soundEngine.playUltimateInferno();
+        break;
+      case 'ult_artillery_bombardment':
+        this.effects.spawnUltimateBombardment(ev.x, ev.y, ev.targets, ev.radius);
+        soundEngine.playUltimateBombardment();
+        break;
+      case 'ult_barracks_charge':
+        this.effects.spawnUltimateRoyalCharge(ev.x, ev.y, ev.radius);
+        soundEngine.playUltimateRoyalCharge();
+        break;
+      case 'hero_shinobi_aura':
+        this.effects.spawnShinobiAura(ev.x, ev.y, ev.critPct, ev.speedPct);
+        soundEngine.playShinobiAura();
         break;
       case 'hydra_inferno_nova':
         this.effects.spawnInfernoNova(ev.x, ev.y, ev.radius);
