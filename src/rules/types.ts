@@ -356,6 +356,8 @@ export interface EnemyEntity {
   slowFactor: number;
   freezeTimer: number;
   stunTimer: number;
+  burnTimer: number;
+  shockTimer: number;
   facing: number;
   hurtFlash: number;
   attackAnim: number;
@@ -442,6 +444,7 @@ export type GameEvent =
   | { type: 'frost_nova'; x: number; y: number; radius: number; level: number }
   | { type: 'enemy_stunned'; x: number; y: number; duration: number }
   | { type: 'enemy_frozen'; x: number; y: number; duration: number }
+  | { type: 'enemy_thawed'; x: number; y: number; radius: number; shattered: boolean }
   | { type: 'dragon_breath'; fromX: number; fromY: number; toX: number; toY: number; radius: number; isVoid: boolean }
   | { type: 'enemy_ranged_attack'; fromX: number; fromY: number; toX: number; toY: number; color: number }
   | {

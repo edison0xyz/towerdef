@@ -1643,6 +1643,60 @@ test('Hero tuning (scaling crit, Radiant Cleave heal), 3-Hero Roster (Gerald/Lyr
     assert.ok(sRamp.enemies.length >= 2, 'Rampage Mode should continuously spawn mixed monsters');
     assert.equal(GAME_VERSION, '2.0.0');
 
+    // 3d. Elemental visual state timers (burnTimer, shockTimer) & ice-shatter thaw/kill events
+    const sFx = createGameState('highlands', 'normal', 'gerald');
+    sFx.hero.alive = false;
+    sFx.hero.respawnTimer = 999;
+    sFx.gold = 2000;
+    const fxPlots = getMapDef('highlands').plots;
+    const fxLane = getMapLanes('highlands')[0];
+    const fxNear = closestPointOnPath(fxLane, fxPlots[0].x, fxPlots[0].y);
+
+    // Fire sets burnTimer
+    const hydraFx = buildTower(sFx, fxPlots[0].id, 'hydra')!;
+    const burnMob = spawnEnemy(sFx, 'troll');
+    burnMob.pathDistance = fxNear.distance;
+    burnMob.x = fxNear.x;
+    burnMob.y = fxNear.y;
+    hydraFx.cooldown = 0;
+    for (let i = 0; i < 15; i++) stepSimulation(sFx, 0.05);
+    assert.ok(burnMob.burnTimer > 0, 'Hydra fire damage must set enemy burnTimer for burning VFX');
+
+    // Mage lightning sets shockTimer
+    const mageFx = buildTower(sFx, fxPlots[1].id, 'mage')!;
+    const fxNear1 = closestPointOnPath(fxLane, fxPlots[1].x, fxPlots[1].y);
+    const shockMob = spawnEnemy(sFx, 'troll');
+    shockMob.pathDistance = fxNear1.distance;
+    shockMob.x = fxNear1.x;
+    shockMob.y = fxNear1.y;
+    mageFx.cooldown = 0;
+    stepSimulation(sFx, 0.05);
+    assert.ok(shockMob.shockTimer > 0, 'Mage lightning damage must set enemy shockTimer for electric crackle VFX');
+
+    // Frozen enemy thawing emits enemy_thawed (shattered: false); dying while frozen emits enemy_thawed (shattered: true)
+    const thawMob = spawnEnemy(sFx, 'orc');
+    thawMob.freezeTimer = 0.04;
+    drainEvents(sFx);
+    stepSimulation(sFx, 0.05);
+    assert.ok(
+      drainEvents(sFx).some((e) => e.type === 'enemy_thawed' && !e.shattered),
+      'Thawing enemy must emit enemy_thawed (shattered: false)',
+    );
+
+    const shatterMob = spawnEnemy(sFx, 'goblin');
+    shatterMob.freezeTimer = 1.5;
+    shatterMob.hp = 10;
+    shatterMob.pathDistance = fxNear1.distance + 50;
+    shatterMob.x = fxNear1.x;
+    shatterMob.y = fxNear1.y;
+    mageFx.cooldown = 0;
+    drainEvents(sFx);
+    stepSimulation(sFx, 0.05);
+    assert.ok(
+      drainEvents(sFx).some((e) => e.type === 'enemy_thawed' && e.shattered),
+      'Killing a frozen enemy must emit enemy_thawed (shattered: true) for ice-shatter debris',
+    );
+
     // 4. Post-Battle Damage Breakdown tracks distinct tower & spell categories accurately
     const sTrack = createGameState('highlands', 'normal', 'gerald');
     sTrack.hero.alive = false;
