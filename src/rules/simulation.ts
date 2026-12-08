@@ -1530,27 +1530,27 @@ function damageEnemy(
   const varied = rollDamageVariance(postArmor);
   const { damage, isCrit } = allowCrit ? rollCriticalDamage(varied, simulationRng, critChance) : { damage: varied, isCrit: false };
 
-  // Elemental Tower Combos (reward mixing Ice + Physical/Explosive/Fire/Lightning; 5s per-enemy CD preserves v3.1 campaign balance)
+  // Elemental Tower Combos (reward mixing Ice + Physical/Explosive/Fire/Lightning; calibrated per-enemy CD preserves campaign balance)
   let comboTriggered: { combo: 'shatter' | 'thermal_shock' | 'superconduct'; bonus: number } | null = null;
   const bossComboScale = enemy.isBoss ? 0.35 : 1;
   if (allowCombo && (enemy.comboCooldown ?? 0) <= 0) {
     if ((damageType === 'physical' || damageType === 'explosive') && enemy.freezeTimer > 0) {
-      // SHATTER: Physical/Artillery slams a Frozen enemy for +12% brittle bonus damage!
-      comboTriggered = { combo: 'shatter', bonus: Math.max(1, Math.round(damage * 0.12 * bossComboScale)) };
-      enemy.comboCooldown = 5.2;
+      // SHATTER: Physical/Artillery slams a Frozen enemy for +14% brittle bonus damage!
+      comboTriggered = { combo: 'shatter', bonus: Math.max(1, Math.round(damage * 0.14 * bossComboScale)) };
+      enemy.comboCooldown = 5.5;
     } else if (
       (damageType === 'fire' && (enemy.freezeTimer > 0 || enemy.slowTimer > 0)) ||
       (damageType === 'frost' && enemy.burnTimer > 0)
     ) {
       // THERMAL SHOCK: Fire + Frost triggers a scalding steam burst (+10% dmg) & armor shred!
       comboTriggered = { combo: 'thermal_shock', bonus: Math.max(1, Math.round(damage * 0.1 * bossComboScale)) };
-      enemy.armorShredTimer = 1.8;
-      enemy.armorShredAmount = enemy.isBoss ? 0.03 : 0.07;
-      enemy.comboCooldown = 5.4;
+      enemy.armorShredTimer = 1.6;
+      enemy.armorShredAmount = enemy.isBoss ? 0.03 : 0.06;
+      enemy.comboCooldown = 5.6;
     } else if (damageType === 'magic' && source === 'mage' && (enemy.freezeTimer > 0 || enemy.slowTimer > 0)) {
-      // SUPERCONDUCT: Lightning hitting Chilled/Frozen target deals +10% bonus & arcs to a nearby foe!
-      comboTriggered = { combo: 'superconduct', bonus: Math.max(1, Math.round(damage * 0.1 * bossComboScale)) };
-      enemy.comboCooldown = 5.2;
+      // SUPERCONDUCT: Lightning hitting Chilled/Frozen target deals +12% bonus & arcs to a nearby foe!
+      comboTriggered = { combo: 'superconduct', bonus: Math.max(1, Math.round(damage * 0.12 * bossComboScale)) };
+      enemy.comboCooldown = 5.5;
     }
   }
 
@@ -1596,7 +1596,33 @@ function damageEnemy(
       if (bestNear) {
         arcToX = bestNear.x;
         arcToY = bestNear.y - (bestNear.flying ? 26 : 10);
-        damageEnemy(state, bestNear, Math.max(1, Math.round(damage * 0.15)), 'magic', false, undefined, 0, source, 0, false);
+        const arcRaw = Math.max(1, Math.round(damage * 0.14));
+        const { damage: arcDmg, resisted: arcResisted } = computeDamageAfterArmor(
+          arcRaw,
+          'magic',
+          bestNear.armor,
+          bestNear.magicResist,
+          bestNear.fireResist,
+        );
+        const effArc = Math.min(bestNear.hp, arcDmg);
+        state.damageStats[source] += Math.max(0, Math.round(effArc));
+        bestNear.hp -= arcDmg;
+        bestNear.hurtFlash = 0.1;
+        bestNear.shockTimer = Math.max(bestNear.shockTimer, 0.8);
+        state.events.push({
+          type: 'damage_dealt',
+          enemyId: bestNear.id,
+          x: bestNear.x,
+          y: bestNear.y - bestNear.radius - (bestNear.flying ? 26 : 6),
+          amount: arcDmg,
+          damageType: 'magic',
+          resisted: arcResisted,
+          isCrit: false,
+          source,
+        });
+        if (bestNear.hp <= 0) {
+          killEnemy(state, bestNear);
+        }
       }
     }
     state.events.push({
