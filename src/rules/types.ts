@@ -357,6 +357,7 @@ export interface EnemyEntity {
   id: number;
   type: EnemyType;
   laneIndex: number;
+  spawnedWave: number;
   x: number;
   y: number;
   pathDistance: number;

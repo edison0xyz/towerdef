@@ -9,6 +9,8 @@ import {
   EARTHSHATTER_STUN_DURATION,
   EARTHSHATTER_WIDTH,
   ENEMY_DEFS,
+  getCampaignEnemyDifficulty,
+  getCampaignEnemyHpMultiplier,
   getHeroStatsForLevel,
   getMapWaves,
   getShadowPartnerMult,
@@ -1072,28 +1074,39 @@ function startWaveInternal(state: GameState, waveNumber: number, earlyBonusGold:
 }
 
 export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): EnemyEntity {
-  const def = ENEMY_DEFS[type];
+  const base = ENEMY_DEFS[type];
   const mapDef = getMapDef(state.mapId);
-  const diff = DIFFICULTIES[state.difficulty];
+  const campaign = state.rampageMode ? undefined : getCampaignEnemyDifficulty(state.mapId, state.difficulty);
+  const diff = campaign ?? DIFFICULTIES[state.difficulty];
+  const overrides = campaign?.enemyOverrides?.[type];
+  const def = overrides ? { ...base, ...overrides } : base;
+  const finaleBoss = !state.rampageMode && Boolean(def.isBoss) && state.currentWave === state.totalWaves;
+  const protection = finaleBoss ? (campaign?.finaleBossProtection ?? 0) : 0;
+  const armorWithProtection = (resist: number) => resist + (1 - resist) * protection;
   const lanes = getMapLanes(state.mapId);
   const safeLane = laneIndex % lanes.length;
   const start = samplePath(lanes[safeLane], 0);
-  const effectiveWave = state.rampageMode ? state.totalWaves + state.rampageTier : state.currentWave;
-  const waveMult = def.isBoss
-    ? state.rampageMode
-      ? 1.65 * Math.pow(1.46, state.rampageTier - 1)
-      : state.currentWave >= 8
-        ? 1.45
-        : 1.0
-    : getWaveHpMultiplier(effectiveWave);
-  const scaledHp = Math.round(def.maxHp * waveMult * mapDef.enemyHpMult * diff.hpMult);
+  const hpMult = state.rampageMode
+    ? diff.hpMult *
+      (def.isBoss
+        ? 1.65 * Math.pow(1.46, state.rampageTier - 1)
+        : getWaveHpMultiplier(state.totalWaves + state.rampageTier))
+    : getCampaignEnemyHpMultiplier(state.mapId, state.difficulty, state.currentWave, Boolean(def.isBoss));
+  const scaledHp = Math.round(def.maxHp * hpMult * mapDef.enemyHpMult);
   const bountyMult = state.rampageMode
     ? 1.7 + state.rampageTier * 0.28
     : state.currentWave >= 6
       ? 1 + (state.currentWave - 5) * 0.14
       : 1;
   const scaledBounty = Math.round(def.bounty * bountyMult);
-  const scaledSpeed = def.speed * diff.speedMult * (state.rampageMode ? 1 + Math.min(0.28, state.rampageTier * 0.025) : 1);
+  const scaledSpeed =
+    def.speed *
+    diff.speedMult *
+    (state.rampageMode
+      ? 1 + Math.min(0.28, state.rampageTier * 0.025)
+      : finaleBoss
+        ? (campaign?.finaleBossSpeedMult ?? 1)
+        : 1);
   const spreadTable = [-14, -7, 0, 7, 14];
   const laneOffset = def.isBoss ? 0 : spreadTable[(state.nextEntityId * 3) % spreadTable.length];
   const perpX = -start.dy;
@@ -1103,6 +1116,7 @@ export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): En
     id: state.nextEntityId++,
     type,
     laneIndex: safeLane,
+    spawnedWave: state.currentWave,
     x: start.x + perpX * laneOffset,
     y: start.y + perpY * laneOffset,
     pathDistance: 0,
@@ -1110,9 +1124,9 @@ export function spawnEnemy(state: GameState, type: EnemyType, laneIndex = 0): En
     hp: scaledHp,
     maxHp: scaledHp,
     speed: scaledSpeed,
-    armor: def.armor,
-    magicResist: def.magicResist ?? 0,
-    fireResist: def.fireResist ?? 0,
+    armor: armorWithProtection(def.armor),
+    magicResist: armorWithProtection(def.magicResist ?? 0),
+    fireResist: armorWithProtection(def.fireResist ?? 0),
     slowResist: def.slowResist ?? 0,
     stunResist: def.stunResist ?? 0,
     enrageSpeedMult: def.enrageSpeedMult ?? 1,
@@ -1657,6 +1671,8 @@ export function stepSimulation(state: GameState, rawDt: number): void {
   const mapDef = getMapDef(state.mapId);
   const lanes = getMapLanes(state.mapId);
   const diff = DIFFICULTIES[state.difficulty];
+  const campaign = state.rampageMode ? undefined : getCampaignEnemyDifficulty(state.mapId, state.difficulty);
+  const enemyHpMult = campaign?.hpMult ?? diff.hpMult;
   state.elapsedTime += dt;
 
   // 1. Spell cooldowns
@@ -3346,7 +3362,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         if (wounded.length > 0) {
           e.healCooldown = def.healCooldown;
           e.castAnim = 0.45;
-          const amount = Math.round(def.healAmount * mapDef.enemyHpMult * diff.hpMult);
+          const amount = Math.round(def.healAmount * mapDef.enemyHpMult * enemyHpMult);
           for (const ally of wounded) {
             ally.hp = Math.min(ally.maxHp, ally.hp + amount);
           }
@@ -3535,7 +3551,14 @@ export function stepSimulation(state: GameState, rawDt: number): void {
 
     if (e.pathDistance >= lane.totalLength) {
       state.enemies.splice(i, 1);
-      state.lives = Math.max(0, state.lives - e.livesCost);
+      // Only bosses spawned on the finale wave receive the wounded finale discount (fixes Wave 9 boss leaking during Wave 10)
+      const woundedBossCost =
+        !state.rampageMode && e.isBoss && e.spawnedWave === state.totalWaves ? campaign?.woundedBossLeakCost : undefined;
+      const livesLost =
+        woundedBossCost === undefined
+          ? e.livesCost
+          : Math.max(woundedBossCost, Math.ceil(e.livesCost * Math.pow(e.hp / e.maxHp, 3)));
+      state.lives = Math.max(0, state.lives - livesLost);
       state.lastLeakTime = state.elapsedTime;
       const endPt = lane.waypoints[lane.waypoints.length - 1];
       state.events.push({
@@ -3543,7 +3566,7 @@ export function stepSimulation(state: GameState, rawDt: number): void {
         x: endPt.x,
         y: endPt.y,
         enemyType: e.type,
-        livesLost: e.livesCost,
+        livesLost,
       });
 
       if (state.lives <= 0) {

@@ -31,10 +31,13 @@ A streamlined, immediately playable 2D browser tower defense game built with **T
 
 ```bash
 npm install
-npm run dev      # Start local dev server
-npm test         # Run pure simulation unit tests
-npm run build    # Type-check and build for production (dist/)
+npm run dev       # Start local dev server
+npm test          # Run pure simulation unit tests
+npm run benchmark # Run the 5-seed campaign balance matrix and regression gate
+npm run build     # Type-check and build for production (dist/)
 ```
+
+The balance benchmark runs five fixed seeds per map, difficulty, and player profile (ten seeds for the Sunscorch mono-archer check), reporting wins, flawless clears, remaining lives, Lv.6+ Overcharge usage, per-wave leaks, and tower/hero damage shares. For targeted tuning, set `BENCH_MAP` (e.g. `stormspire`), `BENCH_DIFFICULTY` (`normal`, `veteran`, or `heroic`), or `BENCH_SEEDS` (`1–10`). See [docs/balance-tuning.md](docs/balance-tuning.md) for the full before/after matrix.
 
 ## Controls
 

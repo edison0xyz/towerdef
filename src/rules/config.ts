@@ -48,6 +48,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       'Rebalanced damage number stacking so towers and other sources cap cleanly at 3 vertical layers (never covering towers), while Hero hits continue stacking high up to 8 layers.',
       'Unlocked Endless Lv.6+ Overcharge upgrades on every tower: pay steeply escalating gold (+68% at Lv.6, ×1.52 per further level) for surging damage, skill/ultimate power, crit chance, speed, and range.',
       'Steeply scaled late-game Waves 6–10 mob HP (up to 8.6× on Wave 10), late-wave Boss HP (1.45×), and Endless Rampage HP (×1.42 per tier) alongside higher late-wave & Rampage bounties.',
+      'Rebalanced tower/hero damage parity (buffed Archer & Mage DPS, trimmed Artillery Lv.3–5 and Hero damage share) and calibrated per-map Standard/Intermediate/Hell difficulty, Stormspire W3 & Sunscorch W7–W8 pacing, and wounded Wave 10 finale boss leak costs against a 5-seed multi-run simulation benchmark.',
     ],
   },
   {
@@ -213,18 +214,18 @@ export function getHeroVeteranMult(level: number): number {
   return 1.9;
 }
 
-// Buffed Hero scaling: punchy, responsive frontline & ranged carries across all 3 Heroes!
+// Balanced Hero scaling: heroic frontline & ranged carries (~33-36% team damage share) across all 3 Heroes!
 export const HERO_LEVEL_STATS = [
-  { maxHp: 42000, damage: 3600, armor: 0.36, critChance: 0.14, cleaveDamage: 10600, xpToNext: 320 },
-  { maxHp: 54000, damage: 4900, armor: 0.4, critChance: 0.17, cleaveDamage: 14600, xpToNext: 540 },
-  { maxHp: 68000, damage: 6450, armor: 0.44, critChance: 0.2, cleaveDamage: 19600, xpToNext: 800 },
-  { maxHp: 84000, damage: 8250, armor: 0.48, critChance: 0.23, cleaveDamage: 25400, xpToNext: 1120 },
-  { maxHp: 102000, damage: 10300, armor: 0.52, critChance: 0.26, cleaveDamage: 32000, xpToNext: 1480 },
-  { maxHp: 124000, damage: 12500, armor: 0.56, critChance: 0.29, cleaveDamage: 39600, xpToNext: 1900 },
-  { maxHp: 148000, damage: 14900, armor: 0.6, critChance: 0.32, cleaveDamage: 47800, xpToNext: 2360 },
-  { maxHp: 174000, damage: 17500, armor: 0.63, critChance: 0.35, cleaveDamage: 56600, xpToNext: 2880 },
-  { maxHp: 202000, damage: 20400, armor: 0.66, critChance: 0.38, cleaveDamage: 66200, xpToNext: 3440 },
-  { maxHp: 232000, damage: 23500, armor: 0.69, critChance: 0.41, cleaveDamage: 76800, xpToNext: 4050 },
+  { maxHp: 42000, damage: 3200, armor: 0.36, critChance: 0.14, cleaveDamage: 9400, xpToNext: 320 },
+  { maxHp: 54000, damage: 4320, armor: 0.4, critChance: 0.17, cleaveDamage: 12900, xpToNext: 540 },
+  { maxHp: 68000, damage: 5680, armor: 0.44, critChance: 0.2, cleaveDamage: 17300, xpToNext: 800 },
+  { maxHp: 84000, damage: 7260, armor: 0.48, critChance: 0.23, cleaveDamage: 22400, xpToNext: 1120 },
+  { maxHp: 102000, damage: 9060, armor: 0.52, critChance: 0.26, cleaveDamage: 28200, xpToNext: 1480 },
+  { maxHp: 124000, damage: 11000, armor: 0.56, critChance: 0.29, cleaveDamage: 34900, xpToNext: 1900 },
+  { maxHp: 148000, damage: 13100, armor: 0.6, critChance: 0.32, cleaveDamage: 42100, xpToNext: 2360 },
+  { maxHp: 174000, damage: 15400, armor: 0.63, critChance: 0.35, cleaveDamage: 49800, xpToNext: 2880 },
+  { maxHp: 202000, damage: 17950, armor: 0.66, critChance: 0.38, cleaveDamage: 58300, xpToNext: 3440 },
+  { maxHp: 232000, damage: 20700, armor: 0.69, critChance: 0.41, cleaveDamage: 67600, xpToNext: 4050 },
 ] as const;
 
 export function getHeroStatsForLevel(
@@ -456,6 +457,109 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyConfig> = {
 
 export const DIFFICULTY_ORDER: DifficultyId[] = ['normal', 'veteran', 'heroic'];
 
+export interface EnemyDifficulty {
+  readonly hpMult: number;
+  readonly speedMult: number;
+  readonly lateHpMult?: number;
+  readonly bossHpMult?: number;
+  readonly finaleBossSpeedMult?: number;
+  readonly finaleBossProtection?: number;
+  readonly woundedBossLeakCost?: number;
+  readonly enemyOverrides?: Partial<Record<EnemyType, Partial<Pick<EnemyDefinition, 'maxHp' | 'armor'>>>>;
+}
+
+// Per-map campaign difficulty multipliers (calibrated empirically via 5-seed matrix on v3.1.0)
+// Rampage mode keeps its own DIFFICULTIES + exponential Rampage tier scaling unchanged.
+const CAMPAIGN_ENEMY_DIFFICULTY: Record<MapId, Record<DifficultyId, EnemyDifficulty>> = {
+  highlands: {
+    normal: { hpMult: 1.38, speedMult: 1.03, lateHpMult: 1.15 },
+    veteran: { hpMult: 1.92, speedMult: 1.1 },
+    heroic: { hpMult: 2.9, speedMult: 1.18 },
+  },
+  frostpeak: {
+    normal: { hpMult: 1.32, speedMult: 1.03, lateHpMult: 1.08, bossHpMult: 1.08 },
+    veteran: { hpMult: 1.62, speedMult: 1.1 },
+    heroic: { hpMult: 1.96, speedMult: 1.14 },
+  },
+  caldera: {
+    normal: { hpMult: 1.35, speedMult: 1.06, lateHpMult: 1.08, bossHpMult: 1.08 },
+    veteran: { hpMult: 1.62, speedMult: 1.1 },
+    heroic: { hpMult: 2.22, speedMult: 1.16 },
+  },
+  shadowmire: {
+    normal: {
+      hpMult: 1.12,
+      speedMult: 1.02,
+      lateHpMult: 1.04,
+      bossHpMult: 1.06,
+      finaleBossSpeedMult: 1.85,
+      finaleBossProtection: 0.64,
+      woundedBossLeakCost: 5,
+    },
+    veteran: { hpMult: 1.42, speedMult: 1.08 },
+    heroic: { hpMult: 1.84, speedMult: 1.13 },
+  },
+  citadel: {
+    normal: {
+      hpMult: 1.02,
+      speedMult: 1.03,
+      lateHpMult: 1.01,
+      bossHpMult: 1.04,
+      finaleBossSpeedMult: 1.7,
+      woundedBossLeakCost: 5,
+    },
+    veteran: { hpMult: 1.16, speedMult: 1.06 },
+    heroic: { hpMult: 1.36, speedMult: 1.11 },
+  },
+  sunken_dunes: {
+    normal: {
+      hpMult: 1.08,
+      speedMult: 1.02,
+      lateHpMult: 1.06,
+      bossHpMult: 1.08,
+      finaleBossSpeedMult: 1.5,
+      finaleBossProtection: 0.42,
+      woundedBossLeakCost: 4,
+      enemyOverrides: { juggernaut: { maxHp: 108000, armor: 0.8 }, deathknight: { armor: 0.6 } },
+    },
+    veteran: { hpMult: 1.32, speedMult: 1.07, lateHpMult: 1.06, bossHpMult: 1.14 },
+    heroic: { hpMult: 1.54, speedMult: 1.12, lateHpMult: 1.04, bossHpMult: 1.08 },
+  },
+  stormspire: {
+    normal: {
+      hpMult: 1.06,
+      speedMult: 1.02,
+      lateHpMult: 1.04,
+      bossHpMult: 1.04,
+      finaleBossSpeedMult: 1.32,
+      finaleBossProtection: 0.22,
+      woundedBossLeakCost: 3,
+    },
+    veteran: { hpMult: 1.22, speedMult: 1.08, lateHpMult: 1.05, bossHpMult: 1.04 },
+    heroic: { hpMult: 1.46, speedMult: 1.12, lateHpMult: 1.03, bossHpMult: 1.02 },
+  },
+};
+
+export function getCampaignEnemyDifficulty(mapId: MapId, difficulty: DifficultyId): EnemyDifficulty {
+  return CAMPAIGN_ENEMY_DIFFICULTY[mapId][difficulty];
+}
+
+export function getCampaignEnemyHpMultiplier(
+  mapId: MapId,
+  difficulty: DifficultyId,
+  wave: number,
+  isBoss: boolean,
+): number {
+  const tuning = getCampaignEnemyDifficulty(mapId, difficulty);
+  if (isBoss) {
+    const lateBossBase = wave >= 8 ? 1.45 : 1.0;
+    return tuning.hpMult * lateBossBase * (tuning.bossHpMult ?? 1);
+  }
+  const lateProgress = Math.max(0, Math.min(1, (wave - 5) / 5));
+  const lateMult = 1 + lateProgress * ((tuning.lateHpMult ?? 1) - 1);
+  return getWaveHpMultiplier(wave) * tuning.hpMult * lateMult;
+}
+
 export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
   archer: {
     type: 'archer',
@@ -468,28 +572,28 @@ export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
     levels: [
       {
         cost: 70,
-        damage: 1320,
+        damage: 1650,
         fireRate: 1.28,
         range: 258,
         critChance: 0.1,
         projectileSpeed: 600,
         spellName: 'Windblast',
         spellCooldown: 7.0,
-        spellDamage: 1700,
+        spellDamage: 2100,
         knockbackCooldown: 7.0,
         knockbackMaxTargets: 3,
         knockbackDistance: 60,
       },
       {
         cost: 110,
-        damage: 2000,
+        damage: 2480,
         fireRate: 1.48,
         range: 285,
         critChance: 0.14,
         projectileSpeed: 660,
         spellName: 'Windblast',
         spellCooldown: 6.0,
-        spellDamage: 2700,
+        spellDamage: 3300,
         knockbackCooldown: 6.0,
         knockbackMaxTargets: 4,
         knockbackDistance: 72,
@@ -745,7 +849,7 @@ export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
     levels: [
       {
         cost: 100,
-        damage: 2650,
+        damage: 3450,
         fireRate: 0.76,
         range: 192,
         critChance: 0.1,
@@ -756,12 +860,12 @@ export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
         stunDuration: 0.85,
         spellName: 'Thunder Spear',
         spellCooldown: 7.0,
-        spellDamage: 5600,
+        spellDamage: 7400,
         spellStunDuration: 0.7,
       },
       {
         cost: 135,
-        damage: 4100,
+        damage: 5300,
         fireRate: 0.86,
         range: 208,
         critChance: 0.14,
@@ -772,60 +876,60 @@ export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
         stunDuration: 0.9,
         spellName: 'Thunder Spear',
         spellCooldown: 6.0,
-        spellDamage: 8600,
+        spellDamage: 11400,
         spellStunDuration: 0.85,
       },
       {
         cost: 190,
-        damage: 4800,
+        damage: 6950,
         fireRate: 0.95,
         range: 224,
         critChance: 0.18,
         chainCount: 3, // Lv.3 bounces to 3 enemies!
         chainRadius: 150,
-        chainFalloff: 0.62,
+        chainFalloff: 0.65,
         stunChance: 0.1,
         stunDuration: 0.95,
         spellName: 'Thunder Spear',
         spellCooldown: 5.0,
-        spellDamage: 12200,
+        spellDamage: 17600,
         spellStunDuration: 1.0,
       },
       {
         cost: 270,
-        damage: 6700,
+        damage: 9450,
         fireRate: 1.04,
         range: 240,
         critChance: 0.23,
         chainCount: 5, // Lv.4 jumps +2 more enemies (5 total)!
         chainRadius: 165,
-        chainFalloff: 0.65,
+        chainFalloff: 0.68,
         stunChance: 0.11,
         stunDuration: 1.0,
         spellName: 'Thunder Spear',
         spellCooldown: 5.0,
-        spellDamage: 17200,
+        spellDamage: 24500,
         spellStunDuration: 1.15,
       },
       {
         cost: 385,
-        damage: 9100,
+        damage: 12600,
         fireRate: 1.14,
         range: 256,
         critChance: 0.28,
         chainCount: 5,
         chainRadius: 178,
-        chainFalloff: 0.68,
+        chainFalloff: 0.7,
         stunChance: 0.12,
         stunDuration: 1.05,
         spellName: 'Thunder Spear',
         spellCooldown: 5.0,
-        spellDamage: 23000,
+        spellDamage: 32400,
         spellStunDuration: 1.25,
         ultimateName: 'Lightning Storm',
         ultimateDescription: 'Summons a massive 3-second thundercloud storm that continuously strikes enemies across a large AoE.',
         ultimateCooldown: 10.0,
-        ultimateDamage: 3500, // per bolt every 0.28s over 3s (~10 bolts)
+        ultimateDamage: 5200, // per bolt every 0.28s over 3s (~10 bolts)
         ultimateRadius: 160,
         ultimateDuration: 3.0,
       },
@@ -851,7 +955,7 @@ export const TOWER_DEFS: Record<TowerType, TowerDefinition> = {
         projectileSpeed: 400,
         spellName: 'Long-Range Catapult',
         spellCooldown: 5.0,
-        spellDamage: 4600,
+        spellDamage: 3800,
         spellRadius: 102,
       },
       {
@@ -917,7 +1021,7 @@ export const TOWER_ORDER: TowerType[] = ['archer', 'barracks', 'ice', 'mage', 'a
 
 const ARCHER_MULTISHOT_LV3: TowerLevelStats = {
   cost: 175,
-  damage: 880,
+  damage: 1230,
   fireRate: 1.15,
   range: 332,
   critChance: 0.18,
@@ -925,7 +1029,7 @@ const ARCHER_MULTISHOT_LV3: TowerLevelStats = {
   multiTargetCount: 5, // Fans out 5 arrows!
   spellName: 'Windblast',
   spellCooldown: 5.0,
-  spellDamage: 4000,
+  spellDamage: 5200,
   knockbackCooldown: 5.0,
   knockbackMaxTargets: 5,
   knockbackDistance: 90,
@@ -933,7 +1037,7 @@ const ARCHER_MULTISHOT_LV3: TowerLevelStats = {
 
 const ARCHER_RAPID_LV3: TowerLevelStats = {
   cost: 175,
-  damage: 1580,
+  damage: 2220,
   fireRate: 2.9,
   range: 338,
   critChance: 0.18,
@@ -941,7 +1045,7 @@ const ARCHER_RAPID_LV3: TowerLevelStats = {
   multiTargetCount: 1,
   spellName: 'Windblast',
   spellCooldown: 5.0,
-  spellDamage: 4000,
+  spellDamage: 5200,
   knockbackCooldown: 5.0,
   knockbackMaxTargets: 5,
   knockbackDistance: 90,
@@ -960,7 +1064,7 @@ export const ARCHER_SPECIALIZATIONS: Record<ArcherSpecialization, TowerSpecializ
     lv4Description: 'Faster 5-arrow volleys with heavier damage and stronger Windblast knockback.',
     lv4Stats: {
       cost: 255,
-      damage: 1260,
+      damage: 1770,
       fireRate: 1.3,
       range: 362,
       critChance: 0.23,
@@ -968,7 +1072,7 @@ export const ARCHER_SPECIALIZATIONS: Record<ArcherSpecialization, TowerSpecializ
       multiTargetCount: 5,
       spellName: 'Windblast',
       spellCooldown: 5.0,
-      spellDamage: 5600,
+      spellDamage: 7400,
       knockbackCooldown: 5.0,
       knockbackMaxTargets: 6,
       knockbackDistance: 105,
@@ -977,7 +1081,7 @@ export const ARCHER_SPECIALIZATIONS: Record<ArcherSpecialization, TowerSpecializ
     lv5Description: 'Lethal 5-arrow fan volleys plus Rain of Arrows Ultimate every 10s.',
     lv5Stats: {
       cost: 365,
-      damage: 1750,
+      damage: 2460,
       fireRate: 1.44,
       range: 390,
       critChance: 0.28,
@@ -985,14 +1089,14 @@ export const ARCHER_SPECIALIZATIONS: Record<ArcherSpecialization, TowerSpecializ
       multiTargetCount: 5,
       spellName: 'Windblast',
       spellCooldown: 5.0,
-      spellDamage: 7600,
+      spellDamage: 10200,
       knockbackCooldown: 5.0,
       knockbackMaxTargets: 6,
       knockbackDistance: 118,
       ultimateName: 'Rain of Arrows',
       ultimateDescription: 'Unleashes a sweeping sky volley of 20 arrows dealing massive AoE physical damage.',
       ultimateCooldown: 10.0,
-      ultimateDamage: 11800,
+      ultimateDamage: 15600,
       ultimateRadius: 158,
       ultimateCount: 20,
     },
@@ -1009,7 +1113,7 @@ export const ARCHER_SPECIALIZATIONS: Record<ArcherSpecialization, TowerSpecializ
     lv4Description: 'Even faster crossbow bolts with high crit rate and stronger Windblast.',
     lv4Stats: {
       cost: 255,
-      damage: 2220,
+      damage: 3120,
       fireRate: 3.35,
       range: 368,
       critChance: 0.23,
@@ -1017,7 +1121,7 @@ export const ARCHER_SPECIALIZATIONS: Record<ArcherSpecialization, TowerSpecializ
       multiTargetCount: 1,
       spellName: 'Windblast',
       spellCooldown: 5.0,
-      spellDamage: 5600,
+      spellDamage: 7400,
       knockbackCooldown: 5.0,
       knockbackMaxTargets: 6,
       knockbackDistance: 105,
@@ -1026,7 +1130,7 @@ export const ARCHER_SPECIALIZATIONS: Record<ArcherSpecialization, TowerSpecializ
     lv5Description: 'Extreme single-target crossbow fire plus Rain of Arrows Ultimate every 10s.',
     lv5Stats: {
       cost: 365,
-      damage: 3050,
+      damage: 4280,
       fireRate: 3.8,
       range: 396,
       critChance: 0.28,
@@ -1034,14 +1138,14 @@ export const ARCHER_SPECIALIZATIONS: Record<ArcherSpecialization, TowerSpecializ
       multiTargetCount: 1,
       spellName: 'Windblast',
       spellCooldown: 5.0,
-      spellDamage: 7600,
+      spellDamage: 10200,
       knockbackCooldown: 5.0,
       knockbackMaxTargets: 6,
       knockbackDistance: 118,
       ultimateName: 'Rain of Arrows',
       ultimateDescription: 'Unleashes a sweeping sky volley of 18 arrows dealing massive AoE physical damage.',
       ultimateCooldown: 10.0,
-      ultimateDamage: 11200,
+      ultimateDamage: 14800,
       ultimateRadius: 152,
       ultimateCount: 18,
     },
@@ -1052,7 +1156,7 @@ export const ARCHER_SPEC_ORDER: ArcherSpecialization[] = ['rapid', 'multishot'];
 
 const ARTILLERY_MACHINE_LV3: TowerLevelStats = {
   cost: 215,
-  damage: 1220,
+  damage: 1040,
   fireRate: 1.12,
   range: 370,
   secondaryRange: 430,
@@ -1063,20 +1167,20 @@ const ARTILLERY_MACHINE_LV3: TowerLevelStats = {
   canHitFlying: false,
   spellName: 'Long-Range Catapult',
   spellCooldown: 4.5,
-  spellDamage: 8000,
+  spellDamage: 6800,
   spellRadius: 112,
 };
 
 const ARTILLERY_TANK_LV3: TowerLevelStats = {
   cost: 215,
-  damage: 6800,
+  damage: 5900,
   fireRate: 0.48,
   range: 395,
   secondaryRange: 448,
   critChance: 0.18,
   splashRadius: 78,
   projectileSpeed: 500,
-  burnDps: 1450,
+  burnDps: 1250,
   burnDuration: 3.5,
   stunDuration: 0.55,
   bounceCount: 1,
@@ -1085,7 +1189,7 @@ const ARTILLERY_TANK_LV3: TowerLevelStats = {
   canHitFlying: false,
   spellName: 'Long-Range Catapult',
   spellCooldown: 4.5,
-  spellDamage: 8800,
+  spellDamage: 7500,
   spellRadius: 116,
 };
 
@@ -1102,7 +1206,7 @@ export const ARTILLERY_SPECIALIZATIONS: Record<ArtillerySpecialization, TowerSpe
     lv4Description: 'Faster, harder-hitting 3-shot rotary salvos across extreme range.',
     lv4Stats: {
       cost: 290,
-      damage: 1720,
+      damage: 1460,
       fireRate: 1.28,
       range: 415,
       secondaryRange: 465,
@@ -1113,14 +1217,14 @@ export const ARTILLERY_SPECIALIZATIONS: Record<ArtillerySpecialization, TowerSpe
       canHitFlying: false,
       spellName: 'Long-Range Catapult',
       spellCooldown: 4.5,
-      spellDamage: 11000,
+      spellDamage: 9400,
       spellRadius: 120,
     },
     lv5Name: 'Dreadnought Gatling',
     lv5Description: 'Relentless rotary fire plus Carpet Bombardment Ultimate every 10s.',
     lv5Stats: {
       cost: 400,
-      damage: 2350,
+      damage: 2000,
       fireRate: 1.44,
       range: 455,
       secondaryRange: 500,
@@ -1131,12 +1235,12 @@ export const ARTILLERY_SPECIALIZATIONS: Record<ArtillerySpecialization, TowerSpe
       canHitFlying: false,
       spellName: 'Long-Range Catapult',
       spellCooldown: 4.5,
-      spellDamage: 14500,
+      spellDamage: 12400,
       spellRadius: 128,
       ultimateName: 'Carpet Bombardment',
       ultimateDescription: 'Rains 6 heavy siege shells along the road, exploding with massive AoE damage, stuns, and burning craters.',
       ultimateCooldown: 10.0,
-      ultimateDamage: 7600,
+      ultimateDamage: 6400,
       ultimateRadius: 116,
       ultimateCount: 6,
       ultimateDuration: 0.85,
@@ -1154,14 +1258,14 @@ export const ARTILLERY_SPECIALIZATIONS: Record<ArtillerySpecialization, TowerSpe
     lv4Description: 'Heavier burning tank shells that bounce +2 more times along the road (3 bounces) stunning foes.',
     lv4Stats: {
       cost: 290,
-      damage: 9500,
+      damage: 8200,
       fireRate: 0.55,
       range: 435,
       secondaryRange: 480,
       critChance: 0.23,
       splashRadius: 86,
       projectileSpeed: 540,
-      burnDps: 2100,
+      burnDps: 1800,
       burnDuration: 4.2,
       stunDuration: 0.7,
       bounceCount: 3, // +2 jumps at Lv.4!
@@ -1170,30 +1274,30 @@ export const ARTILLERY_SPECIALIZATIONS: Record<ArtillerySpecialization, TowerSpe
       canHitFlying: false,
       spellName: 'Long-Range Catapult',
       spellCooldown: 4.5,
-      spellDamage: 12200,
+      spellDamage: 10400,
       spellRadius: 124,
     },
     lv5Name: 'Titan Tank Cannon',
     lv5Description: 'Devastating 3-bounce burning tank shells plus Carpet Bombardment Ultimate every 10s.',
     lv5Stats: {
       cost: 400,
-      damage: 13000,
+      damage: 11700,
       fireRate: 0.62,
       range: 475,
       secondaryRange: 515,
       critChance: 0.28,
       splashRadius: 96,
       projectileSpeed: 580,
-      burnDps: 2850,
+      burnDps: 2150,
       burnDuration: 5.0,
       stunDuration: 0.85,
       bounceCount: 3,
       bounceRadius: 74,
-      bounceDamageMult: 0.68,
+      bounceDamageMult: 0.56,
       canHitFlying: false,
       spellName: 'Long-Range Catapult',
       spellCooldown: 4.5,
-      spellDamage: 16200,
+      spellDamage: 12200,
       spellRadius: 132,
       ultimateName: 'Carpet Bombardment',
       ultimateDescription: 'Rains 6 incendiary siege shells along the road, exploding with massive AoE damage, stuns, and lava craters.',
@@ -2407,24 +2511,24 @@ export const WAVES_BY_MAP: Record<MapId, WaveDefinition[]> = {
     {
       index: 7,
       title: 'Obsidian Caravan',
-      preview: '7× Cinder Drake, 6× Death Knight, 6× Spellbreaker, 4× Necromancer',
+      preview: '6× Cinder Drake, 6× Death Knight, 6× Spellbreaker, 3× Necromancer',
       groups: [
-        { type: 'cinderdrake', count: 7, spacing: 0.78 },
+        { type: 'cinderdrake', count: 6, spacing: 1.15 },
         { type: 'deathknight', count: 6, spacing: 1.05, delayBefore: 0.6 },
         { type: 'spellbreaker', count: 6, spacing: 0.95, delayBefore: 0.5 },
-        { type: 'necromancer', count: 4, spacing: 1.05, delayBefore: 0.4 },
+        { type: 'necromancer', count: 3, spacing: 1.35, delayBefore: 0.7 },
       ],
       clearBonus: 240,
     },
     {
       index: 8,
       title: 'Scorched Cataclysm',
-      preview: '3× Crimson Dragon, 7× Bone Juggernaut, 7× Gargoyle, 4× Necromancer',
+      preview: '3× Crimson Dragon, 7× Bone Juggernaut, 6× Gargoyle, 3× Necromancer',
       groups: [
-        { type: 'dragon', count: 3, spacing: 2.15 },
+        { type: 'dragon', count: 3, spacing: 2.65 },
         { type: 'juggernaut', count: 7, spacing: 1.25, delayBefore: 0.6 },
-        { type: 'gargoyle', count: 7, spacing: 0.72, delayBefore: 0.5 },
-        { type: 'necromancer', count: 4, spacing: 1.0, delayBefore: 0.4 },
+        { type: 'gargoyle', count: 6, spacing: 1.05, delayBefore: 0.7 },
+        { type: 'necromancer', count: 3, spacing: 1.35, delayBefore: 0.7 },
       ],
       clearBonus: 270,
     },
@@ -2482,12 +2586,12 @@ export const WAVES_BY_MAP: Record<MapId, WaveDefinition[]> = {
     {
       index: 3,
       title: 'Gale-Wing Swarm',
-      preview: '9× Bat Rider, 6× Dread Gargoyle, 5× Cinder Drake, 6× Armored Knight',
+      preview: '8× Bat Rider, 4× Dread Gargoyle, 4× Cinder Drake, 6× Armored Knight',
       groups: [
-        { type: 'bat', count: 9, spacing: 0.72 },
-        { type: 'gargoyle', count: 6, spacing: 0.92, delayBefore: 0.6 },
-        { type: 'cinderdrake', count: 5, spacing: 0.96, delayBefore: 0.6 },
-        { type: 'knight', count: 6, spacing: 1.05, delayBefore: 0.6 },
+        { type: 'bat', count: 8, spacing: 0.9 },
+        { type: 'gargoyle', count: 4, spacing: 1.25, delayBefore: 1.0 },
+        { type: 'cinderdrake', count: 4, spacing: 1.35, delayBefore: 1.0 },
+        { type: 'knight', count: 6, spacing: 1.05, delayBefore: 1.0 },
       ],
       clearBonus: 170,
     },
