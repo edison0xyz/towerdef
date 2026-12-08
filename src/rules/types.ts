@@ -62,6 +62,7 @@ export type GameStatus = 'playing' | 'victory' | 'defeat';
 export type MapId = 'highlands' | 'frostpeak' | 'caldera' | 'shadowmire' | 'citadel' | 'sunken_dunes' | 'stormspire';
 export type BiomeType = 'meadow' | 'snow' | 'volcanic' | 'swamp' | 'abyss' | 'desert' | 'storm';
 export type DifficultyId = 'normal' | 'veteran' | 'heroic';
+export type DamageBubbleMode = 'graphical' | 'minimal' | 'disable';
 
 export interface DifficultyConfig {
   id: DifficultyId;
@@ -244,7 +245,7 @@ export interface TowerEntity {
   id: number;
   plotId: string;
   type: TowerType;
-  level: 1 | 2 | 3 | 4 | 5;
+  level: number;
   specialization?: TowerSpecialization;
   targeting: TargetingMode;
   x: number;
@@ -347,7 +348,7 @@ export interface SoldierEntity {
   hurtFlash: number;
   attackAnim: number;
   regenDelay: number;
-  level: 1 | 2 | 3 | 4 | 5;
+  level: number;
   critChance: number;
   buffTimer?: number;
 }
@@ -661,6 +662,7 @@ export type GameEvent =
       damageType: DamageType;
       resisted: boolean;
       isCrit: boolean;
+      source?: DamageSourceKey;
       stackIndex?: number;
     }
   | { type: 'melee_clash'; x: number; y: number; heavy?: boolean; isHero?: boolean }
@@ -761,6 +763,7 @@ export interface PersistedProgress {
   bestStars: number;
   victories: number;
   muted: boolean;
+  damageBubbleMode: DamageBubbleMode;
   lastMapId: MapId;
   lastDifficulty: DifficultyId;
   lastHeroId: HeroId;

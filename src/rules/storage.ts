@@ -1,4 +1,4 @@
-import type { DifficultyId, HeroId, MapId, MapRecord, PersistedProgress } from './types.ts';
+import type { DamageBubbleMode, DifficultyId, HeroId, MapId, MapRecord, PersistedProgress } from './types.ts';
 
 const STORAGE_KEY = 'castle_rush_td_progress_v1';
 
@@ -31,6 +31,7 @@ const DEFAULT_PROGRESS: PersistedProgress = {
   bestStars: 0,
   victories: 0,
   muted: false,
+  damageBubbleMode: 'graphical',
   lastMapId: 'highlands',
   lastDifficulty: 'normal',
   lastHeroId: 'gerald',
@@ -81,12 +82,18 @@ export function loadProgress(): PersistedProgress {
         ? 'ninja'
         : 'gerald';
 
+    const damageBubbleMode: DamageBubbleMode =
+      parsed.damageBubbleMode === 'minimal' || parsed.damageBubbleMode === 'disable'
+        ? parsed.damageBubbleMode
+        : 'graphical';
+
     return {
       bestScore: typeof parsed.bestScore === 'number' && Number.isFinite(parsed.bestScore) ? parsed.bestScore : 0,
       bestWave: typeof parsed.bestWave === 'number' && Number.isFinite(parsed.bestWave) ? parsed.bestWave : 0,
       bestStars: typeof parsed.bestStars === 'number' && Number.isFinite(parsed.bestStars) ? parsed.bestStars : 0,
       victories: typeof parsed.victories === 'number' && Number.isFinite(parsed.victories) ? parsed.victories : 0,
       muted: Boolean(parsed.muted),
+      damageBubbleMode,
       lastMapId,
       lastDifficulty,
       lastHeroId,
@@ -113,6 +120,14 @@ export function saveSelection(mapId: MapId, difficulty: DifficultyId, heroId?: H
     lastMapId: mapId,
     lastDifficulty: difficulty,
     lastHeroId: heroId ?? current.lastHeroId,
+  });
+}
+
+export function saveDamageBubbleMode(mode: DamageBubbleMode): void {
+  const current = loadProgress();
+  saveProgress({
+    ...current,
+    damageBubbleMode: mode,
   });
 }
 
