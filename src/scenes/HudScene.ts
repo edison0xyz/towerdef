@@ -253,7 +253,7 @@ export class HudScene extends Phaser.Scene {
     const stageBtn = this.createTopButton(
       714,
       194,
-      `S${curMap.stageNumber}: ${curMap.name.split(' ')[0]} • ${curDiff.name} ▾`,
+      `Stage ${curMap.stageNumber}: ${curMap.name.split(' ')[0]} (${curDiff.name})`,
       () => {
         this.battle.consumeUiClick();
         this.openMapSelectModal();
@@ -502,20 +502,20 @@ export class HudScene extends Phaser.Scene {
     const heroZone = this.add.zone(hx, hy, 68, 68).setInteractive({ useHandCursor: true }).setDepth(106);
     heroZone.on('pointerover', () => {
       const h = this.battle.state.hero;
-      const specLabel = h.weaponSpec ? ` • ${HERO_WEAPON_DEFS[h.weaponSpec].shortName}` : '';
+      const specLabel = h.weaponSpec ? ` (${HERO_WEAPON_DEFS[h.weaponSpec].shortName})` : '';
       const critPct = Math.round(h.critChance * 100);
       let extra = '';
       if (h.heroId === 'ninja') {
         const sp = Math.round(getShadowPartnerMult(h.level) * 100);
-        extra = sp > 0 ? `  •  Shadow Partner ${sp}%` : '  •  Shadow Partner at Lv.6';
+        extra = sp > 0 ? `, Shadow Partner ${sp}%` : ', Shadow Partner unlocks at Lv. 6';
       } else if (h.heroId === 'gerald') {
         const rb = Math.round(getWarriorRallyBonus(h.level) * 100);
-        extra = rb > 0 ? `  •  Map Rally +${rb}%${h.rallyActiveTimer > 0 ? ` (${Math.ceil(h.rallyActiveTimer)}s)` : ''}` : '  •  Map Rally at Lv.5';
+        extra = rb > 0 ? `, Map Rally +${rb}%${h.rallyActiveTimer > 0 ? ` (${Math.ceil(h.rallyActiveTimer)}s)` : ''}` : ', Map Rally unlocks at Lv. 5';
       }
       this.showRadialTooltip(
         hx + 140,
         hy - 62,
-        `${h.name} Lv.${h.level}${specLabel}  |  HP ${Math.ceil(h.hp).toLocaleString()}/${h.maxHp.toLocaleString()}  •  DMG ${h.damage.toLocaleString()}  •  Crit ${critPct}%${extra}  •  XP ${Math.floor(h.xp)}/${h.xpToNext}`,
+        `${h.name} Lv.${h.level}${specLabel}: HP ${Math.ceil(h.hp).toLocaleString()}/${h.maxHp.toLocaleString()}, DMG ${h.damage.toLocaleString()}, Crit ${critPct}%${extra}, XP ${Math.floor(h.xp)}/${h.xpToNext}`,
       );
     });
     heroZone.on('pointerout', () => {
@@ -680,14 +680,14 @@ export class HudScene extends Phaser.Scene {
 
     if (mode.kind === 'spell_target') {
       const name = mode.spell === 'reinforcements' ? 'Reinforcements (2 Soldiers)' : 'Meteor Strike (AoE Blast)';
-      this.modeHintText.setText(`Click on the road to cast ${name}  •  Right-click or ESC to cancel`).setVisible(true);
+      this.modeHintText.setText(`Click the road to cast ${name} (Right-click or Esc to cancel)`).setVisible(true);
     } else if (mode.kind === 'barracks_rally') {
       this.modeHintText
-        .setText('Click inside the blue circle to move Barracks Rally Flag  •  Right-click or ESC to cancel')
+        .setText('Click inside the blue circle to move Barracks soldiers (Right-click or Esc to cancel)')
         .setVisible(true);
     } else if (mode.kind === 'hero_move') {
       this.modeHintText
-        .setText(`Click anywhere on the battlefield to move ${h.name} (Hero)  •  Right-click or ESC to cancel`)
+        .setText(`Click anywhere on the map to move ${h.name} (Right-click or Esc to cancel)`)
         .setVisible(true);
     } else {
       this.modeHintText.setVisible(false);
@@ -716,7 +716,7 @@ export class HudScene extends Phaser.Scene {
     const h = this.battle.state.hero;
     const roster = HERO_ROSTER[h.heroId];
     const header = this.add
-      .text(0, -45, `${h.name.toUpperCase()} LV.3 — CHOOSE WEAPON`, {
+      .text(0, -45, `${h.name.toUpperCase()} LV. 3: CHOOSE A WEAPON`, {
         fontFamily: FONT_DISPLAY,
         fontSize: '12px',
         fontStyle: '800',
@@ -780,7 +780,7 @@ export class HudScene extends Phaser.Scene {
       zone.on('pointerover', () => {
         drawCard(true);
         artImg.setScale(0.43);
-        this.showRadialTooltip(px, py - 82, `${def.name} — ${def.description}`);
+        this.showRadialTooltip(px, py - 82, `${def.name}: ${def.description}`);
       });
       zone.on('pointerout', () => {
         drawCard(false);
@@ -1060,7 +1060,7 @@ export class HudScene extends Phaser.Scene {
         drawBtn(true);
         iconImg.setScale(0.3);
         this.battle.setPreviewRange(plotX, plotY, def.levels[0].range, def.accentColor);
-        this.showRadialTooltip(cx, cy - 114, `${def.name} (${cost}g) — ${def.description}`);
+        this.showRadialTooltip(cx, cy - 114, `${def.name} (${cost}g): ${def.description}`);
       });
       zone.on('pointerout', () => {
         drawBtn(false);
@@ -1201,7 +1201,7 @@ export class HudScene extends Phaser.Scene {
           drawBtn(true);
           iconImg.setScale(0.3);
           this.battle.setPreviewRange(tower.x, tower.y, specDef.stats.range, specDef.accentColor);
-          this.showRadialTooltip(cx, cy + 108, `${specDef.name} (${cost}g) — ${specDef.description}`);
+          this.showRadialTooltip(cx, cy + 108, `${specDef.name} (${cost}g): ${specDef.description}`);
         });
         zone.on('pointerout', () => {
           drawBtn(false);
@@ -1270,37 +1270,38 @@ export class HudScene extends Phaser.Scene {
           this.battle.setPreviewRange(tower.x, tower.y, nextStats.range, 0x7ef28d);
           const critPct = Math.round((nextStats.critChance ?? 0.1) * 100);
           const spdStr = `${nextStats.fireRate.toFixed(2)}/s`;
-          let statDesc = `Dmg ${nextStats.damage.toLocaleString()} • Spd ${spdStr} • Crit ${critPct}% • Range ${nextStats.range}`;
+          let statDesc = `DMG ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, Crit ${critPct}%, Range ${nextStats.range}`;
           if (tower.type === 'barracks') {
             const sSpd = (nextStats.soldierAttackRate ?? 1.25).toFixed(2);
             const spellNote = nextStats.spellName
-              ? ` • Spell: ${nextStats.spellName} (${nextStats.spellCooldown}s CD)`
+              ? `, ${nextStats.spellName} (${nextStats.spellCooldown}s)`
               : '';
-            statDesc = `${nextStats.soldierCount ?? Math.min(5, nextLevel)} Infantry • ${(nextStats.soldierHp ?? 12000).toLocaleString()} HP • ${(nextStats.soldierDamage ?? 1000).toLocaleString()} DMG • Spd ${sSpd}/s • Crit ${critPct}%${spellNote}`;
+            statDesc = `${nextStats.soldierCount ?? Math.min(10, nextLevel * 2)} Soldiers, ${(nextStats.soldierHp ?? 8500).toLocaleString()} HP, ${(nextStats.soldierDamage ?? 380).toLocaleString()} DMG, Speed ${sSpd}/s${spellNote}`;
           } else if (tower.type === 'archer' && nextLevel >= 4 && tower.specialization) {
             const kbTargets = nextStats.knockbackMaxTargets ?? 5;
             const kbCd = nextStats.knockbackCooldown ?? 8;
-            statDesc = `Dmg ${nextStats.damage.toLocaleString()} • Spd ${spdStr} • Crit ${critPct}% • Range ${nextStats.range} • Spell: Windblast (${kbCd}s CD, pushes ${kbTargets} foes)`;
+            statDesc = `DMG ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, Crit ${critPct}%, Range ${nextStats.range}, Windblast pushes ${kbTargets} foes (${kbCd}s)`;
           } else if (tower.type === 'ice') {
             const spears = nextStats.icicleTargetCount ?? 0;
-            const boltNote = spears > 0 ? `Basic: ${spears}× Bolt ${(nextStats.icicleDamage ?? 0).toLocaleString()} • ` : '';
-            statDesc = `${boltNote}Spell: Frost Nova ${nextStats.damage.toLocaleString()} (5s CD, 1.5s Freeze -> ${Math.round((nextStats.slowFactor ?? 0.4) * 100)}% Slow) • Crit ${critPct}%`;
+            const boltNote = spears > 0 ? `${spears}x Bolts ${(nextStats.icicleDamage ?? 0).toLocaleString()}, ` : '';
+            const frz = (nextStats.freezeDuration ?? 1.6).toFixed(1);
+            statDesc = `${boltNote}Frost Nova ${nextStats.damage.toLocaleString()} (${frz}s freeze, ${Math.round((nextStats.slowFactor ?? 0.42) * 100)}% slow)`;
           } else if (tower.type === 'mage') {
             const spellNote = nextStats.spellName
-              ? ` • Spell: ${nextStats.spellName} (${nextStats.spellCooldown}s CD, ${nextStats.spellMaxTargets} bolts + Stun)`
+              ? `, ${nextStats.spellName} (${nextStats.spellCooldown}s)`
               : '';
-            statDesc = `Chain (${nextStats.chainCount ?? 1} foes, 10% Stun) • Dmg ${nextStats.damage.toLocaleString()} • Spd ${spdStr} • Crit ${critPct}%${spellNote}`;
+            statDesc = `DMG ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, Crit ${critPct}%, chains ${nextStats.chainCount ?? 1} foes${spellNote}`;
           } else if (tower.type === 'artillery') {
             statDesc = nextStats.spellName
-              ? `Cannon ${nextStats.damage.toLocaleString()} • Range ${nextStats.range} • Crit ${critPct}% • Spell: ${nextStats.spellName} (${nextStats.spellCooldown}s CD, 3× Shells)`
-              : `Dmg ${nextStats.damage.toLocaleString()} • Spd ${spdStr} • Crit ${critPct}% • Range ${nextStats.range}`;
+              ? `DMG ${nextStats.damage.toLocaleString()}, Splash ${nextStats.splashRadius ?? 136}, Range ${nextStats.range}, ${nextStats.spellName} (${nextStats.spellCooldown}s)`
+              : `DMG ${nextStats.damage.toLocaleString()}, Splash ${nextStats.splashRadius ?? 88}, Speed ${spdStr}, Range ${nextStats.range}`;
           } else if (tower.type === 'hydra') {
             const spellNote = nextStats.spellName
-              ? ` • Spell: ${nextStats.spellName} (${nextStats.spellCooldown}s CD)`
+              ? `, ${nextStats.spellName} (${nextStats.spellCooldown}s)`
               : '';
             statDesc = nextStats.independentHeads && nextStats.independentHeads > 1
-              ? `${nextStats.independentHeads}× Fireballs ${nextStats.damage.toLocaleString()} • Spd ${spdStr} • Crit ${critPct}%${spellNote}`
-              : `Fireball ${nextStats.damage.toLocaleString()} • Spd ${spdStr} • Crit ${critPct}% • Burn ${(nextStats.burnDps ?? 0).toLocaleString()}/s${spellNote}`;
+              ? `${nextStats.independentHeads}x Fireballs ${nextStats.damage.toLocaleString()}, Speed ${spdStr}, Crit ${critPct}%${spellNote}`
+              : `Fireblast ${nextStats.damage.toLocaleString()}, Splash ${nextStats.splashRadius ?? 56}, Burn ${(nextStats.burnDps ?? 0).toLocaleString()}/s${spellNote}`;
           }
           let upgradeTitle = `Upgrade to Lv.${nextLevel} (${upgradeCost}g)`;
           if (tower.type === 'barracks' && nextLevel === 6) {
@@ -1314,7 +1315,7 @@ export class HudScene extends Phaser.Scene {
           } else if (nextLevel === 4 && def.lv4Name) {
             upgradeTitle = `Upgrade to ${def.lv4Name} Lv.4 (${upgradeCost}g)`;
           }
-          this.showRadialTooltip(cx, cy + 104, `${upgradeTitle} — ${statDesc}`);
+          this.showRadialTooltip(cx, cy + 104, `${upgradeTitle}: ${statDesc}`);
         }
       });
       zone.on('pointerout', () => {
@@ -1418,7 +1419,7 @@ export class HudScene extends Phaser.Scene {
       const zone = this.add.zone(bx, by, 52, 52).setInteractive({ useHandCursor: true });
       zone.on('pointerover', () => {
         drawBtn(true);
-        this.showRadialTooltip(cx, cy + 104, 'Move Rally Flag — Reposition Barracks infantry along the road');
+        this.showRadialTooltip(cx, cy + 104, 'Move Rally Flag: reposition Barracks soldiers along the road');
       });
       zone.on('pointerout', () => {
         drawBtn(false);
@@ -1476,7 +1477,7 @@ export class HudScene extends Phaser.Scene {
         this.showRadialTooltip(
           cx,
           cy + 104,
-          `Targeting: ${tower.targeting.toUpperCase()} — Click to cycle First / Strongest / Closest`,
+          `Targeting: ${tower.targeting.toUpperCase()} (Click to cycle First, Strongest, Closest)`,
         );
       });
       zone.on('pointerout', () => {
@@ -1675,15 +1676,15 @@ export class HudScene extends Phaser.Scene {
       .text(
         GAME_WIDTH / 2 + 120,
         GAME_HEIGHT - 24,
-        `Click stone plots to build  •  Press [H] or click ${heroName} to command your Hero  •  Click the Skull (or Space) for Wave 1!`,
+        `1. Click stone plots to build towers    2. Click ${heroName} (or press H) to move    3. Click the red skull (or Space) to start`,
         {
           fontFamily: FONT_UI,
-        resolution: TEXT_RESOLUTION,
-          fontSize: '13px',
+          resolution: TEXT_RESOLUTION,
+          fontSize: '12.5px',
           fontStyle: 'bold',
           color: '#f7efd8',
-          backgroundColor: 'rgba(20, 25, 22, 0.86)',
-          padding: { x: 12, y: 6 },
+          backgroundColor: 'rgba(20, 25, 22, 0.88)',
+          padding: { x: 14, y: 6 },
         },
       )
       .setOrigin(0.5)
@@ -1722,7 +1723,7 @@ export class HudScene extends Phaser.Scene {
     });
 
     const title = this.add
-      .text(0, -288, 'CASTLE RUSH — STAGE, HERO & DIFFICULTY', {
+      .text(0, -288, 'STAGE, HERO & DIFFICULTY', {
         fontFamily: FONT_DISPLAY,
         fontSize: '22px',
         fontStyle: '800',
@@ -1756,7 +1757,6 @@ export class HudScene extends Phaser.Scene {
       const h = 118;
       const isSelected = this.selectedModalMap === id;
       const sw = biomeSwatches[id];
-      const waveCount = getMapWaves(id).length;
       const isGrand = (m.worldScale ?? 1) < 0.9;
 
       const cardG = this.add.graphics();
@@ -1768,7 +1768,7 @@ export class HudScene extends Phaser.Scene {
       cardG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 11);
 
       const stageBadge = this.add
-        .text(cx, cy - 36, `S${m.stageNumber} • ${waveCount}W${isGrand ? ' • GRAND' : ''}`, {
+        .text(cx, cy - 36, `Stage ${m.stageNumber}${isGrand ? ' (Large)' : ''}`, {
           fontFamily: FONT_DISPLAY,
           fontSize: '11px',
           fontStyle: '800',
@@ -1801,7 +1801,7 @@ export class HudScene extends Phaser.Scene {
         .setOrigin(0.5);
 
       const starsStr = rec.bestStars > 0 ? '★'.repeat(rec.bestStars) + '☆'.repeat(3 - rec.bestStars) : '☆☆☆';
-      const recStr = rec.bestScore > 0 ? `W${rec.bestWave} • ${rec.bestScore}` : 'Not cleared';
+      const recStr = rec.bestScore > 0 ? `W${rec.bestWave}, ${rec.bestScore}` : 'Not cleared';
       const recTxt = this.add
         .text(cx, cy + 39, `${starsStr}  ${recStr}`, {
           fontFamily: FONT_UI,
@@ -1870,7 +1870,7 @@ export class HudScene extends Phaser.Scene {
         })
         .setOrigin(0.5);
       const hAbility = this.add
-        .text(cx + 22, cy + 17, `Spell: ${hDef.abilityName} (${hDef.abilityCooldown}s)`, {
+        .text(cx + 22, cy + 17, hId === 'gerald' ? 'Sword or Polearm' : hId === 'lyra' ? 'Long-Range Bow' : 'Katana or Stars', {
           fontFamily: FONT_UI,
           fontSize: '10px',
           color: '#cbd5e1',
@@ -2035,7 +2035,7 @@ export class HudScene extends Phaser.Scene {
     bg.strokePath();
 
     const title = this.add
-      .text(0, -176, won ? 'VICTORY — 10 WAVES CLEARED!' : wasRampage ? 'RAMPAGE ENDED!' : 'CASTLE FALLEN', {
+      .text(0, -176, won ? 'VICTORY! ALL 10 WAVES CLEARED' : wasRampage ? 'RAMPAGE COMPLETE' : 'CASTLE FALLEN', {
         fontFamily: FONT_DISPLAY,
         fontSize: '30px',
         fontStyle: '800',
