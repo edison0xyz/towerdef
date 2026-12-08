@@ -93,11 +93,55 @@ export const SPRITE_KEYS = [
   'fx-explosion',
 ] as const;
 
+export const GAME_ATLAS_KEY = 'game-sprites';
+export const UI_LOGO_KEY = 'ui-logo-crest';
+export const UI_BACKDROP_KEY = 'ui-title-backdrop';
+
+export function hasGameSprite(scene: Phaser.Scene, frameKey: string): boolean {
+  if (scene.textures.exists(GAME_ATLAS_KEY)) {
+    return scene.textures.get(GAME_ATLAS_KEY).has(frameKey);
+  }
+  return scene.textures.exists(frameKey);
+}
+
+export function addGameSprite(
+  scene: Phaser.Scene,
+  x: number,
+  y: number,
+  frameKey: string,
+): Phaser.GameObjects.Image {
+  if (scene.textures.exists(GAME_ATLAS_KEY) && scene.textures.get(GAME_ATLAS_KEY).has(frameKey)) {
+    return scene.add.image(x, y, GAME_ATLAS_KEY, frameKey);
+  }
+  return scene.add.image(x, y, frameKey);
+}
+
+export function setGameSpriteFrame(img: Phaser.GameObjects.Image, frameKey: string): void {
+  if (img.texture.key === GAME_ATLAS_KEY) {
+    if (img.frame.name !== frameKey) img.setFrame(frameKey);
+    return;
+  }
+  if (img.scene.textures.exists(GAME_ATLAS_KEY) && img.scene.textures.get(GAME_ATLAS_KEY).has(frameKey)) {
+    img.setTexture(GAME_ATLAS_KEY, frameKey);
+    return;
+  }
+  if (img.texture.key !== frameKey) {
+    img.setTexture(frameKey);
+  }
+}
+
+export function preloadTitleUiAssets(scene: Phaser.Scene): void {
+  if (!scene.textures.exists(UI_BACKDROP_KEY)) {
+    scene.load.image(UI_BACKDROP_KEY, 'assets/ui/title-backdrop.jpg');
+  }
+  if (!scene.textures.exists(UI_LOGO_KEY)) {
+    scene.load.image(UI_LOGO_KEY, 'assets/ui/logo-crest.png');
+  }
+}
+
 export function preloadGameSprites(scene: Phaser.Scene): void {
-  for (const key of SPRITE_KEYS) {
-    if (!scene.textures.exists(key)) {
-      scene.load.image(key, `assets/sprites/${key}.png`);
-    }
+  if (!scene.textures.exists(GAME_ATLAS_KEY)) {
+    scene.load.atlas(GAME_ATLAS_KEY, 'assets/atlas/game-sprites.png', 'assets/atlas/game-sprites.json');
   }
 }
 
@@ -134,8 +178,7 @@ export class SpriteManager {
     this.unitHudGraphics = scene.add.graphics().setDepth(24);
 
     for (const plot of mapDef.plots) {
-      const spr = scene.add
-        .image(plot.x, plot.y + 2, 'prop-plot')
+      const spr = addGameSprite(scene, plot.x, plot.y + 2, 'prop-plot')
         .setOrigin(0.5, 0.5)
         .setScale(0.42)
         .setDepth(7);
@@ -148,8 +191,7 @@ export class SpriteManager {
 
     // Spawn 1, 2, or 3 hand-painted Goblin Caves depending on map
     for (const c of mapDef.caves) {
-      const cave = scene.add
-        .image(c.x, c.y, 'landmark-cave')
+      const cave = addGameSprite(scene, c.x, c.y, 'landmark-cave')
         .setOrigin(0.5, 0.88)
         .setScale(0.62)
         .setDepth(10 + (c.y - 36) * 0.0075);
@@ -160,15 +202,13 @@ export class SpriteManager {
       this.caveSprites.push(cave);
     }
 
-    this.castleSprite = scene.add
-      .image(mapDef.castlePos.x, mapDef.castlePos.y, 'landmark-castle')
+    this.castleSprite = addGameSprite(scene, mapDef.castlePos.x, mapDef.castlePos.y, 'landmark-castle')
       .setOrigin(0.5, 0.88)
       .setScale(0.72)
       .setDepth(10 + (mapDef.castlePos.y - 50) * 0.0075);
 
-    this.heroSprite = scene.add.image(0, 0, 'ally-hero').setOrigin(0.5, 0.92).setScale(0.52);
-    this.shadowPartnerSprite = scene.add
-      .image(0, 0, 'ally-ninja')
+    this.heroSprite = addGameSprite(scene, 0, 0, 'ally-hero').setOrigin(0.5, 0.92).setScale(0.52);
+    this.shadowPartnerSprite = addGameSprite(scene, 0, 0, 'ally-ninja')
       .setOrigin(0.5, 0.92)
       .setScale(0.52)
       .setAlpha(0.62)
@@ -279,7 +319,7 @@ export class SpriteManager {
         if (pooled) {
           spr = pooled.setPosition(curX, curY).setVisible(true).setDepth(34);
         } else {
-          spr = this.scene.add.image(curX, curY, 'fx-meteor').setDepth(34);
+          spr = addGameSprite(this.scene, curX, curY, 'fx-meteor').setDepth(34);
         }
         this.meteorSprites.set(m.id, spr);
       }
@@ -523,10 +563,10 @@ export class SpriteManager {
           : `tower-${tower.type}-${spriteTier}`;
     let spr = this.towerSprites.get(tower.id);
     if (!spr) {
-      spr = this.scene.add.image(tower.x, tower.y + 12, texKey).setOrigin(0.5, 0.9);
+      spr = addGameSprite(this.scene, tower.x, tower.y + 12, texKey).setOrigin(0.5, 0.9);
       this.towerSprites.set(tower.id, spr);
-    } else if (spr.texture.key !== texKey) {
-      spr.setTexture(texKey);
+    } else {
+      setGameSpriteFrame(spr, texKey);
     }
 
     const baseScale =
@@ -873,7 +913,7 @@ export class SpriteManager {
       if (pooled) {
         spr = pooled.setPosition(s.x, s.y + 6).setOrigin(0.5, 0.92).setAlpha(1).setRotation(0).clearTint().setVisible(true);
       } else {
-        spr = this.scene.add.image(s.x, s.y + 6, 'ally-soldier').setOrigin(0.5, 0.92);
+        spr = addGameSprite(this.scene, s.x, s.y + 6, 'ally-soldier').setOrigin(0.5, 0.92);
       }
       this.soldierSprites.set(s.id, spr);
     }
@@ -1003,9 +1043,7 @@ export class SpriteManager {
       scale = baseScale + Math.sin(timeSec * 3.2) * 0.006;
     }
 
-    if (this.heroSprite.texture.key !== poseKey) {
-      this.heroSprite.setTexture(poseKey);
-    }
+    setGameSpriteFrame(this.heroSprite, poseKey);
 
     this.heroSprite.setPosition(h.x + offsetX, h.y + 8 + offsetY);
     this.heroSprite.setScale(scale);
@@ -1023,9 +1061,7 @@ export class SpriteManager {
     const hasShadowPartner = h.heroId === 'ninja' && h.level >= 6;
     this.shadowPartnerSprite.setVisible(hasShadowPartner);
     if (hasShadowPartner) {
-      if (this.shadowPartnerSprite.texture.key !== poseKey) {
-        this.shadowPartnerSprite.setTexture(poseKey);
-      }
+      setGameSpriteFrame(this.shadowPartnerSprite, poseKey);
       const sLunge = h.shadowAttackAnim > 0 ? Math.sin((h.shadowAttackAnim / 0.2) * Math.PI) * 8 * h.facing : 0;
       const sHover = Math.sin(timeSec * 6.5) * 3;
       this.shadowPartnerSprite.setPosition(h.shadowX + sLunge, h.shadowY + 8 + sHover);
@@ -1185,7 +1221,7 @@ export class SpriteManager {
     if (!spr) {
       const pooled = this.enemySpritePool.pop();
       if (pooled) {
-        if (pooled.texture.key !== texKey) pooled.setTexture(texKey);
+        setGameSpriteFrame(pooled, texKey);
         spr = pooled
           .setPosition(e.x, e.y + 6)
           .setOrigin(0.5, e.flying ? 0.55 : 0.92)
@@ -1194,11 +1230,11 @@ export class SpriteManager {
           .clearTint()
           .setVisible(true);
       } else {
-        spr = this.scene.add.image(e.x, e.y + 6, texKey).setOrigin(0.5, e.flying ? 0.55 : 0.92);
+        spr = addGameSprite(this.scene, e.x, e.y + 6, texKey).setOrigin(0.5, e.flying ? 0.55 : 0.92);
       }
       this.enemySprites.set(e.id, spr);
-    } else if (spr.texture.key !== texKey) {
-      spr.setTexture(texKey);
+    } else {
+      setGameSpriteFrame(spr, texKey);
     }
 
     const flyLift = e.flying ? (isDragon ? 44 : 32) + Math.sin(timeSec * (isDragon ? 4.2 : 6.5) + e.id) * 6 : 0;

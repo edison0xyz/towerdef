@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import type { DamageBubbleMode, DamageSourceKey, DamageType, EnemyType, GameState, Vec2 } from '../rules/types.ts';
 import { getCameraBaseScroll, RENDER_DPR, uiTextStyle } from '../ui/typography.ts';
 import { ensureVfxTextures, sampleFireColor, VFX_TEX } from './vfxTextures.ts';
+import { addGameSprite, hasGameSprite, setGameSpriteFrame } from './spriteManager.ts';
 
 interface Particle {
   x: number;
@@ -1904,7 +1905,7 @@ export class EffectsManager {
       );
     }
 
-    if (this.scene.textures.exists('fx-explosion')) {
+    if (hasGameSprite(this.scene, 'fx-explosion')) {
       const pooledBlast = this.blastSpritePool.pop();
       const blast = pooledBlast
         ? pooledBlast
@@ -1914,8 +1915,7 @@ export class EffectsManager {
             .setAlpha(1)
             .clearTint()
             .setVisible(true)
-        : this.scene.add
-            .image(x, y - 6, 'fx-explosion')
+        : addGameSprite(this.scene, x, y - 6, 'fx-explosion')
             .setDepth(36)
             .setAngle((Math.random() - 0.5) * 40);
       if (isFireblast) {
@@ -2203,7 +2203,7 @@ export class EffectsManager {
     // 2. Persistent Fallen Corpse sprite toppling onto the road!
     const baseTex = enemyType === 'elderdragon' ? 'dragon' : enemyType;
     const texKey = `enemy-${baseTex}`;
-    if (this.scene.textures.exists(texKey)) {
+    if (hasGameSprite(this.scene, texKey)) {
       if (this.corpses.length >= MAX_CORPSES) {
         const old = this.corpses.shift();
         if (old) {
@@ -2242,7 +2242,7 @@ export class EffectsManager {
       const pooledCorpse = this.corpseSpritePool.pop();
       let spr: Phaser.GameObjects.Image;
       if (pooledCorpse) {
-        if (pooledCorpse.texture.key !== texKey) pooledCorpse.setTexture(texKey);
+        setGameSpriteFrame(pooledCorpse, texKey);
         spr = pooledCorpse
           .setPosition(x, y + 6)
           .setOrigin(0.5, 0.78)
@@ -2254,8 +2254,7 @@ export class EffectsManager {
           .setDepth(5)
           .setVisible(true);
       } else {
-        spr = this.scene.add
-          .image(x, y + 6, texKey)
+        spr = addGameSprite(this.scene, x, y + 6, texKey)
           .setOrigin(0.5, 0.78)
           .setScale(scale, scale)
           .setFlipX(facing < 0)

@@ -724,18 +724,6 @@
       "technical_checks_passed": true
     },
     {
-      "id": "ally-hero-dual",
-      "path": "assets/sprites/ally-hero-dual.png",
-      "size": "160x160",
-      "pivot": "bottom-center",
-      "source": {
-        "kind": "ai_generated",
-        "tool": "Antigravity image-generator + Pillow chroma-key (Sir Gerald Paladin dual-wielding twin curved swords)"
-      },
-      "license": "Project-owned generated game asset",
-      "technical_checks_passed": true
-    },
-    {
       "id": "ally-hero-polearm",
       "path": "assets/sprites/ally-hero-polearm.png",
       "size": "160x160",
@@ -1141,6 +1129,54 @@
         "post_processing": "4x Lanczos downscale, warm top-left directional cel shading, specular rim pass, verified RGBA alpha"
       },
       "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "ally-lyra",
+      "path": "assets/sprites/ally-lyra.png",
+      "size": "160x160",
+      "pivot": "bottom-center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator + Pillow chroma-key (Ranger Lyra archer hero)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "ui-logo-crest",
+      "path": "assets/ui/logo-crest.png",
+      "size": "640x400",
+      "pivot": "center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator + Pillow green chroma-key & spill decontamination (Castle Rush heraldic crest)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "ui-title-backdrop",
+      "path": "assets/ui/title-backdrop.jpg",
+      "size": "1600x900",
+      "pivot": "center",
+      "source": {
+        "kind": "ai_generated",
+        "tool": "Antigravity image-generator + Lanczos 1600x900 optimization (Castle Rush twilight fortress key art)"
+      },
+      "license": "Project-owned generated game asset",
+      "technical_checks_passed": true
+    },
+    {
+      "id": "atlas-game-sprites",
+      "path": "assets/atlas/game-sprites.png",
+      "size": "2048x2048",
+      "pivot": "per-frame",
+      "source": {
+        "kind": "packed_atlas",
+        "tool": "scripts/pack_atlas.py (88 frames packed with 2px edge extrusion)"
+      },
+      "license": "Project-owned packed game atlas",
       "technical_checks_passed": true
     }
   ]

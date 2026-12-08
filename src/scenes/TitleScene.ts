@@ -3,7 +3,7 @@ import { DIFFICULTIES, DIFFICULTY_ORDER, GAME_HEIGHT, GAME_VERSION, GAME_WIDTH, 
 import { MAP_ORDER, MAPS } from '../rules/maps.ts';
 import { loadProgress, saveSelection } from '../rules/storage.ts';
 import type { DifficultyId, HeroId, MapId } from '../rules/types.ts';
-import { preloadGameSprites } from '../render/spriteManager.ts';
+import { addGameSprite, hasGameSprite, preloadGameSprites, setGameSpriteFrame } from '../render/spriteManager.ts';
 import { soundEngine } from '../audio/soundEngine.ts';
 import { FONT_DISPLAY, FONT_UI, setupRetinaCamera, TEXT_RESOLUTION } from '../ui/typography.ts';
 
@@ -445,8 +445,8 @@ export class TitleScene extends Phaser.Scene {
     items.push(shadows);
 
     // Fortress Castle on right highland cliff
-    if (this.textures.exists('landmark-castle')) {
-      items.push(this.add.image(1082, 474, 'landmark-castle').setOrigin(0.5, 0.88).setScale(1.12));
+    if (hasGameSprite(this, 'landmark-castle')) {
+      items.push(addGameSprite(this, 1082, 474, 'landmark-castle').setOrigin(0.5, 0.88).setScale(1.12));
     }
 
     // Five showcase Lv.4 Towers defending the valley
@@ -459,8 +459,8 @@ export class TitleScene extends Phaser.Scene {
       ['tower-barracks-5', 608, 496, 0.74],
     ];
     for (const [key, x, y, sc] of towers) {
-      if (this.textures.exists(key)) {
-        items.push(this.add.image(x, y, key).setOrigin(0.5, 0.9).setScale(sc));
+      if (hasGameSprite(this, key)) {
+        items.push(addGameSprite(this, x, y, key).setOrigin(0.5, 0.9).setScale(sc));
       }
     }
 
@@ -471,23 +471,22 @@ export class TitleScene extends Phaser.Scene {
       ['enemy-berserker', 258, 618, 0.64],
     ];
     for (const [key, x, y, sc] of foes) {
-      if (this.textures.exists(key)) {
-        items.push(this.add.image(x, y, key).setOrigin(0.5, 0.92).setScale(sc));
+      if (hasGameSprite(this, key)) {
+        items.push(addGameSprite(this, x, y, key).setOrigin(0.5, 0.92).setScale(sc));
       }
     }
 
     // Soaring Crimson Dragon in the dusk sky (left-mid)
-    if (this.textures.exists('enemy-dragon')) {
-      this.dragonSprite = this.add.image(232, 248, 'enemy-dragon').setScale(0.95);
+    if (hasGameSprite(this, 'enemy-dragon')) {
+      this.dragonSprite = addGameSprite(this, 232, 248, 'enemy-dragon').setScale(0.95);
       items.push(this.dragonSprite);
     }
 
     // Selected Hero standing on the road ready for battle!
     const initHeroKey =
       this.selectedHero === 'gerald' ? 'ally-hero-slash' : HERO_ROSTER[this.selectedHero].spriteKey;
-    if (this.textures.exists(initHeroKey)) {
-      this.heroSprite = this.add
-        .image(412, 582, initHeroKey)
+    if (hasGameSprite(this, initHeroKey)) {
+      this.heroSprite = addGameSprite(this, 412, 582, initHeroKey)
         .setOrigin(0.5, 0.92)
         .setScale(0.76)
         .setFlipX(true);
@@ -757,7 +756,7 @@ export class TitleScene extends Phaser.Scene {
         })
         .setOrigin(0.5);
 
-      const spr = this.add.image(cx, cy - 66, hDef.spriteKey).setScale(info.portraitScale);
+      const spr = addGameSprite(this, cx, cy - 66, hDef.spriteKey).setScale(info.portraitScale);
 
       const clsTxt = this.add
         .text(cx, cy + 28, info.className, {
@@ -813,8 +812,8 @@ export class TitleScene extends Phaser.Scene {
       zone.on('pointerdown', () => {
         this.selectedHero = hId;
         saveSelection(this.selectedMap, this.selectedDiff, this.selectedHero);
-        if (this.heroSprite && this.textures.exists(hDef.spriteKey)) {
-          this.heroSprite.setTexture(hDef.spriteKey);
+        if (this.heroSprite && hasGameSprite(this, hDef.spriteKey)) {
+          setGameSpriteFrame(this.heroSprite, hDef.spriteKey);
         }
         this.openHeroSelectScreen();
       });
@@ -1138,8 +1137,8 @@ export class TitleScene extends Phaser.Scene {
     if (this.dragonSprite) {
       this.dragonSprite.y = 248 + Math.sin(timeSec * 2.8) * 11;
       const frame2 = Math.floor(timeSec * 4.5) % 2 === 1;
-      const key = frame2 && this.textures.exists('enemy-dragon-2') ? 'enemy-dragon-2' : 'enemy-dragon';
-      if (this.dragonSprite.texture.key !== key) this.dragonSprite.setTexture(key);
+      const key = frame2 && hasGameSprite(this, 'enemy-dragon-2') ? 'enemy-dragon-2' : 'enemy-dragon';
+      setGameSpriteFrame(this.dragonSprite, key);
     }
     if (this.heroSprite) {
       this.heroSprite.setScale(0.76 + Math.sin(timeSec * 3.4) * 0.012);

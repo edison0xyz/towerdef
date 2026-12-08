@@ -38,6 +38,7 @@ import type {
 } from '../rules/types.ts';
 import type { BattleScene } from './BattleScene.ts';
 import { FONT_DISPLAY, FONT_UI, setupRetinaCamera, TEXT_RESOLUTION } from '../ui/typography.ts';
+import { addGameSprite, setGameSpriteFrame } from '../render/spriteManager.ts';
 
 export class HudScene extends Phaser.Scene {
   private battle!: BattleScene;
@@ -497,7 +498,7 @@ export class HudScene extends Phaser.Scene {
 
     this.reinforceCdText = makeSpellZone(58, 654, 'reinforcements', 'Reinforce', '1');
     this.meteorCdText = makeSpellZone(150, 654, 'meteor', 'Meteor', '2');
-    this.meteorIconImg = this.add.image(150, 654, 'fx-meteor').setScale(0.32).setDepth(102);
+    this.meteorIconImg = addGameSprite(this, 150, 654, 'fx-meteor').setScale(0.32).setDepth(102);
 
     // Hero Portrait button (bottom-left dock, hotkey [H])
     const hx = 244;
@@ -556,8 +557,7 @@ export class HudScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(105);
 
-    this.heroPortraitImg = this.add
-      .image(hx, hy - 3, HERO_ROSTER[initHero.heroId].spriteKey)
+    this.heroPortraitImg = addGameSprite(this, hx, hy - 3, HERO_ROSTER[initHero.heroId].spriteKey)
       .setScale(0.36)
       .setDepth(102);
 
@@ -700,9 +700,7 @@ export class HudScene extends Phaser.Scene {
             : h.weaponSpec === 'polearm'
               ? 'ally-hero-polearm'
               : 'ally-hero';
-    if (this.heroPortraitImg.texture.key !== portraitTex) {
-      this.heroPortraitImg.setTexture(portraitTex);
-    }
+    setGameSpriteFrame(this.heroPortraitImg, portraitTex);
     this.heroPortraitImg.setAlpha(h.alive ? 1 : 0.35);
 
     // Live Hero HP bar along bottom of portrait
@@ -832,7 +830,7 @@ export class HudScene extends Phaser.Scene {
               : weaponId === 'claw'
                 ? 'ally-ninja-claw'
                 : roster.spriteKey;
-      const artImg = this.add.image(bx - 42, by + 2, artKey).setScale(0.39);
+      const artImg = addGameSprite(this, bx - 42, by + 2, artKey).setScale(0.39);
 
       const titleTxt = this.add
         .text(bx + 24, by - 14, def.shortName, {
@@ -1106,8 +1104,7 @@ export class HudScene extends Phaser.Scene {
       };
       drawBtn(false);
 
-      const iconImg = this.add
-        .image(bx, by - 4, `tower-${item.type}-1`)
+      const iconImg = addGameSprite(this, bx, by - 4, `tower-${item.type}-1`)
         .setScale(0.27)
         .setAlpha(affordable ? 1 : 0.45);
 
@@ -1258,8 +1255,7 @@ export class HudScene extends Phaser.Scene {
               ? 'tower-artillery-4'
               : 'tower-artillery-3'
             : `tower-${tower.type}-4-${specId}`;
-        const iconImg = this.add
-          .image(bx, by - 4, iconKey)
+        const iconImg = addGameSprite(this, bx, by - 4, iconKey)
           .setScale(0.27)
           .setAlpha(affordable ? 1 : 0.45);
 
@@ -1630,7 +1626,7 @@ export class HudScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    const preview = this.add.image(-122, -6, texKey).setScale(0.46);
+    const preview = addGameSprite(this, -122, -6, texKey).setScale(0.46);
 
     const details = this.add
       .text(32, -16, `${towerLabel}\nRefund: +${refund}g (70%)`, {
@@ -2129,7 +2125,7 @@ export class HudScene extends Phaser.Scene {
       hG.lineStyle(isSel ? 2.8 : 1.5, isSel ? 0xffe478 : hDef.accentColor, isSel ? 1 : 0.7);
       hG.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 10);
 
-      const spr = this.add.image(cx - 86, cy + 2, hDef.spriteKey).setScale(0.4);
+      const spr = addGameSprite(this, cx - 86, cy + 2, hDef.spriteKey).setScale(0.4);
       const hName = this.add
         .text(cx + 22, cy - 20, `${hDef.name}`, {
           fontFamily: FONT_DISPLAY,
